@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.media
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.location.Location
+import androidx.exifinterface.media.ExifInterface
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.StillFormat
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.time.Instant
+import kotlin.math.abs
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class ImageEncoderTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val encoder = AndroidImageEncoder(context)
+    private val formats = StillFormat.entries.filter { it != StillFormat.HEIC || encoder.supportsHeic }
+
+    private val corners = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.WHITE)
+    private val metadata = PhotoMetadata(
+        iso = 320,
+        exposureNs = 8_000_000,
+        aperture = 1.8f,
+        focalLengthMm = 5.6f,
+        takenAt = Instant.parse("2026-12-29T10:00:00Z"),
+        location = Location("test").apply { latitude = 12.5; longitude = -45.25 },
+    )
+
+    /** Red, green, blue and white quarters, clockwise from the top left except that blue is bottom left. */
+    private fun quarters(width: Int = 640, height: Int = 480): Bitmap =
+        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until width) for (y in 0 until height) {
+                setPixel(x, y, corners[(if (x < width / 2) 0 else 1) + (if (y < height / 2) 0 else 2)])
+            }
+        }
+
+    /** The same picture as camera planes, with padded rows and interleaved colour like real devices. */
+    private fun quartersYuv(width: Int = 640, height: Int = 480): PhotoSource.Yuv {
+        val picture = quarters(width, height)
+        val rowStride = width + 32
+        val luma = ByteBuffer.allocateDirect(rowStride * height)
+        val chroma = ByteBuffer.allocateDirect(rowStride * height / 2)
+        for (y in 0 until height) for (x in 0 until width) {
+            val c = picture.getPixel(x, y)
+            val (r, g, b) = Triple(Color.red(c), Color.green(c), Color.blue(c))
+            luma.put(y * rowStride + x, (0.299 * r + 0.587 * g + 0.114 * b).toInt().toByte())
+            if (x % 2 == 0 && y % 2 == 0) {
+                val at = y / 2 * rowStride + x
+                chroma.put(at, (128 - 0.1687 * r - 0.3313 * g + 0.5 * b).toInt().coerceIn(0, 255).toByte())
+                chroma.put(at + 1, (128 + 0.5 * r - 0.4187 * g - 0.0813 * b).toInt().coerceIn(0, 255).toByte())
+            }
+        }
+        val v = chroma.duplicate().apply { position(1) }.slice()
+        return PhotoSource.Yuv(
+            width,
+            height,
+            YuvPlane(luma, rowStride, 1),
+            YuvPlane(chroma, rowStride, 2),
+            YuvPlane(v, rowStride, 2),
+        )
+    }
+
+    private fun jpegSource() = PhotoSource.Jpeg(
+        ByteArrayOutputStream().also { quarters().compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray(),
+    )
+
+    private fun encode(
+        source: PhotoSource,
+        format: StillFormat,
+        rotation: Int = 0,
+        mirrored: Boolean = false,
+        privacy: PrivacyLevel = PrivacyLevel.PRIVATE,
+    ): ByteArray = runBlocking {
+        encoder.encode(
+            PhotoJob(
+                source, rotation, mirrored, metadata.takeIf { privacy == PrivacyLevel.STANDARD }, format,
+                quality = 95, privacy = privacy, folderUri = null,
+            ),
+        )
+    }
+
+    /** Decodes the way a gallery does, so the orientation tag is applied. */
+    private fun cornersOf(file: ByteArray): List<Int> {
+        val picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(file))) { decoder, _, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val (w, h) = picture.width to picture.height
+        return listOf(w / 4 to h / 4, w * 3 / 4 to h / 4, w / 4 to h * 3 / 4, w * 3 / 4 to h * 3 / 4)
+            .map { (x, y) -> picture.getPixel(x, y) }
+    }
+
+    private fun assertCorners(message: String, expected: List<Int>, file: ByteArray) {
+        val actual = cornersOf(file)
+        val close = expected.zip(actual).all { (a, b) ->
+            abs(Color.red(a) - Color.red(b)) < 40 && abs(Color.green(a) - Color.green(b)) < 40 &&
+                abs(Color.blue(a) - Color.blue(b)) < 40
+        }
+        assertTrue("$message: ${actual.map(Integer::toHexString)}", close)
+    }
+
+    private val turned = mapOf(
+        0 to listOf(0, 1, 2, 3),
+        90 to listOf(2, 0, 3, 1),
+        180 to listOf(3, 2, 1, 0),
+        270 to listOf(1, 3, 0, 2),
+    ).mapValues { (_, order) -> order.map { corners[it] } }
+
+    @Test
+    fun everyFormatIsUprightFromEverySource() {
+        for (format in formats) for ((rotation, expected) in turned) for (mirrored in listOf(false, true)) {
+            val result = if (mirrored) listOf(expected[1], expected[0], expected[3], expected[2]) else expected
+            for (source in listOf(quartersYuv(), jpegSource())) {
+                val name = "$format $rotation mirrored=$mirrored ${source.javaClass.simpleName}"
+                assertCorners(name, result, encode(source, format, rotation, mirrored))
+            }
+        }
+    }
+
+    @Test
+    fun privateFilesHoldNoDetails() {
+        for (format in formats) {
+            val exif = ExifInterface(encode(quartersYuv(), format).inputStream())
+            for (tag in DETAILS) assertNull("$format $tag", exif.getAttribute(tag))
+            assertNull("$format location", exif.latLong)
+        }
+    }
+
+    @Test
+    fun standardFilesHoldDetails() {
+        for (format in formats) for (source in listOf(quartersYuv(), jpegSource())) {
+            val exif = ExifInterface(encode(source, format, privacy = PrivacyLevel.STANDARD).inputStream())
+            assertEquals("$format iso", 320, exif.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0))
+            assertEquals("$format exposure", 0.008, exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0), 1e-4)
+            assertNotNull("$format time", exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL))
+            assertEquals("$format latitude", 12.5, exif.latLong!![0], 1e-3)
+        }
+    }
+
+    @Test
+    fun privateJpegIsNotCompressedAgain() {
+        val source = jpegSource()
+        val saved = encode(source, StillFormat.JPEG, rotation = 90)
+
+        val before = BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.size)
+        val after = BitmapFactory.decodeByteArray(saved, 0, saved.size)
+        assertTrue(before.sameAs(after))
+    }
+
+    private companion object {
+        val DETAILS = listOf(
+            ExifInterface.TAG_MAKE,
+            ExifInterface.TAG_MODEL,
+            ExifInterface.TAG_SOFTWARE,
+            ExifInterface.TAG_DATETIME,
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+            ExifInterface.TAG_EXPOSURE_TIME,
+            ExifInterface.TAG_GPS_LATITUDE,
+        )
+    }
+}
