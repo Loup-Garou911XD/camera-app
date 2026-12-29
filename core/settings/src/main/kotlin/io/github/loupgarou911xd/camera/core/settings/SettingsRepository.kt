@@ -24,15 +24,18 @@ interface SettingsRepository {
     suspend fun update(change: (AppSettings) -> AppSettings)
 }
 
-/** Only one store may be open per file. */
-fun settingsDataStore(scope: CoroutineScope, file: () -> File): DataStore<Preferences> =
+/** Create this once per file: two open stores for the same file fail. */
+fun createSettingsRepository(scope: CoroutineScope, file: () -> File): SettingsRepository =
+    DataStoreSettingsRepository(settingsDataStore(scope, file))
+
+internal fun settingsDataStore(scope: CoroutineScope, file: () -> File): DataStore<Preferences> =
     PreferenceDataStoreFactory.create(
         corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
         scope = scope,
         produceFile = file,
     )
 
-class DataStoreSettingsRepository(internal val store: DataStore<Preferences>) : SettingsRepository {
+internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : SettingsRepository {
     override val settings: Flow<AppSettings> = store.data.map(::read)
 
     override suspend fun update(change: (AppSettings) -> AppSettings) {

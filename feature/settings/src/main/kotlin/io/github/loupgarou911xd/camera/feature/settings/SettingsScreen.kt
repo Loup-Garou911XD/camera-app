@@ -78,10 +78,9 @@ fun SettingsScreen(onBack: () -> Unit) {
             LazyColumn {
                 items(entries.filter { it.title.contains(query.trim(), ignoreCase = true) }) { entry ->
                     ListItem(
-                        headlineContent = { Text(entry.title) },
                         supportingContent = { Text(entry.summary) },
                         modifier = Modifier.clickable(onClick = entry.onClick),
-                    )
+                    ) { Text(entry.title) }
                 }
             }
         }

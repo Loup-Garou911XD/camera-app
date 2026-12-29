@@ -10,9 +10,8 @@ import dagger.hilt.components.SingletonComponent
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
 import io.github.loupgarou911xd.camera.core.camera.camera2.Camera2Engine
-import io.github.loupgarou911xd.camera.core.settings.DataStoreSettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
-import io.github.loupgarou911xd.camera.core.settings.settingsDataStore
+import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
 import java.io.File
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
@@ -32,9 +31,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun settings(@ApplicationContext context: Context): SettingsRepository = DataStoreSettingsRepository(
-        settingsDataStore(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
+    fun settings(@ApplicationContext context: Context): SettingsRepository =
+        createSettingsRepository(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
             File(context.filesDir, "settings.preferences_pb")
-        },
-    )
+        }
 }
