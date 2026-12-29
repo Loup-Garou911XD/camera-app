@@ -341,7 +341,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         return suspendCancellableCoroutine { waiting ->
             val callback = object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(session: CameraCaptureSession) =
-                    waiting.resume(session) { _, unused, _ -> unused?.close() }
+                    waiting.resume(session) { _, unused, _ -> unused.close() }
 
                 override fun onConfigureFailed(session: CameraCaptureSession) =
                     waiting.resume(null) { _, _, _ -> }
