@@ -16,6 +16,7 @@ android {
 
 dependencies {
     implementation(project(":core:camera"))
+    implementation(project(":core:media"))
     implementation(project(":core:ui"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.hilt.viewmodel)
