@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.media
 
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.io.IOException
+import java.nio.ByteBuffer
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -40,9 +40,9 @@ class PhotoSaverTest {
                 content = bytes
             }
 
-            override suspend fun publish(): Uri? {
+            override suspend fun publish(): String {
                 published[name] = content
-                return null
+                return "content://$name"
             }
 
             override suspend fun discard() {
@@ -59,14 +59,6 @@ class PhotoSaverTest {
         override suspend fun encode(job: PhotoJob): ByteArray {
             jobs += job
             return encode.invoke(job)
-        }
-    }
-
-    private class ClosableSource : PhotoSource {
-        var closed = false
-
-        override fun close() {
-            closed = true
         }
     }
 
@@ -170,11 +162,13 @@ class PhotoSaverTest {
 
     @Test
     fun `source is closed after success and failure`() = runTest {
-        val good = ClosableSource()
-        val bad = ClosableSource()
+        var closed = 0
+        val plane = YuvPlane(ByteBuffer.allocate(0), 0, 1)
+        val good = PhotoSource.Yuv(0, 0, plane, plane, plane) { closed++ }
+        val bad = PhotoSource.Yuv(0, 0, plane, plane, plane) { closed++ }
         saver(FakeEncoder { picture }).save(job(source = good))
         saver(FakeEncoder { throw IOException("broken") }).save(job(source = bad))
 
-        assertTrue(good.closed && bad.closed)
+        assertEquals(2, closed)
     }
 }

@@ -45,7 +45,7 @@ class MediaStorageTest {
         pending.write(content)
         assertEquals(null, findFolder())
 
-        val uri = pending.publish()!!.also { saved += it }
+        val uri = Uri.parse(pending.publish()).also { saved += it }
         assertEquals("DCIM/Camera/", findFolder())
         assertArrayEquals(content, resolver.openInputStream(uri)!!.use { it.readBytes() })
     }
@@ -64,7 +64,7 @@ class MediaStorageTest {
         pending.write(content)
 
         storage.cleanUpOrphans(Instant.now())
-        saved += pending.publish()!!
+        saved += Uri.parse(pending.publish())
         assertTrue("fresh file was removed", findFolder() != null)
 
         val old = storage.create("old-$name", "image/jpeg", null)
@@ -81,7 +81,7 @@ class MediaStorageTest {
         assertFalse(create().also { it.discard() }.usedFallbackFolder)
 
         pending.write(content)
-        saved += pending.publish()!!
+        saved += Uri.parse(pending.publish())
         assertEquals("DCIM/Camera/", findFolder())
     }
 }
