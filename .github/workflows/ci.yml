@@ -83,6 +83,13 @@ jobs:
           disable-animations: true
           script: ./gradlew connectedDebugAndroidTest --continue
 
+      - name: Check for crashed test runs
+        run: |
+          if grep -rl testRunFailed --include='*.xml' */ ; then
+            echo "A device test run crashed" >&2
+            exit 1
+          fi
+
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
@@ -91,5 +98,6 @@ jobs:
           path: |
             **/build/reports/androidTests/**
             **/build/outputs/androidTest-results/**/*.xml
+            **/build/outputs/connected_android_test_additional_output/**
           if-no-files-found: error
           retention-days: 7

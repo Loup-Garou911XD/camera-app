@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import com.android.build.api.dsl.ApplicationExtension
 import com.android.build.api.dsl.LibraryExtension
+import com.android.build.api.variant.LibraryAndroidComponentsExtension
 
 buildscript {
     dependencies {
@@ -43,6 +44,13 @@ subprojects {
             defaultConfig.minSdk = minSdkVersion
             compileOptions.sourceCompatibility = JavaVersion.VERSION_17
             compileOptions.targetCompatibility = JavaVersion.VERSION_17
+        }
+    }
+    plugins.withId("com.android.library") {
+        // A module without device tests would otherwise start an empty run, which crashes.
+        val hasDeviceTests = file("src/androidTest").exists()
+        extensions.configure<LibraryAndroidComponentsExtension> {
+            beforeVariants { it.androidTest.enable = hasDeviceTests }
         }
     }
     plugins.withId("com.google.dagger.hilt.android") {
