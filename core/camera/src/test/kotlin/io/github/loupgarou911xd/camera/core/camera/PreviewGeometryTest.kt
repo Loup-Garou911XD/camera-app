@@ -38,4 +38,19 @@ class PreviewGeometryTest {
     fun `mirrored preview is flipped back first`() {
         assertEquals(FocusPoint(0.5f, 0.75f), focusToSensor(FocusPoint(0.25f, 0.5f), 270, mirrored = true))
     }
+
+    @Test
+    fun `metering follows the visible part of the sensor`() {
+        val sensor = Area(0, 0, 4000, 3000)
+        // A 16:9 picture shows the full width and the middle 2250 rows.
+        assertEquals(Area(1750, 1250, 2250, 1750), meteringArea(FocusPoint(0.5f, 0.5f), sensor, 16 / 9f))
+        assertEquals(Area(0, 375, 250, 625), meteringArea(FocusPoint(0f, 0f), sensor, 16 / 9f))
+        assertEquals(Area(3750, 2750, 4000, 3000), meteringArea(FocusPoint(1f, 1f), sensor, 4 / 3f))
+    }
+
+    @Test
+    fun `metering stays inside a zoomed crop`() {
+        val crop = Area(1000, 750, 3000, 2250)
+        assertEquals(Area(1000, 750, 1125, 875), meteringArea(FocusPoint(0f, 0f), crop, 4 / 3f))
+    }
 }

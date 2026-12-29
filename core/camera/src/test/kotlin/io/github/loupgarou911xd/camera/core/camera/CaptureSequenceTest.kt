@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.camera
+
+import android.hardware.camera2.CaptureResult
+import io.github.loupgarou911xd.camera.core.camera.CaptureSequence.Action
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class CaptureSequenceTest {
+    private val passive = CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED
+    private val searching = CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN
+    private val scanning = CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN
+    private val locked = CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+    private val gaveUp = CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED
+    private val converged = CaptureResult.CONTROL_AE_STATE_CONVERGED
+    private val dark = CaptureResult.CONTROL_AE_STATE_FLASH_REQUIRED
+    private val measuring = CaptureResult.CONTROL_AE_STATE_PRECAPTURE
+
+    private fun run(flash: FlashMode, vararg states: Pair<Int?, Int?>, canFocus: Boolean = true): List<Action> {
+        val sequence = CaptureSequence(flash, canFocus)
+        return states.map { (af, ae) -> sequence.next(af, ae, elapsedMs = 0) }
+    }
+
+    @Test
+    fun `focused without flash shoots at once`() {
+        assertEquals(listOf(Action.SHOOT), run(FlashMode.OFF, passive to converged))
+        assertEquals(listOf(Action.SHOOT), run(FlashMode.OFF, passive to dark))
+        assertEquals(listOf(Action.SHOOT), run(FlashMode.TORCH, passive to dark))
+    }
+
+    @Test
+    fun `unfocused locks focus once and waits for the result`() {
+        for (end in listOf(locked, gaveUp)) {
+            assertEquals(
+                listOf(Action.LOCK_FOCUS, Action.WAIT, Action.WAIT, Action.SHOOT),
+                run(FlashMode.OFF, searching to converged, searching to converged, scanning to converged, end to converged),
+            )
+        }
+    }
+
+    @Test
+    fun `a tapped focus that is still scanning is not restarted`() {
+        assertEquals(
+            listOf(Action.WAIT, Action.SHOOT),
+            run(FlashMode.OFF, scanning to converged, locked to converged),
+        )
+    }
+
+    @Test
+    fun `auto flash measures first only when it is dark`() {
+        assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, passive to converged))
+        assertEquals(
+            // The third state is a frame from before the measurement began.
+            listOf(Action.PRECAPTURE, Action.WAIT, Action.WAIT, Action.SHOOT),
+            run(FlashMode.AUTO, passive to dark, passive to dark, passive to measuring, passive to dark),
+        )
+    }
+
+    @Test
+    fun `forced flash always measures first`() {
+        assertEquals(
+            listOf(Action.PRECAPTURE, Action.WAIT, Action.SHOOT),
+            run(FlashMode.ON, passive to converged, passive to measuring, passive to converged),
+        )
+    }
+
+    @Test
+    fun `fixed focus skips focusing`() {
+        assertEquals(listOf(Action.SHOOT), run(FlashMode.OFF, 0 to converged, canFocus = false))
+    }
+
+    @Test
+    fun `missing states count as ready`() {
+        assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, null to null))
+    }
+
+    @Test
+    fun `shoots after 1500 ms whatever happens`() {
+        val sequence = CaptureSequence(FlashMode.ON, canFocus = true)
+        assertEquals(Action.LOCK_FOCUS, sequence.next(searching, dark, 0))
+        assertEquals(Action.WAIT, sequence.next(searching, dark, 1_499))
+        assertEquals(Action.SHOOT, sequence.next(searching, dark, 1_500))
+    }
+}

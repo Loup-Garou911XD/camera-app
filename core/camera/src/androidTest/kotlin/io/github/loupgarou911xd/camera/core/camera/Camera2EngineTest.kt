@@ -3,9 +3,13 @@ package io.github.loupgarou911xd.camera.core.camera
 
 import android.Manifest
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureResult
 import android.media.ImageReader
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
@@ -13,6 +17,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import io.github.loupgarou911xd.camera.core.camera.camera2.Camera2Engine
 import io.github.loupgarou911xd.camera.core.camera.camera2.CapabilityReader
+import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -131,5 +136,88 @@ class Camera2EngineTest {
 
         assertEquals(EngineState.Previewing, engine.state.value)
         assertEquals(1, engine.deviceOpenCount)
+    }
+
+    private fun photoOf(lens: LensCapabilities, format: StillFormat) =
+        SessionConfig(lens.id, CaptureMode.PHOTO, format, video = null)
+
+    @Test
+    fun jpegCaptureHasThePlannedSize() = runBlocking {
+        for (lens in lenses()) {
+            engine.open(photoOf(lens, StillFormat.JPEG))
+            val planned = StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null).still!!
+
+            engine.capture(StillRequest(0)).use { frame ->
+                val bytes = (frame.image as ImageData.Jpeg).bytes
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                assertEquals(planned, PixelSize(bounds.outWidth, bounds.outHeight))
+                assertEquals(outputRotation(lens.sensorOrientation, 0, lens.facing), frame.rotationDegrees)
+            }
+        }
+    }
+
+    @Test
+    fun yuvCaptureComesWithItsOwnResult() = runBlocking {
+        val lens = lenses().first()
+        engine.open(photoOf(lens, StillFormat.PNG))
+        val planned = StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.PNG, null).still!!
+
+        repeat(3) {
+            engine.capture(StillRequest(0)).use { frame ->
+                val image = (frame.image as ImageData.Yuv).image
+                assertEquals(planned, PixelSize(image.width, image.height))
+                assertEquals(image.timestamp, frame.result!![CaptureResult.SENSOR_TIMESTAMP])
+            }
+        }
+    }
+
+    @Test
+    fun zoomReachesThePhoto() = runBlocking {
+        val lens = lenses().first()
+        assumeTrue("Needs zoom", lens.zoomMax >= 2f)
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        engine.update(CaptureControls(zoom = 2f))
+
+        engine.capture(StillRequest(0)).use { frame ->
+            val result = frame.result!!
+            if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) {
+                assertEquals(2f, result[CaptureResult.CONTROL_ZOOM_RATIO]!!, 0.05f)
+            } else {
+                val sensor = context.getSystemService(CameraManager::class.java)
+                    .getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!
+                assertEquals(sensor.width() / 2f, result[CaptureResult.SCALER_CROP_REGION]!!.width().toFloat(), 40f)
+            }
+        }
+    }
+
+    @Test
+    fun manyCapturesLeaveNoImageOpen() = runBlocking {
+        val lens = lenses().first()
+        for (format in listOf(StillFormat.JPEG, StillFormat.PNG)) {
+            engine.open(photoOf(lens, format))
+            repeat(10) { engine.capture(StillRequest(0)).close() }
+            assertEquals(format.name, 0, engine.openStillImages)
+        }
+        assertEquals(EngineState.Previewing, engine.state.value)
+    }
+
+    @Test
+    fun photoStaysReadableAfterTheCameraCloses() = runBlocking {
+        engine.open(photoOf(lenses().first(), StillFormat.PNG))
+        val frame = engine.capture(StillRequest(0))
+        engine.close()
+
+        val luma = (frame.image as ImageData.Yuv).image.planes[0].buffer
+        var sum = 0L
+        while (luma.hasRemaining()) sum += luma.get().toInt() and 0xFF
+        frame.close()
+        assertTrue("The photo is black", sum > 0)
+    }
+
+    @Test
+    fun captureWithoutPreviewIsRefused() = runBlocking {
+        val error = runCatching { engine.capture(StillRequest(0)) }.exceptionOrNull()
+        assertTrue("$error", error is EngineException && error.reason == null)
     }
 }
