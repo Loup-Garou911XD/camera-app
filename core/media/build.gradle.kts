@@ -6,3 +6,10 @@ plugins {
 android {
     namespace = "io.github.loupgarou911xd.camera.core.media"
 }
+
+dependencies {
+    api(project(":core:settings"))
+
+    testImplementation(libs.junit)
+    testImplementation(libs.metadata.extractor)
+}
