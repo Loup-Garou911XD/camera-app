@@ -33,6 +33,7 @@ subprojects {
     }
     plugins.withId("com.android.library") {
         extensions.configure<LibraryExtension> {
+            defaultConfig.testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
             compileSdk {
                 version = release(sdkMajor) { minorApiLevel = sdkMinor }
             }

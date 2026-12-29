@@ -2,7 +2,7 @@
 package io.github.loupgarou911xd.camera.core.camera
 
 import android.media.Image
-import android.view.Surface
+import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.yield
@@ -11,6 +11,7 @@ import kotlinx.coroutines.yield
 class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     override val state = MutableStateFlow<EngineState>(EngineState.Closed)
     override val lenses = MutableStateFlow(lenses)
+    override val previewSize = MutableStateFlow<PixelSize?>(null)
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
     override val recentErrors = mutableListOf<String>()
 
@@ -49,7 +50,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         state.value = failure?.let { EngineState.Failed(it) } ?: EngineState.Previewing
     }
 
-    override fun attachPreview(surface: Surface?) = Unit
+    override fun attachPreview(target: PreviewTarget?) = Unit
 
     override fun setAnalyzer(analyzer: ((Image) -> Unit)?) = Unit
 

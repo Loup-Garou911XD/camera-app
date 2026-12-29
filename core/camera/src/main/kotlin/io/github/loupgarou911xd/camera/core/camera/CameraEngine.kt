@@ -6,6 +6,7 @@ import android.location.Location
 import android.media.Image
 import android.os.ParcelFileDescriptor
 import android.view.Surface
+import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import kotlinx.coroutines.flow.SharedFlow
@@ -16,6 +17,9 @@ interface CameraEngine {
     val state: StateFlow<EngineState>
     val lenses: StateFlow<List<LensCapabilities>>
 
+    /** The size the preview surface must have. Resize the surface, then pass it to [attachPreview]. */
+    val previewSize: StateFlow<PixelSize?>
+
     /** Recordings that ended without [stopRecording], for example because another app took the camera. */
     val recordingEnded: SharedFlow<RecordingResult>
 
@@ -25,7 +29,8 @@ interface CameraEngine {
     /** Opens or reconfigures the camera. Failures appear in [state] instead of being thrown. */
     suspend fun open(config: SessionConfig)
 
-    fun attachPreview(surface: Surface?)
+    /** Null means the surface is gone. The engine waits until the target has the requested size. */
+    fun attachPreview(target: PreviewTarget?)
 
     /** Receives frames in scan mode. The engine closes each image when the call returns. */
     fun setAnalyzer(analyzer: ((Image) -> Unit)?)
@@ -47,6 +52,8 @@ interface CameraEngine {
 
     suspend fun close()
 }
+
+data class PreviewTarget(val surface: Surface, val size: PixelSize)
 
 sealed interface EngineState {
     data object Closed : EngineState
