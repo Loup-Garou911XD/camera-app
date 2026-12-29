@@ -20,6 +20,7 @@ plugins {
 
 val sdkMajor = libs.versions.compileSdk.get().toInt()
 val sdkMinor = libs.versions.compileSdkMinor.get().toInt()
+val metadataReader = libs.kotlin.metadata
 val minSdkVersion = libs.versions.minSdk.get().toInt()
 
 subprojects {
@@ -43,5 +44,9 @@ subprojects {
             compileOptions.sourceCompatibility = JavaVersion.VERSION_17
             compileOptions.targetCompatibility = JavaVersion.VERSION_17
         }
+    }
+    plugins.withId("com.google.dagger.hilt.android") {
+        // Hilt 2.61 ships a reader that rejects Kotlin 2.5 classes. Remove once Hilt catches up.
+        configurations.configureEach { resolutionStrategy.force(metadataReader) }
     }
 }
