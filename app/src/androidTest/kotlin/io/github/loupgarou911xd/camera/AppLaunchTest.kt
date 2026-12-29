@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera
 
 import android.Manifest
 import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,12 +24,12 @@ class AppLaunchTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             val deadline = System.currentTimeMillis() + 10_000
             var screen = screenshot()
-            while (coloursNearCentre(screen) < 10 && System.currentTimeMillis() < deadline) {
+            while (shareOfPicture(screen) < 0.75f && System.currentTimeMillis() < deadline) {
                 Thread.sleep(250)
                 screen = screenshot()
             }
             save(screen, "preview.png")
-            assertTrue("The preview area is blank", coloursNearCentre(screen) >= 10)
+            assertTrue("The preview area is blank", shareOfPicture(screen) >= 0.75f)
         }
     }
 
@@ -36,13 +37,17 @@ class AppLaunchTest {
         InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
             .copy(Bitmap.Config.ARGB_8888, false)
 
-    /** A blank or failed preview has almost no distinct colours; a camera picture has many. */
-    private fun coloursNearCentre(screen: Bitmap): Int {
-        val colours = mutableSetOf<Int>()
+    /** Without a preview the centre is black, apart from any error text and button. */
+    private fun shareOfPicture(screen: Bitmap): Float {
+        var total = 0
+        var lit = 0
         for (x in screen.width / 4 until screen.width * 3 / 4 step 8) {
-            for (y in screen.height * 2 / 5 until screen.height * 3 / 5 step 8) colours += screen.getPixel(x, y)
+            for (y in screen.height * 2 / 5 until screen.height * 3 / 5 step 8) {
+                total++
+                if (screen.getPixel(x, y) != Color.BLACK) lit++
+            }
         }
-        return colours.size
+        return lit.toFloat() / total
     }
 
     private fun save(screen: Bitmap, name: String) {
