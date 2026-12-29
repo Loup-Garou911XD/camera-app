@@ -26,13 +26,51 @@ jobs:
       # Also verifies the checksum of the committed Gradle wrapper.
       - uses: gradle/actions/setup-gradle@v6
         with:
-          cache-provider: basic
-          cache-read-only: false
+          cache-provider: external
+
+      # Downloads change only with the build files. Without an exact match, the newest set is reused.
+      - name: Restore dependencies
+        id: dependencies
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/*
+            !~/.gradle/caches/build-cache-1
+          key: dependencies-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: dependencies-
+
+      # Compiled output is saved after every run so that the next one only rebuilds what changed.
+      - name: Restore compiled output
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: compiled-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: compiled-
 
       - name: Build, lint and test
         run: >
           ./gradlew --continue
           assembleDebug assembleDebugAndroidTest lintDebug testDebugUnitTest :app:processReleaseMainManifest
+
+      - name: Save dependencies
+        if: always() && steps.dependencies.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/*
+            !~/.gradle/caches/build-cache-1
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
+
+      - name: Save compiled output
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: compiled-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Check for network permission
         run: |
@@ -69,7 +107,26 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
         with:
-          cache-provider: basic
+          cache-provider: external
+
+      # Downloads change only with the build files. Without an exact match, the newest set is reused.
+      - name: Restore dependencies
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches/*
+            !~/.gradle/caches/build-cache-1
+          key: dependencies-${{ hashFiles('gradle/**', '**/*.gradle.kts', 'gradle.properties') }}
+          restore-keys: dependencies-
+
+      # Compiled output is saved after every run so that the next one only rebuilds what changed.
+      - name: Restore compiled output
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.gradle/caches/build-cache-1
+          key: compiled-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: compiled-
 
       - name: Allow hardware acceleration
         run: sudo chmod 666 /dev/kvm
