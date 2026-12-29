@@ -75,11 +75,11 @@ class MediaStorageTest {
 
     @Test
     fun unreachableFolderFallsBackToTheDefault(): Unit = runBlocking {
+        assertFalse(create().also { it.discard() }.usedFallbackFolder)
+
         val lost = "content://com.android.externalstorage.documents/tree/primary%3AGone"
         val pending = create(lost)
         assertTrue(pending.usedFallbackFolder)
-        assertFalse(create().also { it.discard() }.usedFallbackFolder)
-
         pending.write(content)
         saved += Uri.parse(pending.publish())
         assertEquals("DCIM/Camera/", findFolder())
