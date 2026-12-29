@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.camera
+
+import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.VideoProfile
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class LensId(val cameraId: String)
+
+@Serializable
+enum class Facing { BACK, FRONT, EXTERNAL }
+
+enum class CaptureMode { SCAN, PHOTO, VIDEO }
+
+/** Everything the app needs to know about one camera, free of Android types. */
+@Serializable
+data class LensCapabilities(
+    val id: LensId,
+    val facing: Facing,
+    val hardwareLevel: String,
+    val isLogical: Boolean,
+    val physicalIds: Set<String>,
+    val focalLengthMm: Float,
+    val sensorWidthMm: Float,
+    val sensorOrientation: Int,
+    val jpegSizes: List<PixelSize>,
+    val yuvSizes: List<PixelSize>,
+    val previewSizes: List<PixelSize>,
+    val videoProfiles: List<VideoProfile>,
+    val hasFlash: Boolean,
+    val zoomMin: Float,
+    val zoomMax: Float,
+    val usesZoomRatio: Boolean,
+    val canMeterFocus: Boolean,
+    val canMeterExposure: Boolean,
+    val evMin: Int,
+    val evMax: Int,
+    val evStep: Float,
+    val videoStabilization: Boolean,
+    val manualSensor: Boolean,
+    val raw: Boolean,
+)
