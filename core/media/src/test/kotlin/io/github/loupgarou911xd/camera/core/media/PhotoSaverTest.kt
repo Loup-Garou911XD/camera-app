@@ -121,7 +121,7 @@ class PhotoSaverTest {
         assertTrue(saver.busy.value)
 
         gate.complete(Unit)
-        testScheduler.advanceUntilIdle()
+        runCurrent()
         assertFalse(saver.busy.value)
     }
 
@@ -155,7 +155,7 @@ class PhotoSaverTest {
 
         screen.cancel()
         gate.complete(Unit)
-        testScheduler.advanceUntilIdle()
+        runCurrent()
 
         assertEquals(1, storage.published.size)
     }

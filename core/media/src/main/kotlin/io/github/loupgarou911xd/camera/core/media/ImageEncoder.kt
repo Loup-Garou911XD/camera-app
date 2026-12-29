@@ -135,20 +135,20 @@ class AndroidImageEncoder(private val context: Context) : ImageEncoder {
             .setMaxImages(1)
             .build()
         try {
-            writer.start()
-            writer.addBitmap(bitmap)
-            job.metadata?.let { metadata ->
-                val exif = exifBlock(metadata)
-                writer.addExifData(0, exif, 0, exif.size)
+            writer.use {
+                it.start()
+                it.addBitmap(bitmap)
+                job.metadata?.let { metadata ->
+                    val exif = exifBlock(metadata)
+                    it.addExifData(0, exif, 0, exif.size)
+                }
+                it.stop(HEIC_TIMEOUT_MS)
             }
-            writer.stop(HEIC_TIMEOUT_MS)
         } catch (e: IOException) {
             throw e
         } catch (e: Exception) {
             // The codec reports most problems as unchecked exceptions.
             throw IOException("Could not encode HEIC", e)
-        } finally {
-            writer.close()
         }
         file.readBytes()
     }
