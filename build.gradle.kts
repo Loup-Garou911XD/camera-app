@@ -16,12 +16,15 @@ plugins {
 }
 
 val compileSdkVersion = libs.versions.compileSdk.get().toInt()
+val compileSdkMinor = libs.versions.compileSdkMinor.get().toInt()
 val minSdkVersion = libs.versions.minSdk.get().toInt()
 
 subprojects {
     plugins.withId("com.android.application") {
         extensions.configure<ApplicationExtension> {
-            compileSdk = compileSdkVersion
+            compileSdk {
+                version = release(compileSdkVersion) { minorApiLevel = compileSdkMinor }
+            }
             defaultConfig.minSdk = minSdkVersion
             compileOptions.sourceCompatibility = JavaVersion.VERSION_17
             compileOptions.targetCompatibility = JavaVersion.VERSION_17
@@ -29,7 +32,9 @@ subprojects {
     }
     plugins.withId("com.android.library") {
         extensions.configure<LibraryExtension> {
-            compileSdk = compileSdkVersion
+            compileSdk {
+                version = release(compileSdkVersion) { minorApiLevel = compileSdkMinor }
+            }
             defaultConfig.minSdk = minSdkVersion
             compileOptions.sourceCompatibility = JavaVersion.VERSION_17
             compileOptions.targetCompatibility = JavaVersion.VERSION_17
