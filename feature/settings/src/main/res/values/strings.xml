@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_title">Settings</string>
+    <string name="back">Back</string>
+    <string name="search_settings">Search settings</string>
+    <string name="export_report">Export device report</string>
+    <string name="export_report_summary">Share what this phone\'s cameras can do. It includes the phone model and recent camera errors, but no serial number, location or photos.</string>
+</resources>

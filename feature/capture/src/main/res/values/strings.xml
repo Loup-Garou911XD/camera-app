@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings">Settings</string>
+    <string name="retry">Try again</string>
+    <string name="camera_permission_title">Allow camera access</string>
+    <string name="camera_permission_reason">The camera is needed to show the preview and take pictures. This app cannot connect to the internet, so nothing you see leaves your phone unless you share it.</string>
+    <string name="camera_permission_blocked">Camera access is turned off for this app. You can allow it in system settings, under Permissions.</string>
+    <string name="allow_camera">Allow camera</string>
+    <string name="open_system_settings">Open system settings</string>
+    <string name="failure_in_use">Another app is using the camera. It will start here when that app is done.</string>
+    <string name="failure_disconnected">The camera was disconnected. It will restart when it is available again.</string>
+    <string name="failure_disabled">The camera is turned off on this phone. Check the camera switch in quick settings or your work profile rules.</string>
+    <string name="failure_session_refused">This camera refused every setup the app tried.</string>
+    <string name="failure_device_error">The camera stopped working. If trying again does not help, restart your phone.</string>
+    <string name="failure_no_permission">Camera access was removed. Allow it in system settings to continue.</string>
+</resources>
