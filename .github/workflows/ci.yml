@@ -25,6 +25,9 @@ jobs:
 
       # Also verifies the checksum of the committed Gradle wrapper.
       - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+          cache-read-only: false
 
       - name: Build, lint and test
         run: >
