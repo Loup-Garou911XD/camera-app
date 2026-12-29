@@ -101,10 +101,9 @@ class CapturedFrame(
     val rotationDegrees: Int,
     val mirrored: Boolean,
     val result: TotalCaptureResult?,
+    private val onClose: () -> Unit = {},
 ) : AutoCloseable {
-    override fun close() {
-        if (image is ImageData.Yuv) image.image.close()
-    }
+    override fun close() = onClose()
 }
 
 data class RecordingTarget(

@@ -13,6 +13,9 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -20,16 +23,23 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Size
 import android.view.Surface
+import io.github.loupgarou911xd.camera.core.camera.Area
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
+import io.github.loupgarou911xd.camera.core.camera.CaptureSequence
 import io.github.loupgarou911xd.camera.core.camera.DeviceInfo
 import io.github.loupgarou911xd.camera.core.camera.EngineException
 import io.github.loupgarou911xd.camera.core.camera.EngineState
+import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.FocusPoint
+import io.github.loupgarou911xd.camera.core.camera.ImageData
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.PreviewTarget
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
@@ -37,9 +47,12 @@ import io.github.loupgarou911xd.camera.core.camera.RecordingResult
 import io.github.loupgarou911xd.camera.core.camera.RecordingTarget
 import io.github.loupgarou911xd.camera.core.camera.SessionConfig
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
-import io.github.loupgarou911xd.camera.core.camera.StreamPlan
 import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
+import io.github.loupgarou911xd.camera.core.camera.focusToSensor
+import io.github.loupgarou911xd.camera.core.camera.meteringArea
+import io.github.loupgarou911xd.camera.core.camera.outputRotation
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -48,6 +61,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -94,8 +108,17 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val lens: LensCapabilities,
         val mode: CaptureMode,
         val previewSurfaces: List<Surface>,
-        val readers: List<ImageReader>,
-    )
+        val previewSize: PixelSize,
+        val still: StillCapture?,
+        val analysis: ImageReader?,
+    ) {
+        /** The newest preview frame's result. */
+        val latest = MutableStateFlow<TotalCaptureResult?>(null)
+
+        /** The tapped point while it is held, or null during continuous focus. */
+        var heldFocus: FocusPoint? = null
+        var focusTimeout: Job? = null
+    }
 
     private var wanted: SessionConfig? = null
     private var openJob: Job? = null
@@ -103,6 +126,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private var open: OpenDevice? = null
     private var active: ActiveSession? = null
     private var controls = CaptureControls()
+    private val oneStill = Mutex()
 
     @Volatile
     private var analyzer: ((Image) -> Unit)? = null
@@ -114,6 +138,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     @Volatile
     internal var openCameraId: String? = null
         private set
+
+    internal val openStillImages: Int get() = active?.still?.openImages ?: 0
 
     private val availability = object : CameraManager.AvailabilityCallback() {
         override fun onCameraAvailable(cameraId: String) {
@@ -167,10 +193,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     override fun update(controls: CaptureControls) {
         scope.launch {
+            val tapped = controls.focus !== this@Camera2Engine.controls.focus
             this@Camera2Engine.controls = controls
             active?.let { current ->
                 try {
-                    startPreview(current)
+                    if (tapped) holdFocus(current, controls.focus) else startPreview(current)
                 } catch (_: CameraAccessException) {
                     // The device callback reports the loss.
                 } catch (_: IllegalStateException) {
@@ -180,7 +207,131 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         }
     }
 
-    override suspend fun capture(request: StillRequest): CapturedFrame = throw EngineException(reason = null)
+    override suspend fun capture(request: StillRequest): CapturedFrame {
+        var frame: CapturedFrame? = null
+        try {
+            return withContext(dispatcher) {
+                oneStill.withLock { captureNow(request).also { frame = it } }
+            }
+        } catch (e: CancellationException) {
+            frame?.close()
+            throw e
+        }
+    }
+
+    private suspend fun captureNow(request: StillRequest): CapturedFrame {
+        val current = active
+        val still = current?.still
+        if (still == null || _state.value != EngineState.Previewing) throw EngineException(reason = null)
+        try {
+            prepareStill(current)
+            val (image, result) = still.take(current.session, stillRequest(current, still))
+            releaseFocusLock(current)
+            val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
+            if (image.format != ImageFormat.JPEG) {
+                return CapturedFrame(ImageData.Yuv(image), rotation, mirrored = false, result) { still.release(image) }
+            }
+            val bytes = try {
+                image.planes[0].buffer.let { data -> ByteArray(data.remaining()).also { data.get(it) } }
+            } finally {
+                still.release(image)
+            }
+            return CapturedFrame(ImageData.Jpeg(bytes), rotation, mirrored = false, result)
+        } catch (e: CameraAccessException) {
+            throw EngineException(reasonFor(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IllegalStateException) {
+            // The session was replaced while the photo was being prepared.
+            throw EngineException(reason = null)
+        }
+    }
+
+    /** Focuses and measures the flash if needed, giving up on both after a short while. */
+    private suspend fun prepareStill(current: ActiveSession) {
+        val flash = if (current.lens.hasFlash) controls.flash else FlashMode.OFF
+        val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode))
+        val started = SystemClock.elapsedRealtime()
+        var seen = -1L
+        while (true) {
+            val result = withTimeoutOrNull(FRAME_TIMEOUT_MS) {
+                current.latest.first { it != null && it.frameNumber > seen }
+            }
+            if (active !== current) throw EngineException(reason = null)
+            val af = result?.get(CaptureResult.CONTROL_AF_STATE)
+            val ae = result?.get(CaptureResult.CONTROL_AE_STATE)
+            when (sequence.next(af, ae, SystemClock.elapsedRealtime() - started)) {
+                CaptureSequence.Action.SHOOT -> return
+                CaptureSequence.Action.WAIT -> Unit
+                CaptureSequence.Action.LOCK_FOCUS ->
+                    trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+
+                CaptureSequence.Action.PRECAPTURE -> trigger(
+                    current,
+                    CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER,
+                    CaptureRequest.CONTROL_AE_PRECAPTURE_TRIGGER_START,
+                )
+            }
+            result?.let { seen = it.frameNumber }
+        }
+    }
+
+    private fun stillRequest(current: ActiveSession, still: StillCapture): CaptureRequest {
+        val device = open?.device ?: throw EngineException(reason = null)
+        return device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(still.surface)
+            applyControls(current)
+            // The app turns the picture itself; cameras disagree on how they apply this.
+            set(CaptureRequest.JPEG_ORIENTATION, 0)
+            set(CaptureRequest.JPEG_QUALITY, JPEG_QUALITY)
+            // A thumbnail would survive in the metadata of files saved as they are.
+            set(CaptureRequest.JPEG_THUMBNAIL_SIZE, Size(0, 0))
+        }.build()
+    }
+
+    /** Continuous focus stays locked after a photo unless it is told to move on. */
+    private fun releaseFocusLock(current: ActiveSession) {
+        if (active !== current || current.heldFocus != null || !canFocus(current.lens, current.mode)) return
+        trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+    }
+
+    /** Triggers belong in a single frame, not in the repeating preview. */
+    private fun trigger(current: ActiveSession, key: CaptureRequest.Key<Int>, value: Int) {
+        val request = previewRequest(current) ?: return
+        request.set(key, value)
+        current.session.capture(request.build(), null, handler)
+    }
+
+    /** Focuses on a tapped [point] until the scene changes or a few seconds pass. */
+    private fun holdFocus(current: ActiveSession, point: FocusPoint?) {
+        current.focusTimeout?.cancel()
+        current.heldFocus = point
+        startPreview(current)
+        if (point == null) return
+        if (current.lens.canMeterFocus) {
+            trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+        }
+        current.focusTimeout = scope.launch {
+            withTimeoutOrNull(FOCUS_HOLD_MS) {
+                delay(SCENE_SETTLE_MS)
+                current.latest.first {
+                    it?.get(CaptureResult.CONTROL_AF_SCENE_CHANGE) == CaptureResult.CONTROL_AF_SCENE_CHANGE_DETECTED
+                }
+            }
+            // A photo being taken keeps the focus it was promised.
+            oneStill.withLock {
+                if (active !== current || current.heldFocus !== point) return@withLock
+                current.heldFocus = null
+                try {
+                    startPreview(current)
+                } catch (_: CameraAccessException) {
+                    // The device callback reports the loss.
+                } catch (_: IllegalStateException) {
+                    // The session is being replaced.
+                }
+            }
+        }
+    }
 
     override suspend fun startRecording(target: RecordingTarget): Unit = throw EngineException(reason = null)
 
@@ -299,14 +450,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         _previewSize.value = plan.preview
         val preview = previewTarget.first { it != null && it.size == plan.preview }!!.surface
 
-        val still = plan.still?.let { stillReader(it, plan) }
+        val still = plan.still?.let {
+            StillCapture(it, if (plan.stillIsYuv) ImageFormat.YUV_420_888 else ImageFormat.JPEG, handler)
+        }
         val analysis = plan.analysis?.let { analysisReader(it) }
-        val readers = listOfNotNull(still, analysis)
         var session: CameraCaptureSession? = null
         try {
-            session = createSession(listOf(preview) + readers.map { it.surface }) ?: return false
+            session = createSession(listOfNotNull(preview, still?.surface, analysis?.surface)) ?: return false
             val started = ActiveSession(
-                session, lens, config.mode, listOfNotNull(preview, analysis?.surface), readers,
+                session, lens, config.mode, listOfNotNull(preview, analysis?.surface), plan.preview, still, analysis,
             )
             startPreview(started)
             active = started
@@ -317,17 +469,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         } finally {
             if (active == null) {
                 session?.close()
-                readers.forEach { it.close() }
+                still?.close()
+                analysis?.close()
             }
         }
     }
-
-    private fun stillReader(size: PixelSize, plan: StreamPlan) = ImageReader.newInstance(
-        size.width,
-        size.height,
-        if (plan.stillIsYuv) ImageFormat.YUV_420_888 else ImageFormat.JPEG,
-        STILL_BUFFERS,
-    )
 
     private fun analysisReader(size: PixelSize) =
         ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, ANALYSIS_BUFFERS).apply {
@@ -362,50 +508,95 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     private fun startPreview(session: ActiveSession) {
-        val device = open?.device ?: return
-        val template =
-            if (session.mode == CaptureMode.VIDEO) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
-        val request = device.createCaptureRequest(template).apply {
-            session.previewSurfaces.forEach { addTarget(it) }
-            applyControls(session.lens, session.mode)
+        val request = previewRequest(session) ?: return
+        val callback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(
+                source: CameraCaptureSession,
+                request: CaptureRequest,
+                result: TotalCaptureResult,
+            ) {
+                session.latest.value = result
+            }
         }
-        session.session.setRepeatingRequest(request.build(), null, handler)
+        session.session.setRepeatingRequest(request.build(), callback, handler)
     }
 
-    private fun CaptureRequest.Builder.applyControls(lens: LensCapabilities, mode: CaptureMode) {
-        val info = manager.getCameraCharacteristics(lens.id.cameraId)
-        val continuousFocus = if (mode == CaptureMode.VIDEO) {
-            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
-        } else {
-            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+    private fun previewRequest(session: ActiveSession): CaptureRequest.Builder? {
+        val device = open?.device ?: return null
+        val template =
+            if (session.mode == CaptureMode.VIDEO) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+        return device.createCaptureRequest(template).apply {
+            session.previewSurfaces.forEach { addTarget(it) }
+            applyControls(session)
         }
-        val focusModes = info[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES] ?: IntArray(0)
-        if (continuousFocus in focusModes) set(CaptureRequest.CONTROL_AF_MODE, continuousFocus)
+    }
 
-        if (lens.hasFlash && controls.flash == FlashMode.TORCH) {
-            set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
-        }
+    private fun continuousFocus(mode: CaptureMode) = if (mode == CaptureMode.VIDEO) {
+        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+    } else {
+        CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+    }
+
+    private fun canFocus(lens: LensCapabilities, mode: CaptureMode): Boolean {
+        val modes = manager.getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES]
+        return modes != null && continuousFocus(mode) in modes
+    }
+
+    private fun CaptureRequest.Builder.applyControls(current: ActiveSession) {
+        val lens = current.lens
+        val info = manager.getCameraCharacteristics(lens.id.cameraId)
+        if (canFocus(lens, current.mode)) set(CaptureRequest.CONTROL_AF_MODE, continuousFocus(current.mode))
+
+        val flash = if (lens.hasFlash) controls.flash else FlashMode.OFF
+        set(
+            CaptureRequest.CONTROL_AE_MODE,
+            when (flash) {
+                FlashMode.AUTO -> CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH
+                FlashMode.ON -> CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                FlashMode.OFF, FlashMode.TORCH -> CaptureRequest.CONTROL_AE_MODE_ON
+            },
+        )
+        if (flash == FlashMode.TORCH) set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
         set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.evIndex.coerceIn(lens.evMin, lens.evMax))
 
+        val sensor = info[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE] ?: return
+        var visible = Area(0, 0, sensor.width(), sensor.height())
         val zoom = controls.zoom.coerceIn(lens.zoomMin, lens.zoomMax)
         if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) {
             set(CaptureRequest.CONTROL_ZOOM_RATIO, zoom)
         } else {
-            info[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]?.let { area ->
-                val width = (area.width() / zoom).toInt()
-                val height = (area.height() / zoom).toInt()
-                val left = (area.width() - width) / 2
-                val top = (area.height() - height) / 2
-                set(CaptureRequest.SCALER_CROP_REGION, Rect(left, top, left + width, top + height))
+            val width = (visible.width / zoom).toInt()
+            val height = (visible.height / zoom).toInt()
+            val left = (visible.width - width) / 2
+            val top = (visible.height - height) / 2
+            visible = Area(left, top, left + width, top + height)
+            set(CaptureRequest.SCALER_CROP_REGION, visible.toRect())
+        }
+
+        current.heldFocus?.let { point ->
+            val onSensor = focusToSensor(point, lens.sensorOrientation, mirrored = lens.facing == Facing.FRONT)
+            val aspect = current.previewSize.width.toFloat() / current.previewSize.height
+            val area = MeteringRectangle(
+                meteringArea(onSensor, visible, aspect).toRect(),
+                MeteringRectangle.METERING_WEIGHT_MAX,
+            )
+            if (lens.canMeterFocus) {
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(area))
             }
+            if (lens.canMeterExposure) set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(area))
         }
     }
+
+    private fun Area.toRect() = Rect(left, top, right, bottom)
 
     private fun closeSession() {
         val current = active ?: return
         active = null
+        current.focusTimeout?.cancel()
         current.session.close()
-        current.readers.forEach { it.close() }
+        current.still?.close()
+        current.analysis?.close()
     }
 
     /** Waits for the camera to be free, since opening the next one too early can fail. */
@@ -442,7 +633,12 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     private companion object {
         val RETRY_WHEN_FREE = setOf(FailureReason.IN_USE, FailureReason.DISCONNECTED)
-        const val STILL_BUFFERS = 3
+        const val JPEG_QUALITY: Byte = 97
+        const val FRAME_TIMEOUT_MS = 500L
+        const val FOCUS_HOLD_MS = 5_000L
+
+        // Focusing itself changes the picture, which must not count as a new scene.
+        const val SCENE_SETTLE_MS = 1_000L
         const val ANALYSIS_BUFFERS = 2
         const val CLOSE_TIMEOUT_MS = 2_000L
         const val MAX_ERRORS = 20
