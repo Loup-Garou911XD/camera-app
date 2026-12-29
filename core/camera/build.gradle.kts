@@ -6,11 +6,18 @@ plugins {
 
 android {
     namespace = "io.github.loupgarou911xd.camera.core.camera"
+
+    testFixtures {
+        enable = true
+    }
 }
 
 dependencies {
     api(project(":core:settings"))
+    api(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 
+    testImplementation(testFixtures(project(":core:camera")))
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

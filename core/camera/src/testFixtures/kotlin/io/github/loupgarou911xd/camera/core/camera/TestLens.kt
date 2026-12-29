@@ -4,7 +4,7 @@ package io.github.loupgarou911xd.camera.core.camera
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 
 /** A main rear camera; tests override only what they care about. */
-internal fun testLens(
+fun testLens(
     id: String = "0",
     facing: Facing = Facing.BACK,
     focalLengthMm: Float = 5f,
