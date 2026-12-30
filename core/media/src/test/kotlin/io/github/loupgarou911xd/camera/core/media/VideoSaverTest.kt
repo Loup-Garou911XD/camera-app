@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.media
+
+import android.os.ParcelFileDescriptor
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import java.io.IOException
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class VideoSaverTest {
+    private val events = mutableListOf<String>()
+    private var freeBytes = Long.MAX_VALUE
+    private var sanitize: suspend () -> Unit = {}
+
+    private inner class FakeStorage : MediaStorage {
+        override suspend fun create(name: String, mime: String, folderUri: String?): PendingMedia {
+            events += "create $name $mime $folderUri"
+            return object : PendingMedia {
+                override val usedFallbackFolder = folderUri != null
+                override val descriptor: ParcelFileDescriptor get() = error("Not opened here")
+
+                override suspend fun write(bytes: ByteArray) = error("Not used for video")
+
+                override suspend fun publish(): String {
+                    events += "publish"
+                    return "content://$name"
+                }
+
+                override suspend fun discard() {
+                    events += "discard"
+                }
+            }
+        }
+
+        override suspend fun cleanUpOrphans(now: Instant) = Unit
+    }
+
+    private fun TestScope.saver() = PendingVideoSaver(
+        scope = backgroundScope,
+        storage = FakeStorage(),
+        namer = FileNamer(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)) { "random" },
+        freeBytes = { freeBytes },
+        sanitize = {
+            events += "sanitize"
+            sanitize()
+        },
+    )
+
+    @Test
+    fun `private clip is cleaned before it is published`() = runTest {
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.PRIVATE, folderUri = null)
+        val result = saver.finish(media, PrivacyLevel.PRIVATE, hasContent = true)
+
+        assertEquals(SaveResult.Saved("content://random.mp4", usedFallbackFolder = false), result)
+        assertEquals(listOf("create random.mp4 video/mp4 null", "sanitize", "publish"), events)
+    }
+
+    @Test
+    fun `standard clip is published as recorded`() = runTest {
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.STANDARD, folderUri = "content://tree")
+        val result = saver.finish(media, PrivacyLevel.STANDARD, hasContent = true)
+
+        assertTrue((result as SaveResult.Saved).usedFallbackFolder)
+        assertEquals("publish", events.last())
+        assertFalse("sanitize" in events)
+    }
+
+    @Test
+    fun `empty clip is discarded`() = runTest {
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.PRIVATE, folderUri = null)
+        val result = saver.finish(media, PrivacyLevel.PRIVATE, hasContent = false)
+
+        assertEquals(SaveResult.Failed(outOfSpace = false), result)
+        assertEquals("discard", events.last())
+        assertFalse("publish" in events)
+    }
+
+    @Test
+    fun `clip that cannot be cleaned is published only if the user agrees`() = runTest {
+        sanitize = { throw SanitizeException("Unknown layout") }
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.PRIVATE, folderUri = null)
+        val result = saver.finish(media, PrivacyLevel.PRIVATE, hasContent = true) as SaveResult.StripFailed
+        assertEquals("sanitize", events.last())
+
+        assertEquals(SaveResult.Saved("content://random.mp4", usedFallbackFolder = false), result.retryAsIs())
+        assertEquals("publish", events.last())
+    }
+
+    @Test
+    fun `clip that cannot be read is kept out of the gallery`() = runTest {
+        sanitize = { throw IOException("Read error") }
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.PRIVATE, folderUri = null)
+
+        assertTrue(saver.finish(media, PrivacyLevel.PRIVATE, hasContent = true) is SaveResult.StripFailed)
+        assertFalse("publish" in events)
+    }
+
+    @Test
+    fun `leaving the screen does not stop the save`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        sanitize = { gate.await() }
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.PRIVATE, folderUri = null)
+        val screen = launch { saver.finish(media, PrivacyLevel.PRIVATE, hasContent = true) }
+        runCurrent()
+        screen.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("publish", events.last())
+    }
+
+    @Test
+    fun `recording needs room for 30 seconds and 100 MB`() = runTest {
+        val saver = saver()
+        // 8 Mbit/s is 1 MB per second.
+        freeBytes = 130_000_000
+        assertTrue(saver.hasSpaceFor(8_000_000))
+        freeBytes = 129_999_999
+        assertFalse(saver.hasSpaceFor(8_000_000))
+    }
+}
