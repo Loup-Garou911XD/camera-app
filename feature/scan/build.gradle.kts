@@ -8,5 +8,13 @@ android {
 }
 
 dependencies {
+    implementation(libs.zxing.cpp) {
+        // Used by a single function that this app does not call.
+        exclude(group = "androidx.camera")
+    }
+
     testImplementation(libs.junit)
+
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
