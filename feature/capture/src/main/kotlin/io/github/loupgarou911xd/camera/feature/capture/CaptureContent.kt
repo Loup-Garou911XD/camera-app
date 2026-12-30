@@ -273,7 +273,7 @@ private class ModeSwipe {
 @Composable
 private fun ModeRow(mode: CaptureMode, onMode: (CaptureMode) -> Unit) {
     Row(Modifier.background(SCRIM, CircleShape)) {
-        for (option in CaptureMode.entries) {
+        for ((option, name) in MODES) {
             val active = option == mode
             Box(
                 modifier = Modifier
@@ -285,7 +285,7 @@ private fun ModeRow(mode: CaptureMode, onMode: (CaptureMode) -> Unit) {
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(stringResource(modeName(option)), color = if (active) Color.Black else Color.White)
+                Text(stringResource(name), color = if (active) Color.Black else Color.White)
             }
         }
     }
@@ -624,12 +624,6 @@ private fun messageFor(reason: FailureReason) = when (reason) {
 }
 
 @StringRes
-private fun modeName(mode: CaptureMode) = when (mode) {
-    CaptureMode.PHOTO -> R.string.mode_photo
-    CaptureMode.VIDEO -> R.string.mode_video
-}
-
-@StringRes
 private fun flashName(mode: FlashMode) = when (mode) {
     FlashMode.OFF -> R.string.off
     FlashMode.AUTO -> R.string.flash_auto
@@ -647,6 +641,7 @@ private fun flashIcon(mode: FlashMode) = when (mode) {
 
 private val SCRIM = Color.Black.copy(alpha = 0.5f)
 private val RECORD_RED = Color(0xFFE53935)
+private val MODES = listOf(CaptureMode.PHOTO to R.string.mode_photo, CaptureMode.VIDEO to R.string.mode_video)
 private val VIDEO_LIGHT = listOf(FlashMode.OFF, FlashMode.TORCH)
 private val SWIPE = 64.dp
 private const val FOCUS_RING_MS = 1_500L
