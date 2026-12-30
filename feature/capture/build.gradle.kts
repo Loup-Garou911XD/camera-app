@@ -27,4 +27,11 @@ dependencies {
     testImplementation(testFixtures(project(":core:camera")))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(testFixtures(project(":core:camera")))
 }

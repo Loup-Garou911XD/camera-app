@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.feature.capture
+
+import android.view.KeyEvent as NativeKeyEvent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.github.loupgarou911xd.camera.core.camera.CaptureControls
+import io.github.loupgarou911xd.camera.core.camera.EngineState
+import io.github.loupgarou911xd.camera.core.camera.FailureReason
+import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.FocusPoint
+import io.github.loupgarou911xd.camera.core.camera.LensChoice
+import io.github.loupgarou911xd.camera.core.camera.testLens
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
+import io.github.loupgarou911xd.camera.core.ui.CameraTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CaptureContentTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val lens = testLens()
+    private val actions = RecordedActions()
+    private var openedSettings = 0
+    private var state by mutableStateOf(
+        CaptureUiState(
+            engine = EngineState.Previewing,
+            previewSize = PixelSize(1440, 1080),
+            lens = lens,
+            choices = listOf(LensChoice(lens, 1f, "1x"), LensChoice(testLens(id = "2"), 1f, "2x")),
+            canFlip = true,
+            shutterEnabled = true,
+        ),
+    )
+
+    @Before
+    fun setUp() = compose.setContent {
+        CameraTheme {
+            CaptureContent(
+                state = state,
+                actions = actions,
+                onOpenSettings = { openedSettings++ },
+                onOpenLastShot = {},
+                preview = { modifier -> Box(modifier) },
+            )
+        }
+    }
+
+    @Test
+    fun everyControlHasALabelAndIsLargeEnough() {
+        compose.onNodeWithContentDescription("Adjust zoom and brightness").performClick()
+        val minimum = with(compose.density) { 48.dp.toPx() } - 1
+        val nodes = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes()
+        assertTrue("Found only ${nodes.size} controls", nodes.size >= 9)
+        for (node in nodes) {
+            val labels = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+            assertTrue("No label on $node", labels.any { it.isNotBlank() })
+            val bounds = node.touchBoundsInRoot
+            assertTrue("$labels is ${bounds.size}", bounds.width >= minimum && bounds.height >= minimum)
+        }
+    }
+
+    @Test
+    fun shutterWorksThroughItsAccessibilityAction() {
+        compose.onNodeWithContentDescription("Take photo").performSemanticsAction(SemanticsActions.OnClick)
+        assertEquals(1, actions.shutter)
+    }
+
+    @Test
+    fun shutterIsOffWhileSavingIsBehind() {
+        state = state.copy(shutterEnabled = false)
+        compose.onNodeWithContentDescription("Take photo").assertIsNotEnabled()
+    }
+
+    @Test
+    fun tapFocusesWhereThePictureWasTouched() {
+        compose.onNodeWithTag("preview").performTouchInput { click(percentOffset(0.25f, 0.5f)) }
+        val point = actions.focus.single()
+        assertEquals(0.25f, point.x, 0.02f)
+        assertEquals(0.5f, point.y, 0.02f)
+    }
+
+    @Test
+    fun pinchZoomsIn() {
+        compose.onNodeWithTag("preview").performTouchInput {
+            pinch(
+                percentOffset(0.45f, 0.5f), percentOffset(0.2f, 0.5f),
+                percentOffset(0.55f, 0.5f), percentOffset(0.8f, 0.5f),
+            )
+        }
+        assertTrue("${actions.zoom}", actions.zoom.last() > 1f)
+        assertTrue(actions.focus.isEmpty())
+    }
+
+    @Test
+    fun dragUpBrightens() {
+        compose.onNodeWithTag("preview").performTouchInput { swipeUp(centerY + 200, centerY - 200) }
+        assertTrue("${actions.exposure}", actions.exposure.last() > 0)
+        assertTrue(actions.focus.isEmpty())
+    }
+
+    @Test
+    fun volumeKeysFollowTheSetting() {
+        press(NativeKeyEvent.KEYCODE_VOLUME_UP)
+        assertEquals(1, actions.shutter)
+
+        state = state.copy(settings = AppSettings(volumeKeys = VolumeKeyAction.ZOOM), controls = CaptureControls(zoom = 2f))
+        compose.waitForIdle()
+        press(NativeKeyEvent.KEYCODE_VOLUME_UP)
+        press(NativeKeyEvent.KEYCODE_VOLUME_DOWN)
+        assertTrue(actions.zoom[0] > 2f && actions.zoom[1] < 2f)
+
+        state = state.copy(settings = AppSettings(volumeKeys = VolumeKeyAction.SYSTEM))
+        compose.waitForIdle()
+        assertEquals(false, press(NativeKeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(1, actions.shutter)
+    }
+
+    private fun press(code: Int): Boolean =
+        compose.onRoot().let { root ->
+            var used = false
+            for (action in listOf(NativeKeyEvent.ACTION_DOWN, NativeKeyEvent.ACTION_UP)) {
+                used = root.performKeyPress(KeyEvent(NativeKeyEvent(action, code))) || used
+            }
+            used
+        }
+
+    @Test
+    fun flashAndTimerAreChosenFromMenus() {
+        compose.onNodeWithContentDescription("Flash: off").performClick()
+        compose.onNodeWithText("Auto").performClick()
+        assertEquals(listOf(FlashMode.AUTO), actions.flash)
+
+        compose.onNodeWithContentDescription("Timer: off").performClick()
+        compose.onNodeWithText("3 seconds").performClick()
+        assertEquals(listOf(3), actions.timer)
+    }
+
+    @Test
+    fun flashIsHiddenWithoutOne() {
+        state = state.copy(lens = lens.copy(hasFlash = false))
+        compose.onNodeWithContentDescription("Flash: off").assertDoesNotExist()
+    }
+
+    @Test
+    fun privacyChoiceStatesItsLimits() {
+        compose.onNodeWithContentDescription("Privacy: private").performClick()
+        compose.onNodeWithText("still show when", substring = true).assertExists()
+        compose.onNodeWithText("Standard").performClick()
+        assertEquals(listOf(PrivacyLevel.STANDARD), actions.privacy)
+    }
+
+    @Test
+    fun savingWithDetailsNeedsAnExplicitChoice() {
+        state = state.copy(message = CaptureMessage.CannotRemoveDetails)
+        compose.onNodeWithText("Don't save").performClick()
+        assertEquals(0, actions.savedAsIs)
+        assertEquals(1, actions.shown)
+
+        compose.onNodeWithText("Save anyway").performClick()
+        assertEquals(1, actions.savedAsIs)
+    }
+
+    @Test
+    fun failureOffersARetry() {
+        state = state.copy(engine = EngineState.Failed(FailureReason.DEVICE_ERROR), shutterEnabled = false)
+        compose.onNodeWithText("Try again").performClick()
+        assertEquals(1, actions.retry)
+    }
+
+    @Test
+    fun settingsOpen() {
+        compose.onNodeWithContentDescription("Settings").performClick()
+        assertEquals(1, openedSettings)
+    }
+
+    private class RecordedActions : CaptureActions {
+        var shutter = 0
+        var retry = 0
+        var savedAsIs = 0
+        var shown = 0
+        val zoom = mutableListOf<Float>()
+        val exposure = mutableListOf<Int>()
+        val focus = mutableListOf<FocusPoint>()
+        val flash = mutableListOf<FlashMode>()
+        val timer = mutableListOf<Int>()
+        val privacy = mutableListOf<PrivacyLevel>()
+
+        override fun onShutter() { shutter++ }
+        override fun onZoom(zoom: Float) { this.zoom += zoom }
+        override fun onLens(choice: LensChoice) = Unit
+        override fun onFlipCamera() = Unit
+        override fun onFocus(point: FocusPoint) { focus += point }
+        override fun onExposure(evIndex: Int) { exposure += evIndex }
+        override fun onFlash(mode: FlashMode) { flash += mode }
+        override fun onTimer(seconds: Int) { timer += seconds }
+        override fun onPrivacy(level: PrivacyLevel) { privacy += level }
+        override fun onRetry() { retry++ }
+        override fun onSaveAsIs() { savedAsIs++ }
+        override fun onMessageShown() { shown++ }
+    }
+}
