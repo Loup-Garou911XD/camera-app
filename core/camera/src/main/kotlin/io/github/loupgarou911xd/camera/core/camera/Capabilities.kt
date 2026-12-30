@@ -26,6 +26,9 @@ data class LensCapabilities(
     val sensorOrientation: Int,
     val jpegSizes: List<PixelSize>,
     val yuvSizes: List<PixelSize>,
+    /** Larger sizes that the camera delivers too slowly for bursts, which Android lists separately. */
+    val slowJpegSizes: List<PixelSize>,
+    val slowYuvSizes: List<PixelSize>,
     val previewSizes: List<PixelSize>,
     val videoProfiles: List<VideoProfile>,
     val hasFlash: Boolean,

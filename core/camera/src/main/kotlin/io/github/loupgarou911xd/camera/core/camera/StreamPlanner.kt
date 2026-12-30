@@ -31,7 +31,9 @@ object StreamPlanner {
         return when (mode) {
             CaptureMode.PHOTO -> {
                 val useYuv = format != StillFormat.JPEG && lens.yuvSizes.isNotEmpty()
-                val still = (if (useYuv) lens.yuvSizes else lens.jpegSizes).maxBy { it.area }
+                val usual = if (useYuv) lens.yuvSizes else lens.jpegSizes
+                val slow = if (useYuv) lens.slowYuvSizes else lens.slowJpegSizes
+                val still = (if (reduced) usual else usual + slow).maxBy { it.area }
                 StreamPlan(previewFor(lens, still, limit), still, useYuv, analysis = null, video = null)
             }
 

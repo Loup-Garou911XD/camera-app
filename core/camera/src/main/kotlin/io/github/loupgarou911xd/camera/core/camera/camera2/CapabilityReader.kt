@@ -54,6 +54,8 @@ class CapabilityReader(private val manager: CameraManager) {
             sensorOrientation = info[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0,
             jpegSizes = jpegSizes,
             yuvSizes = streams.getOutputSizes(ImageFormat.YUV_420_888).toPixelSizes(),
+            slowJpegSizes = streams.getHighResolutionOutputSizes(ImageFormat.JPEG).toPixelSizes(),
+            slowYuvSizes = streams.getHighResolutionOutputSizes(ImageFormat.YUV_420_888).toPixelSizes(),
             previewSizes = previewSizes,
             videoProfiles = emptyList(),
             hasFlash = info[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true,

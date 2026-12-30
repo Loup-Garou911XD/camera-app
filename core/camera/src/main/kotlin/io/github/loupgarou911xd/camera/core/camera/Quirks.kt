@@ -25,6 +25,8 @@ class QuirkRegistry(private val entries: List<QuirkEntry>) {
             when (quirk) {
                 is Quirk.ExcludeSize -> current.copy(
                     jpegSizes = current.jpegSizes - quirk.size,
+                    slowJpegSizes = current.slowJpegSizes - quirk.size,
+                    slowYuvSizes = current.slowYuvSizes - quirk.size,
                     yuvSizes = current.yuvSizes - quirk.size,
                     previewSizes = current.previewSizes - quirk.size,
                 )
