@@ -20,8 +20,11 @@ import kotlinx.coroutines.withContext
 sealed interface SaveResult {
     data class Saved(val uri: String, val usedFallbackFolder: Boolean) : SaveResult
 
-    /** Nothing was saved. [retryAsIs] saves the camera's file with whatever the camera put in it. */
-    class StripFailed(val retryAsIs: suspend () -> SaveResult) : SaveResult
+    /**
+     * Nothing was saved. [retryAsIs] saves the camera's file with whatever the camera put in it, and
+     * [discard] deletes it. Call one of them.
+     */
+    class StripFailed(val discard: suspend () -> Unit = {}, val retryAsIs: suspend () -> SaveResult) : SaveResult
 
     data class Failed(val outOfSpace: Boolean) : SaveResult
 }

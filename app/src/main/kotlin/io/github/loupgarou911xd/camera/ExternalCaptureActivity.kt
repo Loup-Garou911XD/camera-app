@@ -52,6 +52,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** True if [folder] is at or above this address, however either of them is written. */
+internal fun Uri.isInside(folder: Uri): Boolean =
+    provider == folder.provider && pathSegments.take(folder.pathSegments.size) == folder.pathSegments
+
+/** Android also accepts a user's number in front, as in "0@media". */
+private val Uri.provider get() = authority.orEmpty().substringAfterLast('@')
+
 /** Takes one photo or clip for another app. Nothing leaves the app's cache until the user agrees. */
 @AndroidEntryPoint
 class ExternalCaptureActivity : ComponentActivity() {
@@ -161,9 +168,9 @@ class ExternalCaptureActivity : ComponentActivity() {
      */
     private fun isOwn(target: Uri): Boolean {
         if (target.scheme != "content") return true
-        val authority = target.authority.orEmpty().substringAfterLast('@')
+        val authority = target.provider
         if (authority == packageName || authority.startsWith("$packageName.")) return true
-        if (contentResolver.persistedUriPermissions.any { target.toString().startsWith(it.uri.toString()) }) return true
+        if (contentResolver.persistedUriPermissions.any { target.isInside(it.uri) }) return true
         if (authority != MediaStore.AUTHORITY) return false
         val owner = arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME)
         return contentResolver.query(target, owner, null, null, null)?.use {

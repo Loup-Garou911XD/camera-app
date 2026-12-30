@@ -11,10 +11,12 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.MediaStore.MediaColumns
+import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -42,7 +44,8 @@ interface MediaStorage {
     suspend fun cleanUpOrphans(now: Instant = Instant.now())
 }
 
-class AndroidMediaStorage(private val resolver: ContentResolver) : MediaStorage {
+/** [unfinished] is a folder inside the app that remembers which files elsewhere are not finished. */
+class AndroidMediaStorage(private val resolver: ContentResolver, private val unfinished: File) : MediaStorage {
     override suspend fun create(name: String, mime: String, folderUri: String?): PendingMedia =
         withContext(Dispatchers.IO) {
             folderUri?.let { createInFolder(name, mime, Uri.parse(it)) }
@@ -51,7 +54,7 @@ class AndroidMediaStorage(private val resolver: ContentResolver) : MediaStorage 
 
     private fun createInFolder(name: String, mime: String, tree: Uri): PendingMedia? = try {
         val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-        DocumentsContract.createDocument(resolver, folder, mime, name)?.let { FolderMedia(it) }
+        DocumentsContract.createDocument(resolver, folder, mime, name)?.let { FolderMedia(it, remember(it)) }
     } catch (_: FileNotFoundException) {
         null
     } catch (_: SecurityException) {
@@ -80,6 +83,28 @@ class AndroidMediaStorage(private val resolver: ContentResolver) : MediaStorage 
         val before = (now - ORPHAN_AGE).epochSecond
         for (collection in listOf(IMAGES, VIDEOS)) {
             pendingItems(collection, before).forEach { resolver.delete(it, null, null) }
+        }
+        for (note in unfinished.listFiles().orEmpty().filter { it.lastModified() / 1000 < before }) {
+            try {
+                deleteDocument(Uri.parse(note.readText()))
+            } catch (_: RuntimeException) {
+                // The folder is gone or no longer allowed, so the file is out of reach.
+            }
+            note.delete()
+        }
+    }
+
+    /** Leaves a note about a file that is not finished, for [cleanUpOrphans]. */
+    private fun remember(uri: Uri): File {
+        unfinished.mkdirs()
+        return File(unfinished, UUID.randomUUID().toString()).apply { writeText(uri.toString()) }
+    }
+
+    private fun deleteDocument(uri: Uri) {
+        try {
+            DocumentsContract.deleteDocument(resolver, uri)
+        } catch (_: FileNotFoundException) {
+            // Already gone.
         }
     }
 
@@ -127,18 +152,18 @@ class AndroidMediaStorage(private val resolver: ContentResolver) : MediaStorage 
         }
     }
 
-    /** Folders picked by the user have no pending state, so the file is written in one go. */
-    private inner class FolderMedia(uri: Uri) : ContentMedia(uri) {
+    /** Folders picked by the user have no pending state, so unfinished files are visible there. [note] marks them. */
+    private inner class FolderMedia(uri: Uri, private val note: File) : ContentMedia(uri) {
         override val usedFallbackFolder = false
 
-        override suspend fun publish(): String = uri.toString()
+        override suspend fun publish(): String = withContext(Dispatchers.IO) {
+            note.delete()
+            uri.toString()
+        }
 
         override suspend fun discard() = withContext(Dispatchers.IO) {
-            try {
-                DocumentsContract.deleteDocument(resolver, uri)
-            } catch (_: FileNotFoundException) {
-                // Already gone.
-            }
+            deleteDocument(uri)
+            note.delete()
             Unit
         }
     }

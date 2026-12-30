@@ -110,13 +110,14 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val session: CameraCaptureSession,
         val lens: LensCapabilities,
         val config: SessionConfig,
-        val previewSurfaces: List<Surface>,
+        val preview: Surface,
         val previewSize: PixelSize,
         val still: StillCapture?,
         val analysis: ImageReader?,
         val recorder: VideoRecorder?,
     ) {
         val mode get() = config.mode
+        val previewSurfaces = listOfNotNull(preview, analysis?.surface)
 
         /** The newest preview frame's result. */
         val latest = MutableStateFlow<TotalCaptureResult?>(null)
@@ -127,6 +128,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     private var wanted: SessionConfig? = null
+    private var owner: Any? = null
     private var openJob: Job? = null
     private var reopenedAfterError = false
     private var open: OpenDevice? = null
@@ -167,9 +169,10 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         manager.registerAvailabilityCallback(availability, handler)
     }
 
-    override suspend fun open(config: SessionConfig) {
+    override suspend fun open(config: SessionConfig, owner: Any?) {
         withContext(dispatcher) {
             reopenedAfterError = false
+            this@Camera2Engine.owner = owner
             startOpening(config)
         }.join()
     }
@@ -181,20 +184,38 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         return scope.launch { mutex.withLock { openLocked(config) } }.also { openJob = it }
     }
 
-    override fun attachPreview(target: PreviewTarget?) {
+    override fun attachPreview(target: PreviewTarget) {
         previewTarget.value = target
         scope.launch {
+            // The camera may be opening with the surface of the screen before this one.
+            openJob?.join()
+            if (previewTarget.value !== target || _state.value != EngineState.Previewing) return@launch
+            if (active?.preview !== target.surface) wanted?.let { startOpening(it) }
+        }
+    }
+
+    override fun detachPreview(target: PreviewTarget) {
+        if (!previewTarget.compareAndSet(target, null)) return
+        scope.launch {
             if (openJob?.isActive == true) return@launch
-            if (target == null) {
-                mutex.withLock { if (previewTarget.value == null) closeSession() }
-            } else if (active == null && _state.value == EngineState.Previewing) {
-                wanted?.let { startOpening(it) }
+            mutex.withLock {
+                finishStill()
+                if (previewTarget.value == null) closeSession()
             }
         }
     }
 
-    override fun setAnalyzer(analyzer: ((Image) -> Unit)?) {
+    /** Closing the session would lose a photo that is being taken. */
+    private suspend fun finishStill() {
+        withTimeoutOrNull(STILL_GRACE_MS) { oneStill.withLock {} }
+    }
+
+    override fun setAnalyzer(analyzer: (Image) -> Unit) {
         this.analyzer = analyzer
+    }
+
+    override fun removeAnalyzer(analyzer: (Image) -> Unit) {
+        if (this.analyzer === analyzer) this.analyzer = null
     }
 
     override fun update(controls: CaptureControls) {
@@ -395,11 +416,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         return result
     }
 
-    override suspend fun close() {
+    override suspend fun close(owner: Any?) {
         withContext(NonCancellable + dispatcher) {
+            if (owner != null && owner !== this@Camera2Engine.owner) return@withContext
             wanted = null
             openJob?.cancelAndJoin()
             mutex.withLock {
+                finishStill()
+                // Somebody else may have opened the camera while the photo was finishing.
+                if (wanted != null) return@withLock
                 closeDevice()
                 _previewSize.value = null
                 _state.value = EngineState.Closed
@@ -419,6 +444,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         try {
             val lens = _lenses.value.find { it.id == config.lens }
                 ?: throw EngineException(FailureReason.DISCONNECTED)
+            finishStill()
             closeSession()
             if (open?.device?.id != lens.id.cameraId) {
                 closeDevice()
@@ -515,7 +541,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             val outputs = listOfNotNull(preview, still?.surface, analysis?.surface, recorder?.surface)
             session = createSession(outputs) ?: return false
             val started = ActiveSession(
-                session, lens, config, listOfNotNull(preview, analysis?.surface), plan.preview, still, analysis, recorder,
+                session, lens, config, preview, plan.preview, still, analysis, recorder,
             )
             startPreview(started)
             active = started
@@ -729,6 +755,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         const val SCENE_SETTLE_MS = 1_000L
         const val ANALYSIS_BUFFERS = 2
         const val CLOSE_TIMEOUT_MS = 2_000L
+        const val STILL_GRACE_MS = 5_000L
         const val MAX_ERRORS = 20
     }
 }

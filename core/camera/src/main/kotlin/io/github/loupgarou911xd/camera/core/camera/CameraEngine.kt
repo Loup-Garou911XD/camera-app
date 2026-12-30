@@ -26,14 +26,23 @@ interface CameraEngine {
     /** Failure names only, for the device report. */
     val recentErrors: List<String>
 
-    /** Opens or reconfigures the camera. Failures appear in [state] instead of being thrown. */
-    suspend fun open(config: SessionConfig)
+    /**
+     * Opens or reconfigures the camera for [owner], usually a screen. Failures appear in [state] instead of
+     * being thrown. A photo that is being taken is finished first.
+     */
+    suspend fun open(config: SessionConfig, owner: Any? = null)
 
-    /** Null means the surface is gone. The engine waits until the target has the requested size. */
-    fun attachPreview(target: PreviewTarget?)
+    /** The engine waits until the target has the requested size. */
+    fun attachPreview(target: PreviewTarget)
+
+    /** Call when the surface is gone. Does nothing if another target has been attached since. */
+    fun detachPreview(target: PreviewTarget)
 
     /** Receives frames in scan mode. The engine closes each image when the call returns. */
-    fun setAnalyzer(analyzer: ((Image) -> Unit)?)
+    fun setAnalyzer(analyzer: (Image) -> Unit)
+
+    /** Does nothing if another analyzer has been set since. */
+    fun removeAnalyzer(analyzer: (Image) -> Unit)
 
     fun update(controls: CaptureControls)
 
@@ -50,7 +59,12 @@ interface CameraEngine {
 
     suspend fun stopRecording(): RecordingResult
 
-    suspend fun close()
+    /**
+     * Finishes a photo that is being taken, then closes the camera. Android starts a new screen before it
+     * stops the old one, so this does nothing if somebody other than [owner] has opened the camera since.
+     * Without an [owner] it always closes.
+     */
+    suspend fun close(owner: Any? = null)
 }
 
 data class PreviewTarget(val surface: Surface, val size: PixelSize)

@@ -31,6 +31,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -174,18 +175,44 @@ class OtherAppsTest {
 
     @Test
     fun ownPhotosCannotBeOverwrittenForAnotherApp() {
-        val own = resolver.insert(
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            ContentValues().apply { put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg") },
-        )!!
-        resolver.openOutputStream(own)!!.use { it.write(byteArrayOf(1, 2, 3)) }
-        request(MediaStore.ACTION_IMAGE_CAPTURE, own, skipSystemCheck = true).use { camera ->
-            press("Take photo")
-            waitForReview()
-            compose.onNodeWithText("Use").performClick()
-            assertEquals(Activity.RESULT_CANCELED, camera.answer().resultCode)
+        for (pending in 0..1) {
+            val own = resolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.MediaColumns.IS_PENDING, pending)
+                },
+            )!!
+            try {
+                resolver.openOutputStream(own)!!.use { it.write(byteArrayOf(1, 2, 3)) }
+                request(MediaStore.ACTION_IMAGE_CAPTURE, own, skipSystemCheck = true).use { camera ->
+                    press("Take photo")
+                    waitForReview()
+                    compose.onNodeWithText("Use").performClick()
+                    assertEquals("pending $pending", Activity.RESULT_CANCELED, camera.answer().resultCode)
+                }
+                assertEquals(3, resolver.openInputStream(own)!!.use { it.readBytes().size })
+            } finally {
+                resolver.delete(own, null, null)
+            }
         }
-        assertEquals(3, resolver.openInputStream(own)!!.use { it.readBytes().size })
+    }
+
+    @Test
+    fun chosenFolderIsRecognisedHoweverItIsWritten() {
+        val folder = Uri.parse("content://com.example.documents/tree/primary%3APictures")
+        val inside = listOf(
+            "content://com.example.documents/tree/primary%3APictures/document/primary%3APictures%2Fa.jpg",
+            "content://0@com.example.documents/tree/primary%3APictures/document/primary%3APictures%2Fa.jpg",
+            "content://com.example.documents/tree/primary%3aPictures/document/primary%3aPictures%2fa.jpg",
+            "content://com.example.documents//tree/primary:Pictures/document/primary:Pictures%2Fa.jpg",
+        )
+        for (target in inside) assertTrue(target, Uri.parse(target).isInside(folder))
+        val outside = listOf(
+            "content://com.example.documents/tree/primary%3APictures2/document/x",
+            "content://com.example.other/tree/primary%3APictures/document/x",
+        )
+        for (target in outside) assertFalse(target, Uri.parse(target).isInside(folder))
     }
 
     @Test

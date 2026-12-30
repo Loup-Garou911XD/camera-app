@@ -34,7 +34,7 @@ Delete the photos and videos you took when you are done.
 - [ ] Camera denied: the app explains why it needs it, and leads to system settings once Android stops asking.
 - [ ] Microphone denied: video records without sound and says so.
 - [ ] Location denied: photos save without a place.
-- [ ] Camera switched off in quick settings: the message says so, and the preview returns when it is on again.
+- [ ] Camera switched off in quick settings: the message says so. Once it is on again, "Try again" brings the preview back.
 - [ ] Another app takes the camera: the message says so, and the preview returns afterwards.
 - [ ] Storage full: photos say they were not saved, and a clip is kept up to that point.
 - [ ] Chosen folder deleted: the photo goes to DCIM/Camera, and the app says so.

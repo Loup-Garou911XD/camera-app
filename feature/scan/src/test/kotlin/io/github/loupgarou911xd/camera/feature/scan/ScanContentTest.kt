@@ -16,6 +16,9 @@ class ScanContentTest {
     fun `web addresses can be opened`() {
         assertEquals(ScanContent.Web("https://example.org/a?b=c#d", "https://example.org/a?b=c#d", "example.org"), web("https://example.org/a?b=c#d"))
         assertEquals("example.org", web("HTTP://Example.ORG:8080").asciiHost)
+        // Android only finds a browser if the first part is in lower case.
+        assertEquals("http://Example.ORG:8080/A", web("HTTP://Example.ORG:8080/A").url)
+        assertEquals("HTTP://Example.ORG:8080/A", web("HTTP://Example.ORG:8080/A").raw)
         assertEquals("[2001:db8::1]", web("http://[2001:db8::1]:80/").asciiHost)
         assertEquals("https://example.org", web(" https://example.org\n").url)
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
+import androidx.lifecycle.viewModelScope
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.Facing
@@ -12,8 +13,10 @@ import io.github.loupgarou911xd.camera.core.media.SaveResult
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -240,12 +243,131 @@ class CaptureViewModelTest {
     }
 
     @Test
+    fun `leaving does not close the camera of the next screen`() = runTest {
+        val engine = engine(back)
+        val old = started(engine)
+        val new = started(engine)
+        old.onStop()
+        advanceUntilIdle()
+        assertEquals(EngineState.Previewing, engine.state.value)
+
+        new.onStop()
+        advanceUntilIdle()
+        assertEquals(EngineState.Closed, engine.state.value)
+    }
+
+    @Test
+    fun `photo is saved when the screen closes right after the shutter`() = runTest {
+        val engine = engine(back)
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onStop()
+        viewModel.viewModelScope.cancel()
+        runCurrent()
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, saver.jobs.size)
+        assertEquals(EngineState.Closed, engine.state.value)
+    }
+
+    @Test
+    fun `photo is saved when the lens changes right after the shutter`() = runTest {
+        val engine = engine(front, back)
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onFlipCamera()
+        runCurrent()
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, saver.jobs.size)
+        assertEquals("1", engine.config?.lens?.cameraId)
+        assertEquals(EngineState.Previewing, engine.state.value)
+    }
+
+    @Test
+    fun `shutter looks ready only when it works`() = runTest {
+        val engine = engine(front, back)
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        assertTrue(viewModel.state.value.shutterEnabled)
+
+        // The camera waits for the photo before it switches, and ignores the shutter until it has.
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onFlipCamera()
+        runCurrent()
+        assertFalse(viewModel.state.value.shutterEnabled)
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+        assertTrue(viewModel.state.value.shutterEnabled)
+
+        viewModel.onStop()
+        runCurrent()
+        assertFalse(viewModel.state.value.shutterEnabled)
+    }
+
+    @Test
+    fun `photo that never arrives does not keep the camera open, and is reported`() = runTest {
+        val engine = engine(back)
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onStop()
+        advanceTimeBy(5_001)
+        runCurrent()
+        assertEquals(EngineState.Closed, engine.state.value)
+
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+        assertEquals(CaptureMessage.CaptureFailed, viewModel.state.value.message)
+    }
+
+    @Test
+    fun `each file that cannot be cleaned gets its own answer`() = runTest {
+        val events = mutableListOf<String>()
+        fun offer(name: String) = SaveResult.StripFailed(discard = { events += "discard $name" }) {
+            events += "save $name"
+            SaveResult.Saved("content://$name", usedFallbackFolder = false)
+        }
+        val viewModel = started(engine(back))
+        for (name in listOf("a", "b")) {
+            saver.result = offer(name)
+            viewModel.onShutter()
+            runCurrent()
+        }
+        // Another message must not take the place of the question, nor answer it.
+        saver.result = SaveResult.Failed(outOfSpace = true)
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onMessageShown()
+        runCurrent()
+        assertEquals(CaptureMessage.CannotRemoveDetails, viewModel.state.value.message)
+        assertEquals(emptyList<String>(), events)
+
+        viewModel.onDoNotSave()
+        runCurrent()
+        assertEquals(listOf("discard a"), events)
+        assertEquals(CaptureMessage.CannotRemoveDetails, viewModel.state.value.message)
+        viewModel.onSaveAsIs()
+        runCurrent()
+        assertEquals(listOf("discard a", "save b"), events)
+        assertNull(viewModel.state.value.message)
+    }
+
+    @Test
     fun `dismissing the offer saves nothing`() = runTest {
         saver.result = SaveResult.StripFailed { error("Must not be saved") }
         val viewModel = started(engine(back))
         viewModel.onShutter()
         runCurrent()
-        viewModel.onMessageShown()
+        viewModel.onDoNotSave()
         viewModel.onSaveAsIs()
         runCurrent()
 

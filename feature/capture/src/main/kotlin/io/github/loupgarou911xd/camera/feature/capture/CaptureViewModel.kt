@@ -65,6 +65,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface CaptureMessage {
     /** The user may still save the photo with its details by choosing [CaptureActions.onSaveAsIs]. */
@@ -124,6 +125,7 @@ interface CaptureActions {
     fun onRetry()
     fun onSaveAsIs()
     fun onMessageShown()
+    fun onDoNotSave()
 }
 
 @HiltViewModel
@@ -136,6 +138,8 @@ class CaptureViewModel @Inject constructor(
     private val microphone: Microphone,
 ) : ViewModel(), CaptureActions {
     private data class Local(
+        /** False while the camera opens, switches or closes. The engine shows this a little later. */
+        val isOpen: Boolean = false,
         val mode: CaptureMode = CaptureMode.PHOTO,
         val canChangeMode: Boolean = true,
         val facing: Facing = Facing.BACK,
@@ -147,6 +151,8 @@ class CaptureViewModel @Inject constructor(
         val recordedSeconds: Int? = null,
         val shots: List<String> = emptyList(),
         val message: CaptureMessage? = null,
+        /** Files that could not be cleaned. The user decides about each, oldest first. */
+        val uncleaned: List<SaveResult.StripFailed> = emptyList(),
     )
 
     private class Clip(val media: PendingMedia, val privacy: PrivacyLevel)
@@ -158,7 +164,7 @@ class CaptureViewModel @Inject constructor(
     private var opening: Job? = null
     private var closing: Job? = null
     private var shot: Job? = null
-    private var saveAsIs: (suspend () -> SaveResult)? = null
+    private var shown: PreviewTarget? = null
     private var deviceRotation = 0
 
     /** What the open camera records, or null in photo mode. */
@@ -179,7 +185,7 @@ class CaptureViewModel @Inject constructor(
                 CaptureMode.VIDEO -> if (canRecord) CaptureMode.VIDEO else CaptureMode.PHOTO
                 CaptureMode.PHOTO -> CaptureMode.PHOTO
             }
-            val isReady = engine == EngineState.Previewing && when (mode) {
+            val isReady = local.isOpen && engine == EngineState.Previewing && when (mode) {
                 CaptureMode.SCAN -> false
                 CaptureMode.PHOTO -> !busy
                 CaptureMode.VIDEO -> true
@@ -200,7 +206,7 @@ class CaptureViewModel @Inject constructor(
                 shutterEnabled = isReady || engine is EngineState.Recording,
                 settings = settings,
                 shots = local.shots,
-                message = local.message,
+                message = if (local.uncleaned.isEmpty()) local.message else CaptureMessage.CannotRemoveDetails,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
 
@@ -235,24 +241,32 @@ class CaptureViewModel @Inject constructor(
         started = false
         cancelCountdown()
         opening?.cancel()
+        local.update { it.copy(isOpen = false) }
         locating?.cancel()
-        val unfinished = shot.takeIf { video != null }
-        // A clip must be finished even if this screen is gone for good.
-        closing = viewModelScope.launch {
+        // A photo or clip must be finished even if this screen is gone for good.
+        closing = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             withContext(NonCancellable) {
-                unfinished?.join()
+                if (video != null) shot?.join() else finishPhoto()
                 stopClip()
-                engine.close()
+                engine.close(owner = this@CaptureViewModel)
             }
         }
+    }
+
+    /** Reopening or closing the camera would lose a photo that is on its way. A countdown is not waited for. */
+    private suspend fun finishPhoto() {
+        val photo = shot?.takeIf { local.value.countdown == null } ?: return
+        withTimeoutOrNull(PHOTO_TIMEOUT_MS) { photo.join() }
     }
 
     private fun reopen() {
         val previousClose = closing
         opening?.cancel()
+        local.update { it.copy(isOpen = false) }
         opening = viewModelScope.launch {
             // A late close must not shut the camera that is about to open.
             previousClose?.join()
+            if (video == null) finishPhoto()
             val all = engine.lenses.first { it.isNotEmpty() }
             val facing = local.value.facing.takeIf { wanted -> all.any { it.facing == wanted } } ?: all.first().facing
             val choices = LensCatalog.choices(all, facing)
@@ -279,7 +293,11 @@ class CaptureViewModel @Inject constructor(
                 isScanning -> CaptureMode.SCAN
                 else -> CaptureMode.PHOTO
             }
-            engine.open(SessionConfig(choice.lens.id, mode, current.format, profile, current.stabilize))
+            engine.open(
+                SessionConfig(choice.lens.id, mode, current.format, profile, current.stabilize),
+                owner = this@CaptureViewModel,
+            )
+            local.update { it.copy(isOpen = true) }
         }
     }
 
@@ -297,7 +315,12 @@ class CaptureViewModel @Inject constructor(
         deviceRotation = degrees
     }
 
-    fun onPreviewTarget(target: PreviewTarget?) = engine.attachPreview(target)
+    /** Null means the surface is gone. */
+    fun onPreviewTarget(target: PreviewTarget?) {
+        val previous = shown
+        shown = target
+        if (target != null) engine.attachPreview(target) else previous?.let(engine::detachPreview)
+    }
 
     override fun onShutter() {
         if (engine.state.value is EngineState.Recording) {
@@ -308,7 +331,7 @@ class CaptureViewModel @Inject constructor(
             cancelCountdown()
             return
         }
-        if (isScanning || opening?.isActive == true || engine.state.value != EngineState.Previewing) return
+        if (isScanning || !local.value.isOpen || engine.state.value != EngineState.Previewing) return
         val profile = video
         if (profile == null && saver.busy.value) return
         shot = viewModelScope.launch {
@@ -321,7 +344,8 @@ class CaptureViewModel @Inject constructor(
             } finally {
                 local.update { it.copy(countdown = null) }
             }
-            if (profile == null) takePhoto(current) else startClip(current, profile)
+            // Once the picture is being taken, leaving must not lose it.
+            if (profile == null) withContext(NonCancellable) { takePhoto(current) } else startClip(current, profile)
         }
     }
 
@@ -454,9 +478,8 @@ class CaptureViewModel @Inject constructor(
                     if (!handedOver) frame.close()
                 }
             }
-        } catch (e: EngineException) {
-            // Without a reason the camera was only closing or switching.
-            if (e.reason != null) local.update { it.copy(message = CaptureMessage.CaptureFailed) }
+        } catch (_: EngineException) {
+            report(CaptureMessage.CaptureFailed)
         }
     }
 
@@ -496,10 +519,7 @@ class CaptureViewModel @Inject constructor(
                 it.copy(shots = it.shots + result.uri, message = message)
             }
 
-            is SaveResult.StripFailed -> {
-                saveAsIs = result.retryAsIs
-                local.update { it.copy(message = CaptureMessage.CannotRemoveDetails) }
-            }
+            is SaveResult.StripFailed -> local.update { it.copy(uncleaned = it.uncleaned + result) }
 
             is SaveResult.Failed -> local.update {
                 it.copy(message = if (result.outOfSpace) CaptureMessage.StorageFull else CaptureMessage.SaveFailed)
@@ -508,15 +528,24 @@ class CaptureViewModel @Inject constructor(
     }
 
     override fun onSaveAsIs() {
-        val save = saveAsIs ?: return
-        onMessageShown()
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { show(save()) }
+        val file = nextUncleaned() ?: return
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { show(file.retryAsIs()) }
     }
 
-    override fun onMessageShown() {
-        saveAsIs = null
-        local.update { it.copy(message = null) }
+    override fun onDoNotSave() {
+        val file = nextUncleaned() ?: return
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) { file.discard() }
+        }
     }
+
+    private fun nextUncleaned(): SaveResult.StripFailed? {
+        val file = local.value.uncleaned.firstOrNull() ?: return null
+        local.update { it.copy(uncleaned = it.uncleaned - file) }
+        return file
+    }
+
+    override fun onMessageShown() = local.update { it.copy(message = null) }
 
     private fun cancelCountdown() {
         if (local.value.countdown != null) shot?.cancel()
@@ -562,4 +591,9 @@ class CaptureViewModel @Inject constructor(
     }
 
     override fun onRetry() = reopen()
+
+    private companion object {
+        // Focusing, measuring the flash, a long exposure and the location together stay well below this.
+        const val PHOTO_TIMEOUT_MS = 5_000L
+    }
 }

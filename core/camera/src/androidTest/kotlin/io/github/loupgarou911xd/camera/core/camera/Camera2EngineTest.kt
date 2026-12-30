@@ -22,6 +22,7 @@ import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -48,6 +49,9 @@ class Camera2EngineTest {
     private val readers = mutableListOf<ImageReader>()
     private lateinit var engine: Camera2Engine
 
+    @Volatile
+    private var attached: PreviewTarget? = null
+
     @Before
     fun setUp() {
         engine = Camera2Engine(context, QuirkRegistry.Default)
@@ -61,7 +65,7 @@ class Camera2EngineTest {
                     frames.incrementAndGet()
                 }, Handler(Looper.getMainLooper()))
                 readers += reader
-                engine.attachPreview(PreviewTarget(reader.surface, size))
+                attached = PreviewTarget(reader.surface, size).also(engine::attachPreview)
             }
         }
     }
@@ -213,6 +217,52 @@ class Camera2EngineTest {
         while (luma.hasRemaining()) sum += luma.get().toInt() and 0xFF
         frame.close()
         assertTrue("The photo is black", sum > 0)
+    }
+
+    @Test
+    fun photoInProgressIsFinishedBeforeTheCameraChanges() = runBlocking {
+        val lenses = lenses()
+        val changes = listOf<suspend () -> Unit>(
+            { engine.close() },
+            { engine.open(photoOf(lenses.last(), StillFormat.JPEG)) },
+            { engine.detachPreview(attached!!) },
+        )
+        for ((i, change) in changes.withIndex()) {
+            engine.open(photoOf(lenses.first(), StillFormat.JPEG))
+            // This test's screen brings a new surface each time, and the camera restarts once to use it.
+            delay(500)
+            withTimeout(5_000) { engine.state.first { it == EngineState.Previewing } }
+            val photo = async(Dispatchers.Default) { runCatching { engine.capture(StillRequest(0)) } }
+            delay(20)
+            change()
+            val result = photo.await()
+            assertTrue("change $i: ${result.exceptionOrNull()}", result.isSuccess)
+            result.getOrThrow().close()
+        }
+    }
+
+    @Test
+    fun closingOneScreenLeavesTheNextOneRunning() = runBlocking {
+        val lens = lenses().first()
+        engine.open(photoOf(lens, StillFormat.JPEG), owner = "old")
+        val old = attached!!
+        engine.open(photoOf(lens, StillFormat.JPEG), owner = "new")
+        // The new screen brings its own surface, and then the old one goes away.
+        val reader = ImageReader.newInstance(old.size.width, old.size.height, ImageFormat.PRIVATE, 3)
+        val newFrames = AtomicInteger()
+        reader.setOnImageAvailableListener({
+            it.acquireLatestImage()?.close()
+            newFrames.incrementAndGet()
+        }, Handler(Looper.getMainLooper()))
+        readers += reader
+        engine.attachPreview(PreviewTarget(reader.surface, old.size))
+        engine.close(owner = "old")
+        engine.detachPreview(old)
+
+        withTimeout(5_000) { while (newFrames.get() < 5) delay(20) }
+        assertEquals(EngineState.Previewing, engine.state.value)
+        engine.close(owner = "new")
+        assertEquals(EngineState.Closed, engine.state.value)
     }
 
     @Test

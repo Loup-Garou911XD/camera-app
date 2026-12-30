@@ -15,7 +15,7 @@ The name and app ID are provisional.
 
 ## Privacy
 
-- The app does not ask for internet access. Every build fails if that permission appears.
+- The app does not ask for internet access. Every check on GitHub fails if that permission appears.
 - **Private** removes camera, time and location details, and gives files random names.
 - **Standard** keeps camera settings and time. Location is added only if you turn it on.
 

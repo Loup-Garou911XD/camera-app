@@ -3,9 +3,11 @@ package io.github.loupgarou911xd.camera.core.media
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
@@ -20,14 +22,22 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class MediaStorageTest {
-    private val resolver = ApplicationProvider.getApplicationContext<Context>().contentResolver
-    private val storage = AndroidMediaStorage(resolver)
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val resolver = context.contentResolver
+    private val unfinished = File(context.cacheDir, "unfinished")
+    private val storage = AndroidMediaStorage(resolver, unfinished)
+    private val chosenFolder = File(context.cacheDir, "chosen")
+    private val chosenUri = DocumentsContract.buildTreeDocumentUri("${context.packageName}.folder", "root").toString()
     private val name = "test-${UUID.randomUUID()}.jpg"
     private val content = byteArrayOf(1, 2, 3)
     private val saved = mutableListOf<Uri>()
 
     @After
-    fun deleteOwnFiles() = saved.forEach { resolver.delete(it, null, null) }
+    fun deleteOwnFiles() {
+        saved.forEach { resolver.delete(it, null, null) }
+        chosenFolder.deleteRecursively()
+        unfinished.deleteRecursively()
+    }
 
     private fun findFolder(): String? = resolver.query(
         MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
@@ -71,6 +81,24 @@ class MediaStorageTest {
         storage.cleanUpOrphans(Instant.now() + Duration.ofHours(2))
         assertTrue("old leftover survived", runCatching { old.write(content); old.publish() }.getOrNull() == null)
         assertTrue("published file was removed", findFolder() != null)
+    }
+
+    @Test
+    fun cleanUpRemovesUnfinishedFilesFromAChosenFolder(): Unit = runBlocking {
+        val finished = storage.create("finished.jpg", "image/jpeg", chosenUri)
+        finished.write(content)
+        finished.publish()
+        storage.create("refused.jpg", "image/jpeg", chosenUri).discard()
+        // As if the app had been killed while it was writing.
+        storage.create("broken.mp4", "video/mp4", chosenUri).write(content)
+        assertEquals(setOf("finished.jpg", "broken.mp4"), chosenFolder.list()!!.toSet())
+
+        val nextStart = AndroidMediaStorage(resolver, unfinished)
+        nextStart.cleanUpOrphans(Instant.now())
+        assertTrue("fresh file was removed", "broken.mp4" in chosenFolder.list()!!)
+        nextStart.cleanUpOrphans(Instant.now() + Duration.ofHours(2))
+        assertEquals(listOf("finished.jpg"), chosenFolder.list()!!.toList())
+        assertEquals(0, unfinished.list()!!.size)
     }
 
     @Test

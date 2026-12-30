@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.scan
 
+import android.media.Image
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,9 +34,11 @@ class ScanViewModel @Inject constructor(private val engine: CameraEngine) : View
     private var closed: String? = null
     private var closedSeen: TimeMark? = null
 
-    fun onStart() = engine.setAnalyzer { image -> offer { Luma.copyOf(image) } }
+    private val onImage: (Image) -> Unit = { image -> offer { Luma.copyOf(image) } }
 
-    fun onStop() = engine.setAnalyzer(null)
+    fun onStart() = engine.setAnalyzer(onImage)
+
+    fun onStop() = engine.removeAnalyzer(onImage)
 
     /** Called on the camera's thread, so it only copies the picture. Skips it while still busy with another. */
     internal fun offer(picture: () -> Luma) {

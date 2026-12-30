@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 
@@ -43,6 +44,18 @@ class ScanViewModelTest {
         seen = code
         viewModel.frame()
         runCurrent()
+    }
+
+    @Test
+    fun `leaving keeps the analyzer of the next screen`() {
+        val engine = FakeCameraEngine(emptyList())
+        val old = ScanViewModel(engine).apply { onStart() }
+        val new = ScanViewModel(engine).apply { onStart() }
+        val expected = engine.analyzer
+        old.onStop()
+        assertSame(expected, engine.analyzer)
+        new.onStop()
+        assertNull(engine.analyzer)
     }
 
     @Test

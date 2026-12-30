@@ -567,14 +567,15 @@ private fun LastShot(uri: String, onOpen: (String) -> Unit) {
 private fun Messages(message: CaptureMessage?, actions: CaptureActions) {
     if (message == CaptureMessage.CannotRemoveDetails) {
         AlertDialog(
-            onDismissRequest = actions::onMessageShown,
+            // "Don't save" deletes the file, so a tap beside the question must not count as an answer.
+            onDismissRequest = {},
             title = { Text(stringResource(R.string.strip_failed_title)) },
             text = { Text(stringResource(R.string.strip_failed_text)) },
             confirmButton = {
                 TextButton(onClick = actions::onSaveAsIs) { Text(stringResource(R.string.save_anyway)) }
             },
             dismissButton = {
-                TextButton(onClick = actions::onMessageShown) { Text(stringResource(R.string.do_not_save)) }
+                TextButton(onClick = actions::onDoNotSave) { Text(stringResource(R.string.do_not_save)) }
             },
         )
         return

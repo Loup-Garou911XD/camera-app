@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -77,8 +79,8 @@ class LockScreenTest {
         shell("input keyevent KEYCODE_WAKEUP")
     }
 
-    private fun waitFor(what: String, condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
+    private fun waitFor(what: String, seconds: Int = 10, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + seconds * 1_000
         while (!condition()) {
             assertTrue("Timed out waiting for $what", System.currentTimeMillis() < deadline)
             Thread.sleep(100)
@@ -102,11 +104,10 @@ class LockScreenTest {
 
     private fun takePhoto() {
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithContentDescription("Take photo").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasContentDescription("Take photo") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
-        // The shutter only works once the preview runs.
+        compose.onNodeWithContentDescription("Take photo").performClick()
         compose.waitUntil(15_000) {
-            compose.onNodeWithContentDescription("Take photo").performClick()
             compose.onAllNodesWithContentDescription(LAST_SHOT).fetchSemanticsNodes().isNotEmpty()
         }
     }
@@ -118,7 +119,7 @@ class LockScreenTest {
             compose.onNodeWithContentDescription(LAST_SHOT).assertDoesNotExist()
             takePhoto()
             compose.onNodeWithContentDescription(LAST_SHOT).performClick()
-            compose.onNodeWithText("1 of", substring = true).assertExists()
+            compose.onNodeWithText("1 of 1").assertExists()
             assertTrue(keyguard.isDeviceLocked)
 
             sleepAndWake()
@@ -159,9 +160,15 @@ class LockScreenTest {
             compose.onNodeWithContentDescription("Settings").performClick()
             Thread.sleep(1_500)
             assertTrue(keyguard.isDeviceLocked)
-            shell("input text $PIN")
-            shell("input keyevent KEYCODE_ENTER")
-            waitFor("the unlock") { !keyguard.isDeviceLocked }
+            var tries = 0
+            waitFor("the unlock", seconds = 25) {
+                // A slow emulator may still be drawing the PIN screen, which then misses what is typed.
+                if (tries++ % 50 == 0) {
+                    shell("input text $PIN")
+                    shell("input keyevent KEYCODE_ENTER")
+                }
+                !keyguard.isDeviceLocked
+            }
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithText("Photo format").fetchSemanticsNodes().isNotEmpty()
             }

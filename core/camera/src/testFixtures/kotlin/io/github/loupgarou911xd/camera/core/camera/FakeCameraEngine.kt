@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.core.camera
 
 import android.media.Image
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.yield
@@ -26,6 +27,16 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     var recording: RecordingTarget? = null
         private set
 
+    var preview: PreviewTarget? = null
+        private set
+    var analyzer: ((Image) -> Unit)? = null
+        private set
+
+    /** When set, photos are not ready until this completes. */
+    var exposure: CompletableDeferred<Unit>? = null
+
+    private var owner: Any? = null
+    private var sessions = 0
     private var nextFailure: FailureReason? = null
     private var nextRecordingFailure: FailureReason? = null
 
@@ -43,7 +54,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         recordingEnded.emit(RecordingResult(durationMs = 1_000, cause = cause, hasContent = true))
     }
 
-    override suspend fun open(config: SessionConfig) {
+    override suspend fun open(config: SessionConfig, owner: Any?) {
+        this.owner = owner
+        sessions++
         this.config = config
         state.value = EngineState.Opening
         yield()
@@ -53,9 +66,21 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         state.value = failure?.let { EngineState.Failed(it) } ?: EngineState.Previewing
     }
 
-    override fun attachPreview(target: PreviewTarget?) = Unit
+    override fun attachPreview(target: PreviewTarget) {
+        preview = target
+    }
 
-    override fun setAnalyzer(analyzer: ((Image) -> Unit)?) = Unit
+    override fun detachPreview(target: PreviewTarget) {
+        if (preview === target) preview = null
+    }
+
+    override fun setAnalyzer(analyzer: (Image) -> Unit) {
+        this.analyzer = analyzer
+    }
+
+    override fun removeAnalyzer(analyzer: (Image) -> Unit) {
+        if (this.analyzer === analyzer) this.analyzer = null
+    }
 
     override fun update(controls: CaptureControls) {
         this.controls = controls
@@ -64,6 +89,10 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     override suspend fun capture(request: StillRequest): CapturedFrame {
         requirePreview()
         captures++
+        val session = sessions
+        exposure?.await()
+        // Like the real camera, which drops a photo when its session is replaced.
+        if (session != sessions) throw EngineException(reason = null)
         return CapturedFrame(ImageData.Jpeg(ByteArray(0)), request.deviceRotation, mirrored = false, result = null)
     }
 
@@ -94,8 +123,10 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         return RecordingResult(durationMs = 1_000, cause = StopCause.USER, hasContent = true)
     }
 
-    override suspend fun close() {
+    override suspend fun close(owner: Any?) {
+        if (owner != null && owner !== this.owner) return
         if (state.value is EngineState.Recording) interruptRecording()
+        sessions++
         state.value = EngineState.Closed
     }
 

@@ -11,9 +11,12 @@ sealed interface ScanContent {
     /** For copying: exactly what the code contained. */
     val raw: String
 
-    /** [asciiHost] is the server that would really be visited, without lookalike letters. */
+    /**
+     * [url] is for opening: its scheme is in lower case, because Android finds no browser otherwise.
+     * [asciiHost] is the server that would really be visited, without lookalike letters.
+     */
     data class Web(override val display: String, val url: String, val asciiHost: String) : ScanContent {
-        override val raw get() = url
+        override val raw get() = display
     }
 
     data class Text(override val display: String, override val raw: String) : ScanContent
@@ -25,7 +28,7 @@ sealed interface ScanContent {
         fun parse(raw: String): ScanContent {
             val url = raw.trim()
             val host = webHost(url) ?: return Text(reveal(raw), raw)
-            return Web(url, url, host)
+            return Web(url, url.substringBefore(':').lowercase() + ":" + url.substringAfter(':'), host)
         }
 
         private fun webHost(url: String): String? {

@@ -57,7 +57,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun storage(@ApplicationContext context: Context): MediaStorage = AndroidMediaStorage(context.contentResolver)
+    fun storage(@ApplicationContext context: Context): MediaStorage =
+        AndroidMediaStorage(context.contentResolver, unfinished = File(context.filesDir, "unfinished"))
 
     @Provides
     @Singleton

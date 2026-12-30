@@ -2,8 +2,10 @@
 package io.github.loupgarou911xd.camera
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
 import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
@@ -12,9 +14,11 @@ import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -86,6 +90,27 @@ class SoakTest {
             repeat(20) { compose.onNodeWithContentDescription(flip).performClick() }
             takePhoto()
             compose.waitUntil(15_000) { photos().size == before.size + 1 }
+        }
+    }
+
+    @Test
+    fun cameraWorksInBothScreensWhenItIsOpenedTwice() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        ActivityScenario.launch(MainActivity::class.java).use { first ->
+            takePhoto()
+            compose.waitUntil(15_000) { photos().size == before.size + 1 }
+            first.onActivity {
+                it.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).setPackage(context.packageName))
+            }
+            compose.waitUntil(15_000) { first.state == Lifecycle.State.CREATED }
+            takePhoto()
+            compose.waitUntil(15_000) { photos().size == before.size + 2 }
+
+            InstrumentationRegistry.getInstrumentation().uiAutomation
+                .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            compose.waitUntil(15_000) { first.state == Lifecycle.State.RESUMED }
+            takePhoto()
+            compose.waitUntil(15_000) { photos().size == before.size + 3 }
         }
     }
 

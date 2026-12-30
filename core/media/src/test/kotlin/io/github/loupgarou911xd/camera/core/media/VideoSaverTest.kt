@@ -24,9 +24,12 @@ class VideoSaverTest {
     private var freeBytes = Long.MAX_VALUE
     private var sanitize: suspend () -> Unit = {}
     private var isSeekable = true
+    private var createError: RuntimeException? = null
+    private var providerError: RuntimeException? = null
 
     private inner class FakeStorage : MediaStorage {
         override suspend fun create(name: String, mime: String, folderUri: String?): PendingMedia {
+            createError?.let { throw it }
             events += "create $name $mime $folderUri"
             return object : PendingMedia {
                 override val usedFallbackFolder = false
@@ -35,11 +38,13 @@ class VideoSaverTest {
                 override suspend fun write(bytes: ByteArray) = error("Not used for video")
 
                 override suspend fun publish(): String {
+                    providerError?.let { throw it }
                     events += "publish"
                     return "content://$name"
                 }
 
                 override suspend fun discard() {
+                    providerError?.let { throw it }
                     events += "discard"
                 }
             }
@@ -115,6 +120,39 @@ class VideoSaverTest {
 
         assertEquals(SaveResult.Saved("content://random.mp4", usedFallbackFolder = false), result.retryAsIs())
         assertEquals("publish", events.last())
+    }
+
+    @Test
+    fun `refused clip is deleted`() = runTest {
+        sanitize = { throw SanitizeException("Unknown layout") }
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.PRIVATE, folderUri = null)
+        val result = saver.finish(media, PrivacyLevel.PRIVATE, hasContent = true) as SaveResult.StripFailed
+        result.discard()
+
+        assertEquals("discard", events.last())
+        assertFalse("publish" in events)
+    }
+
+    @Test
+    fun `folder that breaks while recording is a failed save`() = runTest {
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.STANDARD, folderUri = null)
+        for (error in listOf(SecurityException("Access lost"), IllegalArgumentException("Folder gone"))) {
+            providerError = error
+            val failed = SaveResult.Failed(outOfSpace = false)
+            assertEquals(failed, saver.finish(media, PrivacyLevel.STANDARD, hasContent = true))
+            assertEquals(failed, saver.finish(media, PrivacyLevel.STANDARD, hasContent = false))
+            sanitize = { throw error }
+            assertTrue(saver.finish(media, PrivacyLevel.PRIVATE, hasContent = true) is SaveResult.StripFailed)
+        }
+    }
+
+    @Test
+    fun `folder that refuses a new clip is an input or output error`() = runTest {
+        createError = UnsupportedOperationException("Read only")
+        val error = runCatching { saver().begin(PrivacyLevel.STANDARD, folderUri = "content://tree") }.exceptionOrNull()
+        assertTrue("$error", error is IOException)
     }
 
     @Test

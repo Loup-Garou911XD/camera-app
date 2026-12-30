@@ -190,7 +190,7 @@ class CaptureContentTest {
         state = state.copy(message = CaptureMessage.CannotRemoveDetails)
         compose.onNodeWithText("Don't save").performClick()
         assertEquals(0, actions.savedAsIs)
-        assertEquals(1, actions.shown)
+        assertEquals(1, actions.refused)
 
         compose.onNodeWithText("Save anyway").performClick()
         assertEquals(1, actions.savedAsIs)
@@ -297,6 +297,7 @@ class CaptureContentTest {
         var retry = 0
         var savedAsIs = 0
         var shown = 0
+        var refused = 0
         val zoom = mutableListOf<Float>()
         val exposure = mutableListOf<Int>()
         val focus = mutableListOf<FocusPoint>()
@@ -318,5 +319,6 @@ class CaptureContentTest {
         override fun onRetry() { retry++ }
         override fun onSaveAsIs() { savedAsIs++ }
         override fun onMessageShown() { shown++ }
+        override fun onDoNotSave() { refused++ }
     }
 }
