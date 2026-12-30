@@ -73,6 +73,7 @@ data class SessionConfig(
     val mode: CaptureMode,
     val format: StillFormat,
     val video: VideoProfile?,
+    val stabilize: Boolean = true,
 )
 
 enum class FlashMode { OFF, AUTO, ON, TORCH }

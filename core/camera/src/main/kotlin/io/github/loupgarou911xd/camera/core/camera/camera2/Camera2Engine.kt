@@ -47,11 +47,13 @@ import io.github.loupgarou911xd.camera.core.camera.RecordingResult
 import io.github.loupgarou911xd.camera.core.camera.RecordingTarget
 import io.github.loupgarou911xd.camera.core.camera.SessionConfig
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
+import io.github.loupgarou911xd.camera.core.camera.StopCause
 import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
 import io.github.loupgarou911xd.camera.core.camera.focusToSensor
 import io.github.loupgarou911xd.camera.core.camera.meteringArea
 import io.github.loupgarou911xd.camera.core.camera.outputRotation
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -98,7 +100,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     override val state = _state.asStateFlow()
     override val lenses = _lenses.asStateFlow()
     override val previewSize: StateFlow<PixelSize?> = _previewSize.asStateFlow()
-    override val recordingEnded = MutableSharedFlow<RecordingResult>()
+    override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
     override val recentErrors: List<String> get() = synchronized(errors) { errors.toList() }
 
     private class OpenDevice(val device: CameraDevice, val closed: CompletableDeferred<Unit>)
@@ -106,12 +108,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private class ActiveSession(
         val session: CameraCaptureSession,
         val lens: LensCapabilities,
-        val mode: CaptureMode,
+        val config: SessionConfig,
         val previewSurfaces: List<Surface>,
         val previewSize: PixelSize,
         val still: StillCapture?,
         val analysis: ImageReader?,
+        val recorder: VideoRecorder?,
     ) {
+        val mode get() = config.mode
+
         /** The newest preview frame's result. */
         val latest = MutableStateFlow<TotalCaptureResult?>(null)
 
@@ -333,13 +338,61 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         }
     }
 
-    override suspend fun startRecording(target: RecordingTarget): Unit = throw EngineException(reason = null)
+    override suspend fun startRecording(target: RecordingTarget) = withContext(dispatcher) {
+        val current = active
+        val recorder = current?.recorder
+        if (recorder == null || _state.value != EngineState.Previewing) throw EngineException(reason = null)
+        val rotation = outputRotation(current.lens.sensorOrientation, target.deviceRotation, current.lens.facing)
+        try {
+            recorder.start(target, rotation) { cause -> if (active === current) endRecording(current, cause) }
+            startPreview(current)
+            _state.value = EngineState.Recording(paused = false)
+        } catch (_: IOException) {
+            throw EngineException(FailureReason.DEVICE_ERROR)
+        } catch (e: CameraAccessException) {
+            recorder.stop(StopCause.INTERRUPTED)
+            throw EngineException(reasonFor(e))
+        }
+    }
 
-    override suspend fun pauseRecording(): Unit = throw EngineException(reason = null)
+    override suspend fun pauseRecording() = withContext(dispatcher) {
+        currentRecorder().pause()
+        _state.value = EngineState.Recording(paused = true)
+    }
 
-    override suspend fun resumeRecording(): Unit = throw EngineException(reason = null)
+    override suspend fun resumeRecording() = withContext(dispatcher) {
+        currentRecorder().resume()
+        _state.value = EngineState.Recording(paused = false)
+    }
 
-    override suspend fun stopRecording(): RecordingResult = throw EngineException(reason = null)
+    override suspend fun stopRecording(): RecordingResult = withContext(dispatcher) {
+        currentRecorder()
+        finishRecording(active!!, StopCause.USER)
+    }
+
+    private fun currentRecorder(): VideoRecorder =
+        active?.recorder?.takeIf { it.isRecording } ?: throw EngineException(reason = null)
+
+    private fun endRecording(current: ActiveSession, cause: StopCause) {
+        if (current.recorder?.isRecording != true) return
+        recordingEnded.tryEmit(finishRecording(current, cause))
+    }
+
+    private fun finishRecording(current: ActiveSession, cause: StopCause): RecordingResult {
+        val recorder = current.recorder!!
+        recorder.takesFrames = false
+        try {
+            // Frames sent to a stopped recorder could block the camera.
+            startPreview(current)
+        } catch (_: CameraAccessException) {
+            // The device callback reports the loss.
+        } catch (_: IllegalStateException) {
+            // The session is being replaced.
+        }
+        val result = recorder.stop(cause)
+        if (_state.value is EngineState.Recording) _state.value = EngineState.Previewing
+        return result
+    }
 
     override suspend fun close() {
         withContext(NonCancellable + dispatcher) {
@@ -454,11 +507,14 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             StillCapture(it, if (plan.stillIsYuv) ImageFormat.YUV_420_888 else ImageFormat.JPEG, handler)
         }
         val analysis = plan.analysis?.let { analysisReader(it) }
+        val recorder = plan.video?.let { VideoRecorder(context, config.video!!) }
         var session: CameraCaptureSession? = null
         try {
-            session = createSession(listOfNotNull(preview, still?.surface, analysis?.surface)) ?: return false
+            recorder?.prepareSurface()
+            val outputs = listOfNotNull(preview, still?.surface, analysis?.surface, recorder?.surface)
+            session = createSession(outputs) ?: return false
             val started = ActiveSession(
-                session, lens, config.mode, listOfNotNull(preview, analysis?.surface), plan.preview, still, analysis,
+                session, lens, config, listOfNotNull(preview, analysis?.surface), plan.preview, still, analysis, recorder,
             )
             startPreview(started)
             active = started
@@ -466,11 +522,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         } catch (_: IllegalArgumentException) {
             // Thrown for unsupported sizes and for a surface that has just been destroyed.
             return false
+        } catch (_: IOException) {
+            // The encoder refused the video settings.
+            return false
         } finally {
             if (active == null) {
                 session?.close()
                 still?.close()
                 analysis?.close()
+                recorder?.release()
             }
         }
     }
@@ -527,6 +587,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             if (session.mode == CaptureMode.VIDEO) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
         return device.createCaptureRequest(template).apply {
             session.previewSurfaces.forEach { addTarget(it) }
+            session.recorder?.takeIf { it.takesFrames }?.let { addTarget(it.surface) }
             applyControls(session)
         }
     }
@@ -547,7 +608,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val info = manager.getCameraCharacteristics(lens.id.cameraId)
         if (canFocus(lens, current.mode)) set(CaptureRequest.CONTROL_AF_MODE, continuousFocus(current.mode))
 
-        val flash = if (lens.hasFlash) controls.flash else FlashMode.OFF
+        if (current.mode == CaptureMode.VIDEO) applyVideo(current, info)
+
+        // A video can only be lit all the time.
+        val usable = lens.hasFlash && (current.mode != CaptureMode.VIDEO || controls.flash == FlashMode.TORCH)
+        val flash = if (usable) controls.flash else FlashMode.OFF
         set(
             CaptureRequest.CONTROL_AE_MODE,
             when (flash) {
@@ -588,15 +653,33 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         }
     }
 
+    private fun CaptureRequest.Builder.applyVideo(current: ActiveSession, info: CameraCharacteristics) {
+        val fps = current.config.video?.fps ?: return
+        // The steadiest range that reaches the wanted rate keeps the clip smooth in low light.
+        info[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES]?.filter { it.upper == fps }
+            ?.maxByOrNull { it.lower }
+            ?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
+        if (current.lens.videoStabilization) {
+            val mode = if (current.config.stabilize) {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            } else {
+                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            }
+            set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, mode)
+        }
+    }
+
     private fun Area.toRect() = Rect(left, top, right, bottom)
 
     private fun closeSession() {
         val current = active ?: return
+        endRecording(current, StopCause.INTERRUPTED)
         active = null
         current.focusTimeout?.cancel()
         current.session.close()
         current.still?.close()
         current.analysis?.close()
+        current.recorder?.release()
     }
 
     /** Waits for the camera to be free, since opening the next one too early can fail. */

@@ -7,13 +7,23 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraCharacteristics.Key
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.params.StreamConfigurationMap
+import android.media.CamcorderProfile
+import android.media.MediaCodecInfo.VideoCapabilities
+import android.media.MediaCodecList
+import android.media.MediaFormat
+import android.media.MediaRecorder
 import android.os.Build
 import android.util.Size
 import android.view.SurfaceHolder
 import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.LensId
+import io.github.loupgarou911xd.camera.core.camera.VideoProfiles
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.VideoCodec
+import io.github.loupgarou911xd.camera.core.settings.VideoProfile
+import kotlin.math.roundToInt
 
 /** Reads what each camera can do. Cameras that cannot take ordinary pictures are left out. */
 class CapabilityReader(private val manager: CameraManager) {
@@ -57,7 +67,7 @@ class CapabilityReader(private val manager: CameraManager) {
             slowJpegSizes = streams.getHighResolutionOutputSizes(ImageFormat.JPEG).toPixelSizes(),
             slowYuvSizes = streams.getHighResolutionOutputSizes(ImageFormat.YUV_420_888).toPixelSizes(),
             previewSizes = previewSizes,
-            videoProfiles = emptyList(),
+            videoProfiles = videoProfiles(id, info, streams),
             hasFlash = info[CameraCharacteristics.FLASH_INFO_AVAILABLE] == true,
             zoomMin = zoomRatio?.lower ?: 1f,
             zoomMax = zoomRatio?.upper
@@ -77,6 +87,45 @@ class CapabilityReader(private val manager: CameraManager) {
         )
     }
 
+    private fun videoProfiles(
+        id: String,
+        info: CameraCharacteristics,
+        streams: StreamConfigurationMap,
+    ): List<VideoProfile> {
+        val fastest = streams.getOutputSizes(MediaRecorder::class.java).orEmpty().associate { size ->
+            val frameNs = streams.getOutputMinFrameDuration(MediaRecorder::class.java, size)
+            PixelSize(size.width, size.height) to if (frameNs > 0) (1e9 / frameNs).roundToInt() else 30
+        }
+        val rates = info[CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES].orEmpty().map { it.upper }.toSet()
+        val bitRates = QUALITIES.mapNotNull { bitRateOf(id, it) }.toMap()
+        return VideoProfiles.select(bitRates, fastest, rates, encoders.keys).filter { profile ->
+            encoders.getValue(profile.codec).any {
+                it.areSizeAndRateSupported(profile.size.width, profile.size.height, profile.fps.toDouble())
+            }
+        }
+    }
+
+    /** The phone maker's own size and H.264 bit rate for a quality level. */
+    private fun bitRateOf(id: String, quality: Int): Pair<PixelSize, Int>? {
+        val camera = id.toIntOrNull() ?: return null
+        if (!CamcorderProfile.hasProfile(camera, quality)) return null
+        @Suppress("DEPRECATION")
+        val profile = CamcorderProfile.get(camera, quality) ?: return null
+        val isHevc = profile.videoCodec == MediaRecorder.VideoEncoder.HEVC
+        val bitRate = if (isHevc) profile.videoBitRate / 3 * 5 else profile.videoBitRate
+        return PixelSize(profile.videoFrameWidth, profile.videoFrameHeight) to bitRate
+    }
+
+    private val encoders: Map<VideoCodec, List<VideoCapabilities>> by lazy {
+        val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { it.isEncoder }
+        mapOf(
+            VideoCodec.H264 to MediaFormat.MIMETYPE_VIDEO_AVC,
+            VideoCodec.HEVC to MediaFormat.MIMETYPE_VIDEO_HEVC,
+        ).mapValues { (_, mime) ->
+            all.filter { mime in it.supportedTypes }.mapNotNull { it.getCapabilitiesForType(mime).videoCapabilities }
+        }.filterValues { it.isNotEmpty() }
+    }
+
     private fun CameraCharacteristics.count(key: Key<Int>) = this[key] ?: 0
 
     private fun Array<Size>?.toPixelSizes() = orEmpty().map { PixelSize(it.width, it.height) }
@@ -88,5 +137,14 @@ class CapabilityReader(private val manager: CameraManager) {
         CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
         CameraMetadata.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
         else -> "UNKNOWN"
+    }
+
+    private companion object {
+        val QUALITIES = listOf(
+            CamcorderProfile.QUALITY_2160P,
+            CamcorderProfile.QUALITY_1080P,
+            CamcorderProfile.QUALITY_720P,
+            CamcorderProfile.QUALITY_480P,
+        )
     }
 }
