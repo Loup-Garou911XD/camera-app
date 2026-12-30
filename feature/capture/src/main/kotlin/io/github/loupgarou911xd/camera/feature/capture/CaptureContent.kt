@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
-import android.net.Uri
 import android.util.Size
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.annotation.DrawableRes
@@ -70,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -79,6 +79,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
@@ -88,7 +89,6 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import io.github.loupgarou911xd.camera.core.ui.R as UiR
 import java.io.IOException
-import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -252,7 +252,7 @@ private fun TopRow(
             label = R.string.timer_label,
             options = listOf(0, 3, 10),
             selected = state.settings.timerSeconds,
-            name = { if (it == 0) stringResource(R.string.off) else stringResource(R.string.timer_seconds, it) },
+            name = { if (it == 0) stringResource(R.string.off) else pluralStringResource(R.plurals.timer_seconds, it, it) },
             onSelect = actions::onTimer,
         )
         PrivacyButton(state.settings.privacy, actions::onPrivacy)
@@ -277,8 +277,9 @@ private fun <T> ChoiceMenu(
     onSelect: (T) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
+    val locale = LocalConfiguration.current.locales[0]
     Box {
-        PictureButton(icon, stringResource(label, name(selected).lowercase(Locale.getDefault()))) { open = true }
+        PictureButton(icon, stringResource(label, name(selected).lowercase(locale))) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (option in options) {
                 DropdownMenuItem(
@@ -289,7 +290,7 @@ private fun <T> ChoiceMenu(
                     },
                     trailingIcon = {
                         if (option == selected) {
-                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.selected))
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.option_selected))
                         }
                     },
                 )
@@ -436,7 +437,7 @@ private fun LastShot(uri: String, onOpen: (String) -> Unit) {
         value = withContext(Dispatchers.IO) {
             try {
                 context.contentResolver
-                    .loadThumbnail(Uri.parse(uri), Size(THUMBNAIL_PX, THUMBNAIL_PX), null)
+                    .loadThumbnail(uri.toUri(), Size(THUMBNAIL_PX, THUMBNAIL_PX), null)
                     .asImageBitmap()
             } catch (_: IOException) {
                 // The photo may have been deleted, or its folder has no previews.

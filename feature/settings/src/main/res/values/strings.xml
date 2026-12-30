@@ -27,7 +27,10 @@
     <string name="level">Level</string>
     <string name="level_summary">A line that follows the horizon and turns green when the phone is straight.</string>
     <string name="timer">Timer</string>
-    <string name="timer_seconds">%1$d seconds</string>
+    <plurals name="timer_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
     <string name="volume_keys">Volume keys</string>
     <string name="volume_shutter">Take a photo</string>
     <string name="volume_zoom">Zoom</string>

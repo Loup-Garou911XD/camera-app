@@ -3,11 +3,11 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -29,7 +29,7 @@ fun CaptureScreen(onOpenSettings: () -> Unit) = CameraPermissionGate {
         actions = viewModel,
         onOpenSettings = onOpenSettings,
         onOpenLastShot = { uri ->
-            val view = Intent(Intent.ACTION_VIEW, Uri.parse(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val view = Intent(Intent.ACTION_VIEW, uri.toUri()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             try {
                 context.startActivity(view)
             } catch (_: ActivityNotFoundException) {

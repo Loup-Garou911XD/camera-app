@@ -15,7 +15,7 @@
     <string name="failure_no_permission">Camera access was removed. Allow it in system settings to continue.</string>
     <string name="off">Off</string>
     <string name="close">Close</string>
-    <string name="selected">Selected</string>
+    <string name="option_selected">Selected</string>
     <string name="take_photo">Take photo</string>
     <string name="stop_timer">Stop timer</string>
     <string name="flip_camera">Switch between front and back camera</string>
@@ -30,7 +30,10 @@
     <string name="flash_on">On</string>
     <string name="flash_torch">Always lit</string>
     <string name="timer_label">Timer: %1$s</string>
-    <string name="timer_seconds">%1$d seconds</string>
+    <plurals name="timer_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
     <string name="privacy_title">Details saved with photos</string>
     <string name="privacy_is_private">Privacy: private</string>
     <string name="privacy_is_standard">Privacy: standard</string>

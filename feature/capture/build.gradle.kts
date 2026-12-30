@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":core:media"))
     implementation(project(":core:ui"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.hilt.viewmodel)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.hilt.android)

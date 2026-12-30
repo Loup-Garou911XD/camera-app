@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.settings
 
-import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
@@ -38,9 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
@@ -257,7 +258,7 @@ private fun ChoiceDialog(entry: Entry.Choice, onClose: () -> Unit) {
 
 /** The part of the folder that a person would recognise, such as "Pictures/Trips". */
 private fun folderName(uri: String): String = try {
-    DocumentsContract.getTreeDocumentId(Uri.parse(uri)).substringAfter(':')
+    DocumentsContract.getTreeDocumentId(uri.toUri()).substringAfter(':')
 } catch (_: IllegalArgumentException) {
     ""
 }.ifEmpty { uri }
@@ -279,7 +280,7 @@ private fun formatNote(format: StillFormat) = when (format) {
 
 @Composable
 private fun timerName(seconds: Int) =
-    if (seconds == 0) stringResource(R.string.off) else stringResource(R.string.timer_seconds, seconds)
+    if (seconds == 0) stringResource(R.string.off) else pluralStringResource(R.plurals.timer_seconds, seconds, seconds)
 
 @StringRes
 private fun volumeKeyName(action: VolumeKeyAction) = when (action) {
