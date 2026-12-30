@@ -1,0 +1,44 @@
+# Release checklist
+
+Run this by hand on a real phone after the automated tests pass. Write device limits in `docs/devices`.
+Delete the photos and videos you took when you are done.
+
+## Photos
+
+- [ ] JPEG, HEIC, WebP and PNG each save and open in the gallery.
+- [ ] Every lens button and the front camera show a preview and take a photo.
+- [ ] Flash off, automatic, on and always lit each do what they say in a dark room.
+- [ ] Tapping something near, then something far, brings each into focus.
+- [ ] Photos taken in all four rotations are upright in the gallery.
+- [ ] Private photos show no camera, time or location details. Standard photos show camera and time.
+
+## Video
+
+- [ ] Every quality and format offered in settings records and plays with sound.
+- [ ] Pause and resume give one continuous clip.
+- [ ] A call answered while recording leaves a playable clip.
+
+## Screen
+
+- [ ] With auto-rotate on, all controls stay reachable in every rotation, also while recording.
+- [ ] With the largest text size, no control is cut off or covered.
+- [ ] With TalkBack, every control is announced and works without gestures.
+
+## Lock screen
+
+- [ ] Only shots from this session are visible.
+- [ ] Settings, privacy level, opening a shot and opening or sharing a code need an unlock.
+
+## When things go wrong
+
+- [ ] Camera denied: the app explains why it needs it, and leads to system settings once Android stops asking.
+- [ ] Microphone denied: video records without sound and says so.
+- [ ] Location denied: photos save without a place.
+- [ ] Camera switched off in quick settings: the message says so, and the preview returns when it is on again.
+- [ ] Another app takes the camera: the message says so, and the preview returns afterwards.
+- [ ] Storage full: photos say they were not saved, and a clip is kept up to that point.
+- [ ] Chosen folder deleted: the photo goes to DCIM/Camera, and the app says so.
+
+## Device report
+
+- [ ] Sharing the report from settings lists lenses and failures, and nothing personal.
