@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
@@ -20,9 +21,17 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 
+/**
+ * On the lock screen, [whenUnlocked] asks the owner to unlock before it runs what it is given. Without
+ * it, the phone is known to be unlocked.
+ */
 @Composable
-fun CaptureScreen(onOpenSettings: () -> Unit) = CameraPermissionGate {
+fun CaptureScreen(
+    onOpenSettings: () -> Unit,
+    whenUnlocked: ((() -> Unit) -> Unit)? = null,
+) = CameraPermissionGate {
     val viewModel: CaptureViewModel = hiltViewModel()
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -34,18 +43,25 @@ fun CaptureScreen(onOpenSettings: () -> Unit) = CameraPermissionGate {
     DeviceRotationEffect(viewModel::onDeviceRotation)
     if (state.mode == CaptureMode.VIDEO) MicrophoneRequest()
 
+    fun openInViewer(uri: String) {
+        val view = Intent(Intent.ACTION_VIEW, uri.toUri()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            context.startActivity(view)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, R.string.no_photo_viewer, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    var viewing by remember { mutableStateOf(false) }
+    val actions = remember(viewModel, whenUnlocked) {
+        if (whenUnlocked == null) viewModel else LockedActions(viewModel, whenUnlocked)
+    }
+
     CaptureContent(
         state = state,
-        actions = viewModel,
+        actions = actions,
         onOpenSettings = onOpenSettings,
-        onOpenLastShot = { uri ->
-            val view = Intent(Intent.ACTION_VIEW, uri.toUri()).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            try {
-                context.startActivity(view)
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(context, R.string.no_photo_viewer, Toast.LENGTH_LONG).show()
-            }
-        },
+        onOpenLastShot = { uri -> if (whenUnlocked == null) openInViewer(uri) else viewing = true },
         preview = { modifier ->
             val size = state.previewSize
             val lens = state.lens
@@ -54,6 +70,21 @@ fun CaptureScreen(onOpenSettings: () -> Unit) = CameraPermissionGate {
             }
         },
     )
+    if (viewing && whenUnlocked != null) {
+        SessionShots(
+            shots = state.shots,
+            onOpen = { uri -> whenUnlocked { openInViewer(uri) } },
+            onClose = { viewing = false },
+        )
+    }
+}
+
+/** Lets anyone take pictures, but only the owner change what later pictures reveal. */
+private class LockedActions(
+    private val actions: CaptureActions,
+    private val whenUnlocked: (() -> Unit) -> Unit,
+) : CaptureActions by actions {
+    override fun onPrivacy(level: PrivacyLevel) = whenUnlocked { actions.onPrivacy(level) }
 }
 
 /** Asks once. Without the microphone, clips are recorded without sound. */

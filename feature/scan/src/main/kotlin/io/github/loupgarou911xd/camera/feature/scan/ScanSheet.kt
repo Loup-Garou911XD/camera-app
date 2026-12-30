@@ -34,10 +34,13 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
-/** Shows what the camera reads in scan mode. Place it over the capture screen. */
+/**
+ * Shows what the camera reads in scan mode. Place it over the capture screen. Actions that lead to
+ * other apps run through [whenUnlocked].
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanResults() {
+fun ScanResults(whenUnlocked: (() -> Unit) -> Unit = { it() }) {
     val viewModel: ScanViewModel = hiltViewModel()
     val result by viewModel.result.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -59,9 +62,9 @@ fun ScanResults() {
             },
             onShare = {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, content.raw)
-                context.startActivity(Intent.createChooser(send, null))
+                whenUnlocked { context.startActivity(Intent.createChooser(send, null)) }
             },
-            onOpen = { context.open(it) },
+            onOpen = { url -> whenUnlocked { context.open(url) } },
         )
     }
 }

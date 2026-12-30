@@ -95,9 +95,11 @@ data class CaptureUiState(
     val recordedSeconds: Int? = null,
     val shutterEnabled: Boolean = false,
     val settings: AppSettings = AppSettings(),
-    val lastShot: String? = null,
+    /** What was taken since this screen opened, oldest first. */
+    val shots: List<String> = emptyList(),
     val message: CaptureMessage? = null,
 ) {
+    val lastShot get() = shots.lastOrNull()
     val isRecording get() = engine is EngineState.Recording
 }
 
@@ -140,7 +142,7 @@ class CaptureViewModel @Inject constructor(
         val controls: CaptureControls = CaptureControls(),
         val countdown: Int? = null,
         val recordedSeconds: Int? = null,
-        val lastShot: String? = null,
+        val shots: List<String> = emptyList(),
         val message: CaptureMessage? = null,
     )
 
@@ -193,7 +195,7 @@ class CaptureViewModel @Inject constructor(
                 recordedSeconds = local.recordedSeconds,
                 shutterEnabled = isReady || engine is EngineState.Recording,
                 settings = settings,
-                lastShot = local.lastShot,
+                shots = local.shots,
                 message = local.message,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
@@ -478,7 +480,7 @@ class CaptureViewModel @Inject constructor(
         when (result) {
             is SaveResult.Saved -> local.update {
                 val message = if (result.usedFallbackFolder) CaptureMessage.UsedDefaultFolder else it.message
-                it.copy(lastShot = result.uri, message = message)
+                it.copy(shots = it.shots + result.uri, message = message)
             }
 
             is SaveResult.StripFailed -> {

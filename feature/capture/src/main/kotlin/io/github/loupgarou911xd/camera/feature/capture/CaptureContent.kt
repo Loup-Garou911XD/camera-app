@@ -2,7 +2,6 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import android.text.format.DateUtils
-import android.util.Size
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -53,7 +52,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,13 +64,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -86,7 +82,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.FailureReason
@@ -96,12 +91,9 @@ import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import io.github.loupgarou911xd.camera.core.ui.R as UiR
-import java.io.IOException
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 /** The whole capture screen without the camera, so that it can be tested with any state. */
 @Composable
@@ -554,22 +546,8 @@ private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
 
 @Composable
 private fun LastShot(uri: String, onOpen: (String) -> Unit) {
-    val context = LocalContext.current
     val label = stringResource(R.string.last_shot)
-    val picture by produceState<ImageBitmap?>(null, uri) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                context.contentResolver
-                    .loadThumbnail(uri.toUri(), Size(THUMBNAIL_PX, THUMBNAIL_PX), null)
-                    .asImageBitmap()
-            } catch (_: IOException) {
-                // The photo may have been deleted, or its folder has no previews.
-                null
-            } catch (_: SecurityException) {
-                null
-            }
-        }
-    }
+    val picture = rememberThumbnail(uri, THUMBNAIL_PX)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -579,7 +557,7 @@ private fun LastShot(uri: String, onOpen: (String) -> Unit) {
             .clickable(role = Role.Button) { onOpen(uri) }
             .semantics { contentDescription = label },
     ) {
-        picture?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        picture?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
 }
 
