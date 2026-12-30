@@ -37,6 +37,7 @@ android {
 
 dependencies {
     implementation(project(":core:camera"))
+    implementation(project(":core:media"))
     implementation(project(":core:settings"))
     implementation(project(":core:ui"))
     implementation(project(":feature:capture"))

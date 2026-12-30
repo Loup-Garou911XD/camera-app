@@ -10,9 +10,18 @@ import dagger.hilt.components.SingletonComponent
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
 import io.github.loupgarou911xd.camera.core.camera.camera2.Camera2Engine
+import io.github.loupgarou911xd.camera.core.media.AndroidImageEncoder
+import io.github.loupgarou911xd.camera.core.media.AndroidMediaStorage
+import io.github.loupgarou911xd.camera.core.media.FileNamer
+import io.github.loupgarou911xd.camera.core.media.MediaStorage
+import io.github.loupgarou911xd.camera.core.media.PhotoSaver
+import io.github.loupgarou911xd.camera.core.media.QueuedPhotoSaver
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
+import io.github.loupgarou911xd.camera.feature.capture.AndroidLocationSource
+import io.github.loupgarou911xd.camera.feature.capture.LocationSource
 import java.io.File
+import java.time.Clock
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,4 +44,24 @@ object AppModule {
         createSettingsRepository(CoroutineScope(Dispatchers.IO + SupervisorJob())) {
             File(context.filesDir, "settings.preferences_pb")
         }
+
+    @Provides
+    @Singleton
+    fun imageEncoder(@ApplicationContext context: Context) = AndroidImageEncoder(context)
+
+    @Provides
+    @Singleton
+    fun storage(@ApplicationContext context: Context): MediaStorage = AndroidMediaStorage(context.contentResolver)
+
+    @Provides
+    @Singleton
+    fun photoSaver(encoder: AndroidImageEncoder, storage: MediaStorage): PhotoSaver = QueuedPhotoSaver(
+        scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+        encoder = encoder,
+        storage = storage,
+        namer = FileNamer(Clock.systemDefaultZone()),
+    )
+
+    @Provides
+    fun location(@ApplicationContext context: Context): LocationSource = AndroidLocationSource(context)
 }
