@@ -38,7 +38,7 @@ object StreamPlanner {
             }
 
             CaptureMode.SCAN -> {
-                val analysis = lens.yuvSizes.filter { it.fitsIn(HD) }.maxByOrNull { it.area }
+                val analysis = analysisSize(lens)
                 StreamPlan(previewFor(lens, analysis ?: HD, limit), null, false, analysis, video = null)
             }
 
@@ -48,6 +48,10 @@ object StreamPlanner {
             }
         }
     }
+
+    /** The pictures that codes are read from, or null if the lens cannot provide any. */
+    fun analysisSize(lens: LensCapabilities): PixelSize? =
+        lens.yuvSizes.filter { it.fitsIn(HD) }.maxByOrNull { it.area }
 
     private fun previewFor(lens: LensCapabilities, output: PixelSize, limit: PixelSize): PixelSize {
         val candidates = lens.previewSizes.filter { it.fitsIn(limit) }

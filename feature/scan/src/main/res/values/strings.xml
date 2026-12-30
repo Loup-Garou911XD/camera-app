@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="web_address">Web address</string>
+    <string name="text">Text</string>
+    <string name="leads_to">Leads to %1$s</string>
+    <string name="copy">Copy</string>
+    <string name="share">Share</string>
+    <string name="open">Open</string>
+    <string name="no_browser">No app on this phone can open web addresses.</string>
+</resources>

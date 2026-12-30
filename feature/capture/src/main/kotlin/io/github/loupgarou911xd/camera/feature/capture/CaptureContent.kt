@@ -159,9 +159,9 @@ internal fun CaptureContent(
         ) {
             Messages(state.message, actions)
             LensRow(state, actions)
-            if (state.canRecord) {
+            if (state.modes.size > 1) {
                 // The space stays while recording so that the other controls do not move.
-                Box(Modifier.height(48.dp)) { if (!state.isRecording) ModeRow(state.mode, actions::onMode) }
+                Box(Modifier.height(48.dp)) { if (!state.isRecording) ModeRow(state, actions::onMode) }
             }
             ShutterRow(state, actions, onOpenLastShot)
         }
@@ -221,8 +221,10 @@ private fun Viewfinder(
             .pointerInput(actions) {
                 var dragged = 0f
                 detectTransformGestures { _, pan, zoom, _ ->
-                    if (current.canRecord && !current.isRecording) {
-                        swipe.move(pan, zoom, SWIPE.toPx())?.let(actions::onMode)
+                    if (!current.isRecording) {
+                        val steps = swipe.move(pan, zoom, SWIPE.toPx())
+                        val next = current.modes.getOrNull(current.modes.indexOf(current.mode) + steps)
+                        if (steps != 0 && next != null) actions.onMode(next)
                     }
                     val range = current.lens?.let { it.evMax - it.evMin } ?: 0
                     if (zoom != 1f) {
@@ -254,7 +256,7 @@ private fun Viewfinder(
     }
 }
 
-/** Turns a sideways swipe with one finger into a change of mode, at most once per touch. */
+/** Turns a sideways swipe with one finger into a step to the next mode, at most once per touch. */
 private class ModeSwipe {
     private var distance = 0f
     private var done = false
@@ -264,21 +266,21 @@ private class ModeSwipe {
         done = false
     }
 
-    fun move(pan: Offset, zoom: Float, threshold: Float): CaptureMode? {
+    fun move(pan: Offset, zoom: Float, threshold: Float): Int {
         if (zoom != 1f) done = true
-        if (done || abs(pan.x) <= abs(pan.y)) return null
+        if (done || abs(pan.x) <= abs(pan.y)) return 0
         distance += pan.x
-        if (abs(distance) < threshold) return null
+        if (abs(distance) < threshold) return 0
         done = true
-        return if (distance < 0) CaptureMode.VIDEO else CaptureMode.PHOTO
+        return if (distance < 0) 1 else -1
     }
 }
 
 @Composable
-private fun ModeRow(mode: CaptureMode, onMode: (CaptureMode) -> Unit) {
+private fun ModeRow(state: CaptureUiState, onMode: (CaptureMode) -> Unit) {
     Row(Modifier.background(SCRIM, CircleShape)) {
-        for ((option, name) in MODES) {
-            val active = option == mode
+        for (option in state.modes) {
+            val active = option == state.mode
             Box(
                 modifier = Modifier
                     .heightIn(min = 48.dp)
@@ -289,7 +291,7 @@ private fun ModeRow(mode: CaptureMode, onMode: (CaptureMode) -> Unit) {
                     .padding(horizontal = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(stringResource(name), color = if (active) Color.Black else Color.White)
+                Text(stringResource(modeName(option)), color = if (active) Color.Black else Color.White)
             }
         }
     }
@@ -322,7 +324,7 @@ private fun TopRow(
             ChoiceMenu(
                 icon = flashIcon(state.controls.flash),
                 label = R.string.flash_label,
-                options = if (state.mode == CaptureMode.VIDEO) VIDEO_LIGHT else FlashMode.entries,
+                options = if (state.mode == CaptureMode.PHOTO) FlashMode.entries else STEADY_LIGHT,
                 selected = state.controls.flash,
                 name = { stringResource(flashName(it)) },
                 onSelect = actions::onFlash,
@@ -332,14 +334,16 @@ private fun TopRow(
             RecordingClock(state.recordedSeconds ?: 0, state.engine == EngineState.Recording(paused = true))
             return@Row
         }
-        ChoiceMenu(
-            icon = R.drawable.ic_timer,
-            label = R.string.timer_label,
-            options = listOf(0, 3, 10),
-            selected = state.settings.timerSeconds,
-            name = { if (it == 0) stringResource(R.string.off) else pluralStringResource(R.plurals.timer_seconds, it, it) },
-            onSelect = actions::onTimer,
-        )
+        if (state.mode != CaptureMode.SCAN) {
+            ChoiceMenu(
+                icon = R.drawable.ic_timer,
+                label = R.string.timer_label,
+                options = listOf(0, 3, 10),
+                selected = state.settings.timerSeconds,
+                name = { if (it == 0) stringResource(R.string.off) else pluralStringResource(R.plurals.timer_seconds, it, it) },
+                onSelect = actions::onTimer,
+            )
+        }
         PrivacyButton(state.settings.privacy, actions::onPrivacy)
         PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onOpenSettings)
     }
@@ -495,29 +499,16 @@ private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLas
             if (!state.isRecording) state.lastShot?.let { LastShot(it, onOpenLastShot) }
         }
 
-        val counting = state.countdown != null
-        val label = stringResource(
-            when {
-                counting -> R.string.stop_timer
-                state.isRecording -> R.string.stop_recording
-                state.mode == CaptureMode.VIDEO -> R.string.record_video
-                else -> R.string.take_photo
-            },
-        )
-        val shape = if (state.isRecording) MaterialTheme.shapes.small else CircleShape
-        val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
-        val enabled = state.shutterEnabled || counting
-        Box(
-            Modifier
-                .size(80.dp)
-                .alpha(if (enabled) 1f else 0.4f)
-                .border(4.dp, Color.White, CircleShape)
-                .clip(CircleShape)
-                .clickable(enabled = enabled, role = Role.Button, onClick = actions::onShutter)
-                .semantics { contentDescription = label }
-                .padding(if (state.isRecording) 24.dp else 8.dp)
-                .background(fill, shape),
-        )
+        if (state.mode == CaptureMode.SCAN) {
+            Text(
+                stringResource(R.string.scan_hint),
+                color = Color.White,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f).background(SCRIM, CircleShape).padding(16.dp),
+            )
+        } else {
+            Shutter(state, actions)
+        }
 
         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
             if (state.isRecording) {
@@ -532,6 +523,33 @@ private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLas
             }
         }
     }
+}
+
+@Composable
+private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
+    val counting = state.countdown != null
+    val label = stringResource(
+        when {
+            counting -> R.string.stop_timer
+            state.isRecording -> R.string.stop_recording
+            state.mode == CaptureMode.VIDEO -> R.string.record_video
+            else -> R.string.take_photo
+        },
+    )
+    val shape = if (state.isRecording) MaterialTheme.shapes.small else CircleShape
+    val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
+    val enabled = state.shutterEnabled || counting
+    Box(
+        Modifier
+            .size(80.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .border(4.dp, Color.White, CircleShape)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = actions::onShutter)
+            .semantics { contentDescription = label }
+            .padding(if (state.isRecording) 24.dp else 8.dp)
+            .background(fill, shape),
+    )
 }
 
 @Composable
@@ -627,6 +645,23 @@ private fun messageFor(reason: FailureReason) = when (reason) {
     FailureReason.NO_PERMISSION -> R.string.failure_no_permission
 }
 
+/** From left to right. */
+private val CaptureUiState.modes
+    get() = CaptureMode.entries.filter {
+        when (it) {
+            CaptureMode.SCAN -> canScan
+            CaptureMode.PHOTO -> true
+            CaptureMode.VIDEO -> canRecord
+        }
+    }
+
+@StringRes
+private fun modeName(mode: CaptureMode) = when (mode) {
+    CaptureMode.SCAN -> R.string.mode_scan
+    CaptureMode.PHOTO -> R.string.mode_photo
+    CaptureMode.VIDEO -> R.string.mode_video
+}
+
 @StringRes
 private fun flashName(mode: FlashMode) = when (mode) {
     FlashMode.OFF -> R.string.off
@@ -645,8 +680,7 @@ private fun flashIcon(mode: FlashMode) = when (mode) {
 
 private val SCRIM = Color.Black.copy(alpha = 0.5f)
 private val RECORD_RED = Color(0xFFE53935)
-private val MODES = listOf(CaptureMode.PHOTO to R.string.mode_photo, CaptureMode.VIDEO to R.string.mode_video)
-private val VIDEO_LIGHT = listOf(FlashMode.OFF, FlashMode.TORCH)
+private val STEADY_LIGHT = listOf(FlashMode.OFF, FlashMode.TORCH)
 private val SWIPE = 64.dp
 private const val FOCUS_RING_MS = 1_500L
 private const val THUMBNAIL_PX = 192

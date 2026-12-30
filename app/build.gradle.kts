@@ -41,6 +41,7 @@ dependencies {
     implementation(project(":core:settings"))
     implementation(project(":core:ui"))
     implementation(project(":feature:capture"))
+    implementation(project(":feature:scan"))
     implementation(project(":feature:settings"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.navigation.compose)

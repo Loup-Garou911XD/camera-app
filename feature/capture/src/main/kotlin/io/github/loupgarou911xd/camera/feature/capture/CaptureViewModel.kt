@@ -26,6 +26,7 @@ import io.github.loupgarou911xd.camera.core.camera.RecordingTarget
 import io.github.loupgarou911xd.camera.core.camera.SessionConfig
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.StopCause
+import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
 import io.github.loupgarou911xd.camera.core.camera.VideoProfiles
 import io.github.loupgarou911xd.camera.core.media.PendingMedia
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
@@ -83,6 +84,7 @@ data class CaptureUiState(
     val engine: EngineState = EngineState.Closed,
     val previewSize: PixelSize? = null,
     val mode: CaptureMode = CaptureMode.PHOTO,
+    val canScan: Boolean = false,
     val canRecord: Boolean = false,
     val lens: LensCapabilities? = null,
     val choices: List<LensChoice> = emptyList(),
@@ -156,6 +158,7 @@ class CaptureViewModel @Inject constructor(
 
     /** What the open camera records, or null in photo mode. */
     private var video: VideoProfile? = null
+    private var isScanning = false
     private var clip: Clip? = null
     private var isStartingClip = false
     private var clock: Job? = null
@@ -165,12 +168,22 @@ class CaptureViewModel @Inject constructor(
     val state: StateFlow<CaptureUiState> =
         combine(engine.state, engine.previewSize, saver.busy, settings.settings, local) { engine, size, busy, settings, local ->
             val canRecord = local.choice?.lens?.videoProfiles.orEmpty().isNotEmpty()
-            val mode = if (canRecord) local.mode else CaptureMode.PHOTO
-            val isReady = engine == EngineState.Previewing && (mode == CaptureMode.VIDEO || !busy)
+            val canScan = local.choice?.lens?.let(StreamPlanner::analysisSize) != null
+            val mode = when (local.mode) {
+                CaptureMode.SCAN -> if (canScan) CaptureMode.SCAN else CaptureMode.PHOTO
+                CaptureMode.VIDEO -> if (canRecord) CaptureMode.VIDEO else CaptureMode.PHOTO
+                CaptureMode.PHOTO -> CaptureMode.PHOTO
+            }
+            val isReady = engine == EngineState.Previewing && when (mode) {
+                CaptureMode.SCAN -> false
+                CaptureMode.PHOTO -> !busy
+                CaptureMode.VIDEO -> true
+            }
             CaptureUiState(
                 engine = engine,
                 previewSize = size,
                 mode = mode,
+                canScan = canScan,
                 canRecord = canRecord,
                 lens = local.choice?.lens,
                 choices = local.choices,
@@ -245,7 +258,12 @@ class CaptureViewModel @Inject constructor(
             val profile = if (local.value.mode == CaptureMode.VIDEO) VideoProfiles.closest(choice.lens.videoProfiles, current.video) else null
             video = profile
             readPlace(profile != null && current.wantsLocation)
-            val mode = if (profile == null) CaptureMode.PHOTO else CaptureMode.VIDEO
+            isScanning = local.value.mode == CaptureMode.SCAN && StreamPlanner.analysisSize(choice.lens) != null
+            val mode = when {
+                profile != null -> CaptureMode.VIDEO
+                isScanning -> CaptureMode.SCAN
+                else -> CaptureMode.PHOTO
+            }
             engine.open(SessionConfig(choice.lens.id, mode, current.format, profile, current.stabilize))
         }
     }
@@ -275,7 +293,7 @@ class CaptureViewModel @Inject constructor(
             cancelCountdown()
             return
         }
-        if (opening?.isActive == true || engine.state.value != EngineState.Previewing) return
+        if (isScanning || opening?.isActive == true || engine.state.value != EngineState.Previewing) return
         val profile = video
         if (profile == null && saver.busy.value) return
         shot = viewModelScope.launch {
@@ -399,7 +417,7 @@ class CaptureViewModel @Inject constructor(
         if (isClipOpen || mode == local.value.mode) return
         cancelCountdown()
         local.update {
-            // A clip can only be lit all the time.
+            // Outside photo mode, the light can only be on all the time.
             val flash = if (it.controls.flash == FlashMode.TORCH) FlashMode.TORCH else FlashMode.OFF
             it.copy(mode = mode, controls = it.controls.copy(flash = flash, focus = null))
         }
