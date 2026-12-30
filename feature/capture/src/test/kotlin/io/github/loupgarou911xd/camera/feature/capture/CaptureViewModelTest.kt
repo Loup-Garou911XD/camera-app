@@ -46,7 +46,9 @@ class CaptureViewModelTest {
     private val saver = FakeSaver()
     private val location = FakeLocation()
 
-    private fun viewModel(engine: FakeCameraEngine) = CaptureViewModel(engine, saver, settings, location)
+    private fun viewModel(engine: FakeCameraEngine) = CaptureViewModel(
+        engine, saver, FakeVideoSaver(), settings, location, microphone = { true },
+    )
 
     /** Starts the camera and keeps the state up to date, as the screen would. */
     private fun TestScope.started(engine: FakeCameraEngine): CaptureViewModel {

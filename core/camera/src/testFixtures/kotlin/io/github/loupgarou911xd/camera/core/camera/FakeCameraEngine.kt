@@ -22,16 +22,19 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     var config: SessionConfig? = null
         private set
 
+    /** What the latest recording was asked to do. */
+    var recording: RecordingTarget? = null
+        private set
+
     private var nextFailure: FailureReason? = null
+    private var nextRecordingFailure: FailureReason? = null
 
     fun failNext(reason: FailureReason) {
         nextFailure = reason
     }
 
-    /** Starts recording without the file that [startRecording] needs, which JVM tests cannot create. */
-    fun beginRecording() {
-        requirePreview()
-        state.value = EngineState.Recording(paused = false)
+    fun failNextRecording(reason: FailureReason) {
+        nextRecordingFailure = reason
     }
 
     suspend fun interruptRecording(cause: StopCause = StopCause.INTERRUPTED) {
@@ -64,7 +67,16 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         return CapturedFrame(ImageData.Jpeg(ByteArray(0)), request.deviceRotation, mirrored = false, result = null)
     }
 
-    override suspend fun startRecording(target: RecordingTarget) = beginRecording()
+    override suspend fun startRecording(target: RecordingTarget) {
+        requirePreview()
+        yield()
+        nextRecordingFailure?.let {
+            nextRecordingFailure = null
+            throw EngineException(it)
+        }
+        recording = target
+        state.value = EngineState.Recording(paused = false)
+    }
 
     override suspend fun pauseRecording() = setPaused(true)
 
@@ -77,6 +89,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     }
 
     override suspend fun close() {
+        if (state.value is EngineState.Recording) interruptRecording()
         state.value = EngineState.Closed
     }
 

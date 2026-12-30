@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.core.camera
 
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 
 /** A main rear camera; tests override only what they care about. */
 fun testLens(
@@ -23,6 +24,7 @@ fun testLens(
         PixelSize(960, 720),
         PixelSize(640, 480),
     ),
+    videoProfiles: List<VideoProfile> = emptyList(),
 ) = LensCapabilities(
     id = LensId(id),
     facing = facing,
@@ -37,7 +39,7 @@ fun testLens(
     slowJpegSizes = slowJpegSizes,
     slowYuvSizes = slowYuvSizes,
     previewSizes = previewSizes,
-    videoProfiles = emptyList(),
+    videoProfiles = videoProfiles,
     hasFlash = true,
     zoomMin = zoomMin,
     zoomMax = zoomMax,

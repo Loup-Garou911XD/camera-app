@@ -23,12 +23,13 @@ class VideoSaverTest {
     private val events = mutableListOf<String>()
     private var freeBytes = Long.MAX_VALUE
     private var sanitize: suspend () -> Unit = {}
+    private var isSeekable = true
 
     private inner class FakeStorage : MediaStorage {
         override suspend fun create(name: String, mime: String, folderUri: String?): PendingMedia {
             events += "create $name $mime $folderUri"
             return object : PendingMedia {
-                override val usedFallbackFolder = folderUri != null
+                override val usedFallbackFolder = false
                 override val descriptor: ParcelFileDescriptor get() = error("Not opened here")
 
                 override suspend fun write(bytes: ByteArray) = error("Not used for video")
@@ -52,6 +53,7 @@ class VideoSaverTest {
         storage = FakeStorage(),
         namer = FileNamer(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)) { "random" },
         freeBytes = { freeBytes },
+        isSeekable = { isSeekable },
         sanitize = {
             events += "sanitize"
             sanitize()
@@ -74,9 +76,22 @@ class VideoSaverTest {
         val media = saver.begin(PrivacyLevel.STANDARD, folderUri = "content://tree")
         val result = saver.finish(media, PrivacyLevel.STANDARD, hasContent = true)
 
-        assertTrue((result as SaveResult.Saved).usedFallbackFolder)
+        assertFalse((result as SaveResult.Saved).usedFallbackFolder)
         assertEquals("publish", events.last())
         assertFalse("sanitize" in events)
+    }
+
+    @Test
+    fun `folder that cannot hold a recording is replaced by the default one`() = runTest {
+        isSeekable = false
+        val saver = saver()
+        val media = saver.begin(PrivacyLevel.STANDARD, folderUri = "content://tree")
+        val created = "create ${FileNamer(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)) { "random" }
+            .name(PrivacyLevel.STANDARD, video = true)}.mp4 video/mp4"
+        assertEquals(listOf("$created content://tree", "discard", "$created null"), events)
+
+        val result = saver.finish(media, PrivacyLevel.STANDARD, hasContent = true)
+        assertTrue((result as SaveResult.Saved).usedFallbackFolder)
     }
 
     @Test

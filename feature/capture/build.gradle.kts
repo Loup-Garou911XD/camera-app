@@ -12,6 +12,9 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // Lets the tests create the file handle that recording is given.
+    testOptions.unitTests.isReturnDefaultValues = true
 }
 
 dependencies {

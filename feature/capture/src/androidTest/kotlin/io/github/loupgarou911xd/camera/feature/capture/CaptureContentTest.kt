@@ -23,10 +23,13 @@ import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
@@ -201,6 +204,55 @@ class CaptureContentTest {
     }
 
     @Test
+    fun modeIsChosenByTapOrSwipe() {
+        state = state.copy(canRecord = true)
+        compose.onNodeWithText("Video").performClick()
+        assertEquals(listOf(CaptureMode.VIDEO), actions.mode)
+
+        compose.onNodeWithTag("preview").performTouchInput { swipeLeft() }
+        assertEquals(listOf(CaptureMode.VIDEO, CaptureMode.VIDEO), actions.mode)
+        state = state.copy(mode = CaptureMode.VIDEO)
+        compose.onNodeWithTag("preview").performTouchInput { swipeRight() }
+        assertEquals(CaptureMode.PHOTO, actions.mode.last())
+        assertTrue(actions.focus.isEmpty() && actions.exposure.isEmpty())
+    }
+
+    @Test
+    fun modesAreHiddenWithoutVideo() {
+        compose.onNodeWithText("Video").assertDoesNotExist()
+    }
+
+    @Test
+    fun recordingShowsOnlyWhatWorks() {
+        state = state.copy(canRecord = true, mode = CaptureMode.VIDEO)
+        compose.onNodeWithContentDescription("Record video").performClick()
+        assertEquals(1, actions.shutter)
+
+        state = state.copy(engine = EngineState.Recording(paused = false), recordedSeconds = 65)
+        compose.onNodeWithText("01:05").assertExists()
+        compose.onNodeWithContentDescription("Pause recording").performClick()
+        compose.onNodeWithContentDescription("Stop recording").performClick()
+        assertEquals(1, actions.pause)
+        assertEquals(2, actions.shutter)
+        compose.onNodeWithText("Photo").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Switch between front and back camera").assertDoesNotExist()
+
+        state = state.copy(engine = EngineState.Recording(paused = true), recordedSeconds = 3_725)
+        compose.onNodeWithText("1:02:05").assertExists()
+        compose.onNodeWithContentDescription("Resume recording").assertExists()
+    }
+
+    @Test
+    fun videoOffersOnlyASteadyLight() {
+        state = state.copy(canRecord = true, mode = CaptureMode.VIDEO)
+        compose.onNodeWithContentDescription("Flash: off").performClick()
+        compose.onNodeWithText("Auto").assertDoesNotExist()
+        compose.onNodeWithText("Always lit").performClick()
+        assertEquals(listOf(FlashMode.TORCH), actions.flash)
+    }
+
+    @Test
     fun settingsOpen() {
         compose.onNodeWithContentDescription("Settings").performClick()
         assertEquals(1, openedSettings)
@@ -208,6 +260,8 @@ class CaptureContentTest {
 
     private class RecordedActions : CaptureActions {
         var shutter = 0
+        var pause = 0
+        val mode = mutableListOf<CaptureMode>()
         var retry = 0
         var savedAsIs = 0
         var shown = 0
@@ -219,6 +273,8 @@ class CaptureContentTest {
         val privacy = mutableListOf<PrivacyLevel>()
 
         override fun onShutter() { shutter++ }
+        override fun onPause() { pause++ }
+        override fun onMode(mode: CaptureMode) { this.mode += mode }
         override fun onZoom(zoom: Float) { this.zoom += zoom }
         override fun onLens(choice: LensChoice) = Unit
         override fun onFlipCamera() = Unit
