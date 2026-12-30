@@ -138,7 +138,8 @@ internal class VideoRecorder(private val context: Context, private val profile: 
             setAudioEncodingBitRate(AUDIO_BIT_RATE)
             setAudioSamplingRate(AUDIO_SAMPLE_RATE)
         }
-        setInputSurface(surface)
+        // Unqualified, this would be the recorder's own surface, which does not exist yet.
+        setInputSurface(this@VideoRecorder.surface)
     }
 
     /** Leaves enough space for the clip's index, which is written at the end. Zero means no limit. */
