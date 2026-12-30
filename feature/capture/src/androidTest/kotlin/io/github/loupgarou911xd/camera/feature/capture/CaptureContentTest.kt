@@ -129,7 +129,7 @@ class CaptureContentTest {
 
     @Test
     fun dragUpBrightens() {
-        compose.onNodeWithTag("preview").performTouchInput { swipeUp(centerY + 200, centerY - 200) }
+        compose.onNodeWithTag("preview").performTouchInput { swipeUp(centerY, height * 0.2f) }
         assertTrue("${actions.exposure}", actions.exposure.last() > 0)
         assertTrue(actions.focus.isEmpty())
     }
@@ -241,6 +241,15 @@ class CaptureContentTest {
         state = state.copy(engine = EngineState.Recording(paused = true), recordedSeconds = 3_725)
         compose.onNodeWithText("1:02:05").assertExists()
         compose.onNodeWithContentDescription("Resume recording").assertExists()
+    }
+
+    @Test
+    fun controlsStayInPlaceWhenRecordingStarts() {
+        state = state.copy(canRecord = true, mode = CaptureMode.VIDEO)
+        val before = compose.onNodeWithContentDescription("Zoom 1x").fetchSemanticsNode().boundsInRoot
+        state = state.copy(engine = EngineState.Recording(paused = false), recordedSeconds = 0)
+        compose.waitForIdle()
+        assertEquals(before.top, compose.onNodeWithContentDescription("Zoom 1x").fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
     @Test

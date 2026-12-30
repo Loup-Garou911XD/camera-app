@@ -4,11 +4,14 @@ package io.github.loupgarou911xd.camera.feature.settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
@@ -49,10 +52,16 @@ class SettingsContentTest {
         }
     }
 
+    /** Scrolls first, because a small screen does not show every entry at once. */
+    private fun entry(title: String): SemanticsNodeInteraction {
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(title))
+        return compose.onNodeWithText(title)
+    }
+
     @Test
     fun formatCanBeChanged() {
         show()
-        compose.onNodeWithText("Photo format").performClick()
+        entry("Photo format").performClick()
         compose.onNodeWithText("Large files", substring = true).assertExists()
         compose.onNodeWithText("HEIC").performClick()
         assertEquals(StillFormat.HEIC, settings.format)
@@ -61,7 +70,7 @@ class SettingsContentTest {
     @Test
     fun heicIsHiddenWithoutAnEncoder() {
         show(supportsHeic = false)
-        compose.onNodeWithText("Photo format").performClick()
+        entry("Photo format").performClick()
         compose.onNodeWithText("WebP").assertExists()
         compose.onNodeWithText("HEIC").assertDoesNotExist()
     }
@@ -70,13 +79,13 @@ class SettingsContentTest {
     fun locationIsRequestedOnlyWhenTurnedOn() {
         show()
         assertEquals(0, locationRequests)
-        compose.onNodeWithText("Save location").performClick()
+        entry("Save location").performClick()
         assertEquals(1, locationRequests)
         assertEquals(false, settings.saveLocation)
 
         settings = settings.copy(saveLocation = true)
         compose.waitForIdle()
-        compose.onNodeWithText("Save location").performClick()
+        entry("Save location").performClick()
         assertEquals(1, locationRequests)
         assertEquals(false, settings.saveLocation)
     }
@@ -84,22 +93,22 @@ class SettingsContentTest {
     @Test
     fun switchesChangeTheirOwnSetting() {
         show()
-        compose.onNodeWithText("Grid").performClick()
+        entry("Grid").performClick()
         assertEquals(AppSettings(grid = true), settings)
-        compose.onNodeWithText("Level").performClick()
+        entry("Level").performClick()
         assertEquals(AppSettings(grid = true, level = true), settings)
     }
 
     @Test
     fun videoQualityAndFormatAreChosenSeparately() {
         show()
-        compose.onNodeWithText("Full HD, 30 frames per second").assertExists()
-        compose.onNodeWithText("Video format").performClick()
+        entry("Full HD, 30 frames per second").assertExists()
+        entry("Video format").performClick()
         compose.onNodeWithText("HEVC").performClick()
         assertEquals(fullHdSmall, settings.video)
 
         // 4K has no HEVC here, so the format has to change with it.
-        compose.onNodeWithText("Video quality").performClick()
+        entry("Video quality").performClick()
         compose.onNodeWithText("4K, 60 frames per second").performClick()
         assertEquals(uhd, settings.video)
         compose.onNodeWithText("Video format").assertDoesNotExist()
@@ -108,7 +117,7 @@ class SettingsContentTest {
     @Test
     fun stabilisationCanBeTurnedOff() {
         show()
-        compose.onNodeWithText("Steady video").performClick()
+        entry("Steady video").performClick()
         assertEquals(AppSettings(stabilize = false), settings)
     }
 

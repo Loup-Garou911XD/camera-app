@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -158,7 +159,10 @@ internal fun CaptureContent(
         ) {
             Messages(state.message, actions)
             LensRow(state, actions)
-            if (state.canRecord && !state.isRecording) ModeRow(state.mode, actions::onMode)
+            if (state.canRecord) {
+                // The space stays while recording so that the other controls do not move.
+                Box(Modifier.height(48.dp)) { if (!state.isRecording) ModeRow(state.mode, actions::onMode) }
+            }
             ShutterRow(state, actions, onOpenLastShot)
         }
     }
