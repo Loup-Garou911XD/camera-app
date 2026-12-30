@@ -125,6 +125,33 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `scan mode reads codes and takes no pictures`() = videoTest {
+        val viewModel = inVideoMode()
+        assertTrue(viewModel.state.value.canScan)
+        viewModel.onMode(CaptureMode.SCAN)
+        runCurrent()
+        assertEquals(CaptureMode.SCAN, engine.config?.mode)
+        assertNull(engine.config?.video)
+        assertEquals(CaptureMode.SCAN, viewModel.state.value.mode)
+        assertFalse(viewModel.state.value.shutterEnabled)
+
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(0, engine.captures)
+        assertTrue(videos.events.isEmpty())
+    }
+
+    @Test
+    fun `lens without small pictures cannot scan`() = videoTest {
+        engine.lenses.value = listOf(testLens(yuvSizes = listOf(PixelSize(4000, 3000))))
+        val viewModel = inVideoMode()
+        viewModel.onMode(CaptureMode.SCAN)
+        runCurrent()
+        assertFalse(viewModel.state.value.canScan)
+        assertEquals(CaptureMode.PHOTO, engine.config?.mode)
+    }
+
+    @Test
     fun `shutter starts and stops a clip`() = videoTest {
         val viewModel = recording()
         assertTrue(engine.recording!!.withAudio)

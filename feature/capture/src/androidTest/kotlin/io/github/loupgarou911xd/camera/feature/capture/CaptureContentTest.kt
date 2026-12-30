@@ -218,6 +218,29 @@ class CaptureContentTest {
     }
 
     @Test
+    fun swipingMovesOneModeAtATime() {
+        state = state.copy(canRecord = true, canScan = true)
+        compose.onNodeWithTag("preview").performTouchInput { swipeRight() }
+        assertEquals(listOf(CaptureMode.SCAN), actions.mode)
+
+        state = state.copy(mode = CaptureMode.SCAN)
+        compose.onNodeWithTag("preview").performTouchInput { swipeRight() }
+        assertEquals(1, actions.mode.size)
+        compose.onNodeWithTag("preview").performTouchInput { swipeLeft() }
+        assertEquals(CaptureMode.PHOTO, actions.mode.last())
+    }
+
+    @Test
+    fun scanModeExplainsItselfAndHasNoShutter() {
+        state = state.copy(canScan = true, mode = CaptureMode.SCAN, shutterEnabled = false)
+        compose.onNodeWithText("Point the camera at a code").assertExists()
+        compose.onNodeWithContentDescription("Take photo").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Timer: off").assertDoesNotExist()
+        compose.onNodeWithText("Photo").performClick()
+        assertEquals(listOf(CaptureMode.PHOTO), actions.mode)
+    }
+
+    @Test
     fun modesAreHiddenWithoutVideo() {
         compose.onNodeWithText("Video").assertDoesNotExist()
     }
