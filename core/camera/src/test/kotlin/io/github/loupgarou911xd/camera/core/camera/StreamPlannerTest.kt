@@ -42,6 +42,22 @@ class StreamPlannerTest {
     }
 
     @Test
+    fun `photos use sizes that are too slow for bursts`() {
+        val slow = listOf(PixelSize(4096, 3072))
+        val lens = testLens(slowJpegSizes = slow, slowYuvSizes = slow)
+        for (format in StillFormat.entries) {
+            assertEquals(format.name, slow.single(), StreamPlanner.plan(lens, CaptureMode.PHOTO, format, null).still)
+        }
+    }
+
+    @Test
+    fun `reduced photo avoids the slow sizes`() {
+        val lens = testLens(slowJpegSizes = listOf(PixelSize(4096, 3072)))
+        val plan = StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null, reduced = true)
+        assertEquals(PixelSize(4000, 3000), plan.still)
+    }
+
+    @Test
     fun `preview uses the closest shape when none match`() {
         val lens = testLens(previewSizes = listOf(PixelSize(1920, 1080), PixelSize(1080, 1080)))
         assertEquals(

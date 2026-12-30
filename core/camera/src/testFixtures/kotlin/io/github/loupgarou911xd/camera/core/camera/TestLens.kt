@@ -13,6 +13,8 @@ fun testLens(
     zoomMax: Float = 10f,
     jpegSizes: List<PixelSize> = listOf(PixelSize(4000, 3000), PixelSize(1920, 1080)),
     yuvSizes: List<PixelSize> = listOf(PixelSize(4000, 3000), PixelSize(1280, 720), PixelSize(640, 480)),
+    slowJpegSizes: List<PixelSize> = emptyList(),
+    slowYuvSizes: List<PixelSize> = emptyList(),
     previewSizes: List<PixelSize> = listOf(
         PixelSize(3840, 2160),
         PixelSize(1920, 1080),
@@ -32,6 +34,8 @@ fun testLens(
     sensorOrientation = 90,
     jpegSizes = jpegSizes,
     yuvSizes = yuvSizes,
+    slowJpegSizes = slowJpegSizes,
+    slowYuvSizes = slowYuvSizes,
     previewSizes = previewSizes,
     videoProfiles = emptyList(),
     hasFlash = true,
