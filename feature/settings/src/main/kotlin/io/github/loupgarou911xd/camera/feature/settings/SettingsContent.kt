@@ -42,9 +42,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.loupgarou911xd.camera.core.camera.VideoProfiles
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
+import io.github.loupgarou911xd.camera.core.settings.VideoCodec
+import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import io.github.loupgarou911xd.camera.core.ui.R as UiR
 
@@ -76,6 +79,7 @@ private class Option(val name: String, val note: String?, val selected: Boolean,
 internal fun SettingsContent(
     settings: AppSettings,
     supportsHeic: Boolean,
+    videoProfiles: List<VideoProfile>,
     onChange: ((AppSettings) -> AppSettings) -> Unit,
     onEnableLocation: () -> Unit,
     onChooseFolder: () -> Unit,
@@ -84,6 +88,7 @@ internal fun SettingsContent(
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     val entries = photoEntries(settings, supportsHeic, onChange, onEnableLocation, onChooseFolder) +
+        videoEntries(settings, videoProfiles, onChange) +
         viewfinderEntries(settings, onChange) +
         Entry.Action(
             stringResource(R.string.export_report),
@@ -174,6 +179,71 @@ private fun photoEntries(
             settings.saveLocation,
         ) { on -> if (on) onEnableLocation() else onChange { it.copy(saveLocation = false) } },
     )
+}
+
+@Composable
+private fun videoEntries(
+    settings: AppSettings,
+    profiles: List<VideoProfile>,
+    onChange: ((AppSettings) -> AppSettings) -> Unit,
+): List<Entry> = buildList {
+    val current = VideoProfiles.closest(profiles, settings.video) ?: return@buildList
+    add(
+        Entry.Choice(
+            stringResource(R.string.video_quality),
+            qualityName(current),
+            profiles.distinctBy { it.size to it.fps }.map { quality ->
+                val selected = quality.size == current.size && quality.fps == current.fps
+                Option(qualityName(quality), null, selected) {
+                    val wanted = quality.copy(codec = current.codec)
+                    onChange { it.copy(video = VideoProfiles.closest(profiles, wanted)) }
+                }
+            },
+        ),
+    )
+    val formats = profiles.filter { it.size == current.size && it.fps == current.fps }.distinctBy { it.codec }
+    if (formats.size > 1) {
+        add(
+            Entry.Choice(
+                stringResource(R.string.video_format),
+                codecName(current.codec),
+                formats.map { format ->
+                    Option(codecName(format.codec), stringResource(codecNote(format.codec)), format == current) {
+                        onChange { it.copy(video = format) }
+                    }
+                },
+            ),
+        )
+    }
+    add(
+        Entry.Toggle(
+            stringResource(R.string.steady_video),
+            stringResource(R.string.steady_video_summary),
+            settings.stabilize,
+        ) { on -> onChange { it.copy(stabilize = on) } },
+    )
+}
+
+@Composable
+private fun qualityName(profile: VideoProfile): String {
+    val size = when (val lines = minOf(profile.size.width, profile.size.height)) {
+        2160 -> "4K"
+        1080 -> "Full HD"
+        720 -> "HD"
+        else -> "${lines}p"
+    }
+    return stringResource(R.string.video_quality_value, size, profile.fps)
+}
+
+private fun codecName(codec: VideoCodec) = when (codec) {
+    VideoCodec.H264 -> "H.264"
+    VideoCodec.HEVC -> "HEVC"
+}
+
+@StringRes
+private fun codecNote(codec: VideoCodec) = when (codec) {
+    VideoCodec.H264 -> R.string.h264_note
+    VideoCodec.HEVC -> R.string.hevc_note
 }
 
 @Composable

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
+import androidx.lifecycle.viewModelScope
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.Facing
@@ -16,6 +17,7 @@ import io.github.loupgarou911xd.camera.core.settings.VideoCodec
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -43,6 +45,7 @@ class VideoViewModelTest {
     private val location = FakeLocation()
     private val videos = FakeVideoSaver()
     private var microphoneAllowed = true
+    private val opened = mutableListOf<CaptureViewModel>()
 
     @Before
     fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
@@ -50,9 +53,19 @@ class VideoViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
+    /** Closes the screen at the end. Otherwise the clock of an open clip would keep the test running forever. */
+    private fun videoTest(body: suspend TestScope.() -> Unit) = runTest {
+        try {
+            body()
+        } finally {
+            opened.forEach { it.viewModelScope.cancel() }
+        }
+    }
+
     /** Opens the camera in video mode and keeps the state up to date, as the screen would. */
     private fun TestScope.inVideoMode(): CaptureViewModel {
         val viewModel = CaptureViewModel(engine, FakeSaver(), videos, settings, location, { microphoneAllowed })
+        opened += viewModel
         viewModel.timeSource = testScheduler.timeSource
         backgroundScope.launch { viewModel.state.collect {} }
         viewModel.onStart()
@@ -69,7 +82,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `video mode opens with the usual quality until another is chosen`() = runTest {
+    fun `video mode opens with the usual quality until another is chosen`() = videoTest {
         val viewModel = inVideoMode()
         assertEquals(CaptureMode.VIDEO, engine.config?.mode)
         assertEquals(fullHd, engine.config?.video)
@@ -82,7 +95,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `quality that a lens lacks falls back to the usual one`() = runTest {
+    fun `quality that a lens lacks falls back to the usual one`() = videoTest {
         settings.update { it.copy(video = uhd) }
         val viewModel = inVideoMode()
         viewModel.onFlipCamera()
@@ -92,7 +105,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `chosen quality survives a switch to a lens with another bit rate`() = runTest {
+    fun `chosen quality survives a switch to a lens with another bit rate`() = videoTest {
         val frontUhd = uhd.copy(bitRate = 30_000_000)
         engine.lenses.value = listOf(back, front.copy(videoProfiles = listOf(frontUhd, fullHd)))
         settings.update { it.copy(video = uhd) }
@@ -103,7 +116,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `lens without video stays in photo mode`() = runTest {
+    fun `lens without video stays in photo mode`() = videoTest {
         engine.lenses.value = listOf(testLens())
         val viewModel = inVideoMode()
         assertEquals(CaptureMode.PHOTO, engine.config?.mode)
@@ -112,7 +125,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `shutter starts and stops a clip`() = runTest {
+    fun `shutter starts and stops a clip`() = videoTest {
         val viewModel = recording()
         assertTrue(engine.recording!!.withAudio)
         assertTrue(viewModel.state.value.shutterEnabled)
@@ -126,7 +139,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `clip keeps the privacy it was started with`() = runTest {
+    fun `clip keeps the privacy it was started with`() = videoTest {
         val viewModel = recording()
         settings.update { it.copy(privacy = PrivacyLevel.STANDARD) }
         viewModel.onShutter()
@@ -135,7 +148,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `without the microphone the clip is silent and says so`() = runTest {
+    fun `without the microphone the clip is silent and says so`() = videoTest {
         microphoneAllowed = false
         val viewModel = recording()
         assertFalse(engine.recording!!.withAudio)
@@ -143,7 +156,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `clip that ends by itself is saved and says why`() = runTest {
+    fun `clip that ends by itself is saved and says why`() = videoTest {
         val viewModel = recording()
         engine.interruptRecording(StopCause.INTERRUPTED)
         runCurrent()
@@ -159,7 +172,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `failed save matters more than why recording ended`() = runTest {
+    fun `failed save matters more than why recording ended`() = videoTest {
         videos.result = SaveResult.Failed(outOfSpace = false)
         val viewModel = recording()
         engine.interruptRecording()
@@ -168,7 +181,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `leaving stops and saves once`() = runTest {
+    fun `leaving stops and saves once`() = videoTest {
         val viewModel = recording()
         viewModel.onStop()
         runCurrent()
@@ -178,7 +191,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `leaving while a clip starts still saves it`() = runTest {
+    fun `leaving while a clip starts still saves it`() = videoTest {
         val viewModel = inVideoMode()
         viewModel.onShutter()
         viewModel.onStop()
@@ -188,7 +201,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `mode and lens stay fixed while recording`() = runTest {
+    fun `mode and lens stay fixed while recording`() = videoTest {
         val viewModel = recording()
         val config = engine.config
         viewModel.onMode(CaptureMode.PHOTO)
@@ -203,7 +216,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `clock leaves out pauses`() = runTest {
+    fun `clock leaves out pauses`() = videoTest {
         val viewModel = recording()
         advanceTimeBy(5_100)
         assertEquals(5, viewModel.state.value.recordedSeconds)
@@ -225,7 +238,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `no clip is started without room or storage`() = runTest {
+    fun `no clip is started without room or storage`() = videoTest {
         videos.hasSpace = false
         val viewModel = inVideoMode()
         viewModel.onShutter()
@@ -242,7 +255,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `failed start leaves no file behind`() = runTest {
+    fun `failed start leaves no file behind`() = videoTest {
         engine.failNextRecording(FailureReason.DEVICE_ERROR)
         val viewModel = inVideoMode()
         viewModel.onShutter()
@@ -252,13 +265,13 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `location is read only for standard clips with location turned on`() = runTest {
+    fun `location is read only for standard clips with location turned on`() = videoTest {
         recording()
         assertEquals(0, location.requests)
     }
 
     @Test
-    fun `location is ready before recording starts`() = runTest {
+    fun `location is ready before recording starts`() = videoTest {
         settings.update { it.copy(privacy = PrivacyLevel.STANDARD, saveLocation = true) }
         inVideoMode()
         assertEquals(1, location.requests)

@@ -14,6 +14,13 @@
     <string name="png_note">Large files, often over 20 MB. Nothing is lost when saving.</string>
     <string name="photo_quality">Photo quality</string>
     <string name="percent">%1$d%%</string>
+    <string name="video_quality">Video quality</string>
+    <string name="video_quality_value">%1$s, %2$d frames per second</string>
+    <string name="video_format">Video format</string>
+    <string name="h264_note">Opens everywhere. Larger files.</string>
+    <string name="hevc_note">Smaller files. Some older devices cannot open them.</string>
+    <string name="steady_video">Steady video</string>
+    <string name="steady_video_summary">Evens out shaking, where the camera supports it. The picture may be cropped a little.</string>
     <string name="save_folder">Save folder</string>
     <string name="default_folder">DCIM/Camera</string>
     <string name="reset_folder">Use the default folder</string>

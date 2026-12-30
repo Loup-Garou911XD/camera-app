@@ -210,10 +210,12 @@ class CaptureViewModel @Inject constructor(
         locating?.cancel()
         val unfinished = shot.takeIf { video != null }
         // A clip must be finished even if this screen is gone for good.
-        closing = viewModelScope.launch(NonCancellable) {
-            unfinished?.join()
-            stopClip()
-            engine.close()
+        closing = viewModelScope.launch {
+            withContext(NonCancellable) {
+                unfinished?.join()
+                stopClip()
+                engine.close()
+            }
         }
     }
 
@@ -240,16 +242,13 @@ class CaptureViewModel @Inject constructor(
             }
             engine.update(local.value.controls)
             val current = settings.settings.first()
-            val profile = if (local.value.mode == CaptureMode.VIDEO) profileFor(choice.lens, current) else null
+            val profile = if (local.value.mode == CaptureMode.VIDEO) VideoProfiles.closest(choice.lens.videoProfiles, current.video) else null
             video = profile
             readPlace(profile != null && current.wantsLocation)
             val mode = if (profile == null) CaptureMode.PHOTO else CaptureMode.VIDEO
             engine.open(SessionConfig(choice.lens.id, mode, current.format, profile, current.stabilize))
         }
     }
-
-    private fun profileFor(lens: LensCapabilities, settings: AppSettings): VideoProfile? =
-        settings.video?.takeIf { it in lens.videoProfiles } ?: VideoProfiles.default(lens.videoProfiles)
 
     private val AppSettings.wantsLocation get() = privacy == PrivacyLevel.STANDARD && saveLocation
 
@@ -269,7 +268,7 @@ class CaptureViewModel @Inject constructor(
 
     override fun onShutter() {
         if (engine.state.value is EngineState.Recording) {
-            viewModelScope.launch(NonCancellable) { stopClip() }
+            viewModelScope.launch { withContext(NonCancellable) { stopClip() } }
             return
         }
         if (shot?.isActive == true) {

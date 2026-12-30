@@ -21,9 +21,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.loupgarou911xd.camera.core.camera.CameraEngine
 import io.github.loupgarou911xd.camera.core.media.AndroidImageEncoder
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
+import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,10 +33,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-data class SettingsUiState(val settings: AppSettings = AppSettings(), val supportsHeic: Boolean = false)
+data class SettingsUiState(
+    val settings: AppSettings = AppSettings(),
+    val supportsHeic: Boolean = false,
+    /** What at least one of the cameras can record. */
+    val videoProfiles: List<VideoProfile> = emptyList(),
+)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -42,13 +50,16 @@ class SettingsViewModel @Inject constructor(
     private val exporter: ReportExporter,
     private val repository: SettingsRepository,
     encoder: AndroidImageEncoder,
+    engine: CameraEngine,
 ) : ViewModel() {
     private val resolver: ContentResolver = context.contentResolver
 
     // Asking for the phone's encoders is too slow for the main thread.
     private val heic = flow { emit(encoder.supportsHeic) }.flowOn(Dispatchers.Default)
 
-    val state: StateFlow<SettingsUiState> = combine(repository.settings, heic, ::SettingsUiState)
+    private val videoProfiles = engine.lenses.map { lenses -> lenses.flatMap { it.videoProfiles } }
+
+    val state: StateFlow<SettingsUiState> = combine(repository.settings, heic, videoProfiles, ::SettingsUiState)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SettingsUiState())
 
     fun change(edit: (AppSettings) -> AppSettings) {
@@ -93,6 +104,7 @@ fun SettingsScreen(onBack: () -> Unit) {
     SettingsContent(
         settings = state.settings,
         supportsHeic = state.supportsHeic,
+        videoProfiles = state.videoProfiles,
         onChange = viewModel::change,
         onEnableLocation = {
             if (LOCATION.any { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }) {

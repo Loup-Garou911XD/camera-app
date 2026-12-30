@@ -31,6 +31,12 @@ object VideoProfiles {
         }
     }
 
+    /** The same quality on another lens, where the bit rate or format may differ. */
+    fun closest(profiles: List<VideoProfile>, wanted: VideoProfile?): VideoProfile? {
+        val sameQuality = profiles.filter { it.size == wanted?.size && it.fps == wanted.fps }
+        return sameQuality.find { it.codec == wanted?.codec } ?: sameQuality.firstOrNull() ?: default(profiles)
+    }
+
     fun default(profiles: List<VideoProfile>): VideoProfile? {
         val usual = profiles.filter { it.fps == 30 && it.codec == VideoCodec.H264 }
         return usual.find { it.size == FULL_HD } ?: usual.firstOrNull() ?: profiles.firstOrNull()
