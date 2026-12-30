@@ -75,6 +75,12 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
             throw EngineException(it)
         }
         recording = target
+        beginRecording()
+    }
+
+    /** Starts recording without a file, for tests that cannot create one. */
+    fun beginRecording() {
+        requirePreview()
         state.value = EngineState.Recording(paused = false)
     }
 
