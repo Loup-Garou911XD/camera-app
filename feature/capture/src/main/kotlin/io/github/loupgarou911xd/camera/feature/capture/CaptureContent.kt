@@ -1,0 +1,537 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.feature.capture
+
+import android.net.Uri
+import android.util.Size
+import android.view.KeyEvent as NativeKeyEvent
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import io.github.loupgarou911xd.camera.core.camera.EngineState
+import io.github.loupgarou911xd.camera.core.camera.FailureReason
+import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.FocusPoint
+import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
+import io.github.loupgarou911xd.camera.core.ui.R as UiR
+import java.io.IOException
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+/** The whole capture screen without the camera, so that it can be tested with any state. */
+@Composable
+internal fun CaptureContent(
+    state: CaptureUiState,
+    actions: CaptureActions,
+    onOpenSettings: () -> Unit,
+    onOpenLastShot: (String) -> Unit,
+    preview: @Composable (Modifier) -> Unit,
+) {
+    val keyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { keyFocus.requestFocus() }
+    // Reading the configuration makes this run again when the screen turns.
+    LocalConfiguration.current
+    val displayDegrees = (LocalView.current.display?.rotation ?: 0) * 90
+
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onPreviewKeyEvent { onVolumeKey(it.nativeKeyEvent, state, actions) }
+            .focusRequester(keyFocus)
+            .focusable(),
+    ) {
+        val wide = maxWidth > maxHeight
+        Viewfinder(state, actions, displayDegrees, preview, Modifier.align(Alignment.Center))
+
+        (state.engine as? EngineState.Failed)?.let {
+            Failure(it.reason, actions::onRetry, Modifier.align(Alignment.Center))
+        }
+        state.countdown?.let {
+            Text(
+                it.toString(),
+                color = Color.White,
+                style = MaterialTheme.typography.displayLarge,
+                modifier = Modifier.align(Alignment.Center).semantics { liveRegion = LiveRegionMode.Assertive },
+            )
+        }
+
+        TopRow(state, actions, onOpenSettings, Modifier.align(Alignment.TopStart).safeDrawingPadding())
+        Column(
+            modifier = Modifier
+                .align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter)
+                .safeDrawingPadding()
+                .padding(16.dp)
+                .then(if (wide) Modifier.width(300.dp) else Modifier.widthIn(max = 480.dp).fillMaxWidth()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Messages(state.message, actions)
+            LensRow(state, actions)
+            ShutterRow(state, actions, onOpenLastShot)
+        }
+    }
+}
+
+private fun onVolumeKey(event: NativeKeyEvent, state: CaptureUiState, actions: CaptureActions): Boolean {
+    val up = event.keyCode == NativeKeyEvent.KEYCODE_VOLUME_UP
+    if (!up && event.keyCode != NativeKeyEvent.KEYCODE_VOLUME_DOWN) return false
+    val pressed = event.action == NativeKeyEvent.ACTION_DOWN
+    when (state.settings.volumeKeys) {
+        VolumeKeyAction.SYSTEM -> return false
+        VolumeKeyAction.SHUTTER -> if (pressed && event.repeatCount == 0) actions.onShutter()
+        VolumeKeyAction.ZOOM -> if (pressed) actions.onZoom(state.controls.zoom * if (up) 1.1f else 1 / 1.1f)
+    }
+    return true
+}
+
+@Composable
+private fun Viewfinder(
+    state: CaptureUiState,
+    actions: CaptureActions,
+    displayDegrees: Int,
+    preview: @Composable (Modifier) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val size = state.previewSize ?: return
+    val lens = state.lens ?: return
+    val sideways = (lens.sensorOrientation - displayDegrees) % 180 != 0
+    val ratio = if (sideways) size.height.toFloat() / size.width else size.width.toFloat() / size.height
+    val current by rememberUpdatedState(state)
+    val currentDegrees by rememberUpdatedState(displayDegrees)
+    var touched by remember { mutableStateOf<IntOffset?>(null) }
+    LaunchedEffect(touched) {
+        delay(FOCUS_RING_MS)
+        touched = null
+    }
+
+    Box(
+        modifier
+            .aspectRatio(ratio)
+            .testTag("preview")
+            .pointerInput(actions) {
+                detectTapGestures { position ->
+                    val onScreen = FocusPoint(position.x / this.size.width, position.y / this.size.height)
+                    touched = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                    actions.onFocus(toNaturalPosition(onScreen, currentDegrees))
+                }
+            }
+            .pointerInput(actions) {
+                var dragged = 0f
+                detectTransformGestures { _, pan, zoom, _ ->
+                    val range = current.lens?.let { it.evMax - it.evMin } ?: 0
+                    if (zoom != 1f) {
+                        actions.onZoom(current.controls.zoom * zoom)
+                    } else if (range > 0 && abs(pan.y) > abs(pan.x)) {
+                        // Dragging over the full height covers the full range.
+                        val step = this.size.height.toFloat() / range
+                        dragged -= pan.y
+                        val steps = (dragged / step).toInt()
+                        if (steps != 0) {
+                            dragged -= steps * step
+                            actions.onExposure(current.controls.evIndex + steps)
+                        }
+                    }
+                }
+            },
+    ) {
+        preview(Modifier.fillMaxSize())
+        if (state.settings.grid) Grid(Modifier.fillMaxSize())
+        if (state.settings.level) Level(displayDegrees, Modifier.fillMaxSize())
+        touched?.let { centre ->
+            Box(
+                Modifier
+                    .offset { centre - IntOffset(32.dp.roundToPx(), 32.dp.roundToPx()) }
+                    .size(64.dp)
+                    .border(2.dp, Color.White, CircleShape),
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopRow(
+    state: CaptureUiState,
+    actions: CaptureActions,
+    onOpenSettings: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        if (state.lens?.hasFlash == true) {
+            ChoiceMenu(
+                icon = flashIcon(state.controls.flash),
+                label = R.string.flash_label,
+                options = FlashMode.entries,
+                selected = state.controls.flash,
+                name = { stringResource(flashName(it)) },
+                onSelect = actions::onFlash,
+            )
+        }
+        ChoiceMenu(
+            icon = R.drawable.ic_timer,
+            label = R.string.timer_label,
+            options = listOf(0, 3, 10),
+            selected = state.settings.timerSeconds,
+            name = { if (it == 0) stringResource(R.string.off) else stringResource(R.string.timer_seconds, it) },
+            onSelect = actions::onTimer,
+        )
+        PrivacyButton(state.settings.privacy, actions::onPrivacy)
+        PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onOpenSettings)
+    }
+}
+
+@Composable
+private fun PictureButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp).background(SCRIM, CircleShape)) {
+        Icon(painterResource(icon), contentDescription = label, tint = Color.White)
+    }
+}
+
+@Composable
+private fun <T> ChoiceMenu(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    options: List<T>,
+    selected: T,
+    name: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PictureButton(icon, stringResource(label, name(selected).lowercase(Locale.getDefault()))) { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for (option in options) {
+                DropdownMenuItem(
+                    text = { Text(name(option)) },
+                    onClick = {
+                        open = false
+                        onSelect(option)
+                    },
+                    trailingIcon = {
+                        if (option == selected) {
+                            Icon(painterResource(R.drawable.ic_check), stringResource(R.string.selected))
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyButton(level: PrivacyLevel, onSelect: (PrivacyLevel) -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val isPrivate = level == PrivacyLevel.PRIVATE
+    PictureButton(
+        if (isPrivate) R.drawable.ic_lock else R.drawable.ic_lock_open,
+        stringResource(if (isPrivate) R.string.privacy_is_private else R.string.privacy_is_standard),
+    ) { open = true }
+    if (!open) return
+    AlertDialog(
+        onDismissRequest = { open = false },
+        title = { Text(stringResource(R.string.privacy_title)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (option in PrivacyLevel.entries) {
+                    val private = option == PrivacyLevel.PRIVATE
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(option == level, role = Role.RadioButton) {
+                                open = false
+                                onSelect(option)
+                            }
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RadioButton(selected = option == level, onClick = null)
+                        Column {
+                            Text(
+                                stringResource(if (private) R.string.privacy_private else R.string.privacy_standard),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                stringResource(
+                                    if (private) R.string.privacy_private_summary else R.string.privacy_standard_summary,
+                                ),
+                            )
+                        }
+                    }
+                }
+                Text(stringResource(R.string.privacy_limits), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+@Composable
+private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
+    val lens = state.lens ?: return
+    var adjusting by rememberSaveable { mutableStateOf(false) }
+    if (adjusting) Sliders(state, lens, actions)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (choice in state.choices) {
+            val label = stringResource(R.string.zoom_to, choice.label)
+            val active = choice.lens == lens && abs(choice.zoom - state.controls.zoom) < 0.05f
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(if (active) Color.White else SCRIM, CircleShape)
+                    .clip(CircleShape)
+                    .selectable(active, role = Role.RadioButton) { actions.onLens(choice) }
+                    .semantics { contentDescription = label },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(choice.label, color = if (active) Color.Black else Color.White)
+            }
+        }
+        PictureButton(R.drawable.ic_adjust, stringResource(R.string.adjust)) { adjusting = !adjusting }
+    }
+}
+
+@Composable
+private fun Sliders(state: CaptureUiState, lens: LensCapabilities, actions: CaptureActions) {
+    val zoom = stringResource(R.string.zoom_value, state.controls.zoom)
+    val brightness = stringResource(R.string.brightness_value, state.controls.evIndex * lens.evStep)
+    Column(Modifier.background(SCRIM, MaterialTheme.shapes.large).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (lens.zoomMax > lens.zoomMin) {
+            Text(zoom, color = Color.White)
+            Slider(
+                value = state.controls.zoom,
+                onValueChange = actions::onZoom,
+                valueRange = lens.zoomMin..lens.zoomMax,
+                modifier = Modifier.semantics { contentDescription = zoom },
+            )
+        }
+        if (lens.evMax > lens.evMin) {
+            Text(brightness, color = Color.White)
+            Slider(
+                value = state.controls.evIndex.toFloat(),
+                onValueChange = { actions.onExposure(it.roundToInt()) },
+                valueRange = lens.evMin.toFloat()..lens.evMax.toFloat(),
+                modifier = Modifier.semantics { contentDescription = brightness },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLastShot: (String) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(56.dp)) { state.lastShot?.let { LastShot(it, onOpenLastShot) } }
+
+        val counting = state.countdown != null
+        val label = stringResource(if (counting) R.string.stop_timer else R.string.take_photo)
+        val enabled = state.shutterEnabled || counting
+        Box(
+            Modifier
+                .size(80.dp)
+                .alpha(if (enabled) 1f else 0.4f)
+                .border(4.dp, Color.White, CircleShape)
+                .padding(8.dp)
+                .background(Color.White, CircleShape)
+                .clip(CircleShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = actions::onShutter)
+                .semantics { contentDescription = label },
+        )
+
+        Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
+            if (state.canFlip) {
+                PictureButton(R.drawable.ic_flip, stringResource(R.string.flip_camera), actions::onFlipCamera)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LastShot(uri: String, onOpen: (String) -> Unit) {
+    val context = LocalContext.current
+    val label = stringResource(R.string.last_shot)
+    val picture by produceState<ImageBitmap?>(null, uri) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                context.contentResolver
+                    .loadThumbnail(Uri.parse(uri), Size(THUMBNAIL_PX, THUMBNAIL_PX), null)
+                    .asImageBitmap()
+            } catch (_: IOException) {
+                // The photo may have been deleted, or its folder has no previews.
+                null
+            } catch (_: SecurityException) {
+                null
+            }
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(SCRIM, CircleShape)
+            .border(2.dp, Color.White, CircleShape)
+            .clip(CircleShape)
+            .clickable(role = Role.Button) { onOpen(uri) }
+            .semantics { contentDescription = label },
+    ) {
+        picture?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+    }
+}
+
+@Composable
+private fun Messages(message: CaptureMessage?, actions: CaptureActions) {
+    if (message == CaptureMessage.CannotRemoveDetails) {
+        AlertDialog(
+            onDismissRequest = actions::onMessageShown,
+            title = { Text(stringResource(R.string.strip_failed_title)) },
+            text = { Text(stringResource(R.string.strip_failed_text)) },
+            confirmButton = {
+                TextButton(onClick = actions::onSaveAsIs) { Text(stringResource(R.string.save_anyway)) }
+            },
+            dismissButton = {
+                TextButton(onClick = actions::onMessageShown) { Text(stringResource(R.string.do_not_save)) }
+            },
+        )
+        return
+    }
+    val host = remember { SnackbarHostState() }
+    val text = message?.let { stringResource(textFor(it)) }
+    LaunchedEffect(text) {
+        if (text == null) return@LaunchedEffect
+        host.showSnackbar(text)
+        actions.onMessageShown()
+    }
+    SnackbarHost(host)
+}
+
+@Composable
+private fun Failure(reason: FailureReason, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(stringResource(messageFor(reason)), color = Color.White, textAlign = TextAlign.Center)
+        Button(onClick = onRetry) { Text(stringResource(R.string.retry)) }
+    }
+}
+
+@StringRes
+private fun textFor(message: CaptureMessage) = when (message) {
+    CaptureMessage.CannotRemoveDetails -> R.string.strip_failed_text
+    CaptureMessage.StorageFull -> R.string.storage_full
+    CaptureMessage.SaveFailed -> R.string.save_failed
+    CaptureMessage.CaptureFailed -> R.string.capture_failed
+    CaptureMessage.UsedDefaultFolder -> R.string.used_default_folder
+}
+
+@StringRes
+private fun messageFor(reason: FailureReason) = when (reason) {
+    FailureReason.IN_USE -> R.string.failure_in_use
+    FailureReason.DISCONNECTED -> R.string.failure_disconnected
+    FailureReason.DISABLED -> R.string.failure_disabled
+    FailureReason.SESSION_REFUSED -> R.string.failure_session_refused
+    FailureReason.DEVICE_ERROR -> R.string.failure_device_error
+    FailureReason.NO_PERMISSION -> R.string.failure_no_permission
+}
+
+@StringRes
+private fun flashName(mode: FlashMode) = when (mode) {
+    FlashMode.OFF -> R.string.off
+    FlashMode.AUTO -> R.string.flash_auto
+    FlashMode.ON -> R.string.flash_on
+    FlashMode.TORCH -> R.string.flash_torch
+}
+
+@DrawableRes
+private fun flashIcon(mode: FlashMode) = when (mode) {
+    FlashMode.OFF -> R.drawable.ic_flash_off
+    FlashMode.AUTO -> R.drawable.ic_flash_auto
+    FlashMode.ON -> R.drawable.ic_flash_on
+    FlashMode.TORCH -> R.drawable.ic_torch
+}
+
+private val SCRIM = Color.Black.copy(alpha = 0.5f)
+private const val FOCUS_RING_MS = 1_500L
+private const val THUMBNAIL_PX = 192
