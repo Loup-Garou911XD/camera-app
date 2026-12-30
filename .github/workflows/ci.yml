@@ -155,6 +155,7 @@ jobs:
           path: |
             **/build/reports/androidTests/**
             **/build/outputs/androidTest-results/**/*.xml
+            **/build/outputs/androidTest-results/**/logcat-*.txt
             **/build/outputs/connected_android_test_additional_output/**
           if-no-files-found: error
           retention-days: 7

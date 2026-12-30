@@ -24,6 +24,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
+import android.util.Log
 import android.util.Size
 import android.view.Surface
 import io.github.loupgarou911xd.camera.core.camera.Area
@@ -519,11 +520,12 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             startPreview(started)
             active = started
             return true
-        } catch (_: IllegalArgumentException) {
+        } catch (e: IllegalArgumentException) {
             // Thrown for unsupported sizes and for a surface that has just been destroyed.
+            Log.w(TAG, "Outputs refused: $plan", e)
             return false
-        } catch (_: IOException) {
-            // The encoder refused the video settings.
+        } catch (e: IOException) {
+            Log.w(TAG, "Encoder refused: ${config.video}", e)
             return false
         } finally {
             if (active == null) {
@@ -549,8 +551,10 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 override fun onConfigured(session: CameraCaptureSession) =
                     waiting.resume(session) { _, unused, _ -> unused.close() }
 
-                override fun onConfigureFailed(session: CameraCaptureSession) =
+                override fun onConfigureFailed(session: CameraCaptureSession) {
+                    Log.w(TAG, "The camera refused ${surfaces.size} outputs")
                     waiting.resume(null) { _, _, _ -> }
+                }
             }
             try {
                 device.createCaptureSession(
@@ -715,6 +719,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     private companion object {
+        const val TAG = "Camera2Engine"
         val RETRY_WHEN_FREE = setOf(FailureReason.IN_USE, FailureReason.DISCONNECTED)
         const val JPEG_QUALITY: Byte = 97
         const val FRAME_TIMEOUT_MS = 500L
