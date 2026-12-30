@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.media
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -28,10 +31,21 @@ class PendingVideoSaver(
     private val storage: MediaStorage,
     private val namer: FileNamer,
     private val freeBytes: () -> Long,
+    private val isSeekable: suspend (PendingMedia) -> Boolean = ::canSeek,
     private val sanitize: suspend (PendingMedia) -> Unit = ::sanitizeInPlace,
 ) : VideoSaver {
-    override suspend fun begin(privacy: PrivacyLevel, folderUri: String?): PendingMedia =
-        storage.create("${namer.name(privacy, video = true)}.mp4", "video/mp4", folderUri)
+    override suspend fun begin(privacy: PrivacyLevel, folderUri: String?): PendingMedia {
+        val name = "${namer.name(privacy, video = true)}.mp4"
+        val media = storage.create(name, MIME, folderUri)
+        if (folderUri == null || media.usedFallbackFolder || isSeekable(media)) return media
+        // The recorder has to go back and fill in the header, which some cloud folders do not allow.
+        media.discard()
+        return InDefaultFolder(storage.create(name, MIME, folderUri = null))
+    }
+
+    private class InDefaultFolder(media: PendingMedia) : PendingMedia by media {
+        override val usedFallbackFolder = true
+    }
 
     override suspend fun finish(media: PendingMedia, privacy: PrivacyLevel, hasContent: Boolean): SaveResult =
         scope.async {
@@ -63,8 +77,20 @@ class PendingVideoSaver(
     override fun hasSpaceFor(bitRate: Int): Boolean = freeBytes() >= bitRate / 8L * MIN_SECONDS + RESERVE_BYTES
 
     private companion object {
+        const val MIME = "video/mp4"
         const val MIN_SECONDS = 30
         const val RESERVE_BYTES = 100_000_000L
+    }
+}
+
+private suspend fun canSeek(media: PendingMedia): Boolean = withContext(Dispatchers.IO) {
+    try {
+        media.descriptor.use { Os.lseek(it.fileDescriptor, 0, OsConstants.SEEK_CUR) }
+        true
+    } catch (_: ErrnoException) {
+        false
+    } catch (_: IOException) {
+        false
     }
 }
 

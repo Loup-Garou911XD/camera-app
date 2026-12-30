@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Environment
 import dagger.Module
 import dagger.Provides
@@ -23,6 +25,7 @@ import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
 import io.github.loupgarou911xd.camera.feature.capture.AndroidLocationSource
 import io.github.loupgarou911xd.camera.feature.capture.LocationSource
+import io.github.loupgarou911xd.camera.feature.capture.Microphone
 import java.io.File
 import java.time.Clock
 import javax.inject.Singleton
@@ -76,4 +79,9 @@ object AppModule {
 
     @Provides
     fun location(@ApplicationContext context: Context): LocationSource = AndroidLocationSource(context)
+
+    @Provides
+    fun microphone(@ApplicationContext context: Context) = Microphone {
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    }
 }

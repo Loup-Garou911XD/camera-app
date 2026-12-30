@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
+import android.text.format.DateUtils
 import android.util.Size
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.annotation.DrawableRes
@@ -10,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -44,6 +48,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +63,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -80,6 +86,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
@@ -109,6 +116,12 @@ internal fun CaptureContent(
     // Reading the configuration makes this run again when the screen turns.
     LocalConfiguration.current
     val displayDegrees = (LocalView.current.display?.rotation ?: 0) * 90
+
+    val view = LocalView.current
+    DisposableEffect(state.isRecording) {
+        view.keepScreenOn = state.isRecording
+        onDispose { view.keepScreenOn = false }
+    }
 
     BoxWithConstraints(
         Modifier
@@ -145,6 +158,7 @@ internal fun CaptureContent(
         ) {
             Messages(state.message, actions)
             LensRow(state, actions)
+            if (state.canRecord && !state.isRecording) ModeRow(state.mode, actions::onMode)
             ShutterRow(state, actions, onOpenLastShot)
         }
     }
@@ -176,6 +190,7 @@ private fun Viewfinder(
     val ratio = if (sideways) size.height.toFloat() / size.width else size.width.toFloat() / size.height
     val current by rememberUpdatedState(state)
     val currentDegrees by rememberUpdatedState(displayDegrees)
+    val swipe = remember { ModeSwipe() }
     var touched by remember { mutableStateOf<IntOffset?>(null) }
     LaunchedEffect(touched) {
         delay(FOCUS_RING_MS)
@@ -194,8 +209,17 @@ private fun Viewfinder(
                 }
             }
             .pointerInput(actions) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    swipe.start()
+                }
+            }
+            .pointerInput(actions) {
                 var dragged = 0f
                 detectTransformGestures { _, pan, zoom, _ ->
+                    if (current.canRecord && !current.isRecording) {
+                        swipe.move(pan, zoom, SWIPE.toPx())?.let(actions::onMode)
+                    }
                     val range = current.lens?.let { it.evMax - it.evMin } ?: 0
                     if (zoom != 1f) {
                         actions.onZoom(current.controls.zoom * zoom)
@@ -226,6 +250,59 @@ private fun Viewfinder(
     }
 }
 
+/** Turns a sideways swipe with one finger into a change of mode, at most once per touch. */
+private class ModeSwipe {
+    private var distance = 0f
+    private var done = false
+
+    fun start() {
+        distance = 0f
+        done = false
+    }
+
+    fun move(pan: Offset, zoom: Float, threshold: Float): CaptureMode? {
+        if (zoom != 1f) done = true
+        if (done || abs(pan.x) <= abs(pan.y)) return null
+        distance += pan.x
+        if (abs(distance) < threshold) return null
+        done = true
+        return if (distance < 0) CaptureMode.VIDEO else CaptureMode.PHOTO
+    }
+}
+
+@Composable
+private fun ModeRow(mode: CaptureMode, onMode: (CaptureMode) -> Unit) {
+    Row(Modifier.background(SCRIM, CircleShape)) {
+        for (option in CaptureMode.entries) {
+            val active = option == mode
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 80.dp)
+                    .clip(CircleShape)
+                    .background(if (active) Color.White else Color.Transparent)
+                    .selectable(active, role = Role.Tab) { onMode(option) }
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(stringResource(modeName(option)), color = if (active) Color.Black else Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingClock(seconds: Int, paused: Boolean) {
+    Row(
+        modifier = Modifier.heightIn(min = 48.dp).background(SCRIM, CircleShape).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(12.dp).background(if (paused) Color.Gray else RECORD_RED, CircleShape))
+        Text(DateUtils.formatElapsedTime(seconds.toLong()), color = Color.White)
+    }
+}
+
 @Composable
 private fun TopRow(
     state: CaptureUiState,
@@ -241,11 +318,15 @@ private fun TopRow(
             ChoiceMenu(
                 icon = flashIcon(state.controls.flash),
                 label = R.string.flash_label,
-                options = FlashMode.entries,
+                options = if (state.mode == CaptureMode.VIDEO) VIDEO_LIGHT else FlashMode.entries,
                 selected = state.controls.flash,
                 name = { stringResource(flashName(it)) },
                 onSelect = actions::onFlash,
             )
+        }
+        if (state.isRecording) {
+            RecordingClock(state.recordedSeconds ?: 0, state.engine == EngineState.Recording(paused = true))
+            return@Row
         }
         ChoiceMenu(
             icon = R.drawable.ic_timer,
@@ -352,7 +433,8 @@ private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
     var adjusting by rememberSaveable { mutableStateOf(false) }
     if (adjusting) Sliders(state, lens, actions)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (choice in state.choices) {
+        // Another lens would end the clip.
+        for (choice in state.choices.filter { !state.isRecording || it.lens == lens }) {
             val label = stringResource(R.string.zoom_to, choice.label)
             val active = choice.lens == lens && abs(choice.zoom - state.controls.zoom) < 0.05f
             Box(
@@ -404,25 +486,44 @@ private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLas
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(56.dp)) { state.lastShot?.let { LastShot(it, onOpenLastShot) } }
+        Box(Modifier.size(56.dp)) {
+            // Opening it would leave the app and end the clip.
+            if (!state.isRecording) state.lastShot?.let { LastShot(it, onOpenLastShot) }
+        }
 
         val counting = state.countdown != null
-        val label = stringResource(if (counting) R.string.stop_timer else R.string.take_photo)
+        val label = stringResource(
+            when {
+                counting -> R.string.stop_timer
+                state.isRecording -> R.string.stop_recording
+                state.mode == CaptureMode.VIDEO -> R.string.record_video
+                else -> R.string.take_photo
+            },
+        )
+        val shape = if (state.isRecording) MaterialTheme.shapes.small else CircleShape
+        val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
         val enabled = state.shutterEnabled || counting
         Box(
             Modifier
                 .size(80.dp)
                 .alpha(if (enabled) 1f else 0.4f)
                 .border(4.dp, Color.White, CircleShape)
-                .padding(8.dp)
-                .background(Color.White, CircleShape)
                 .clip(CircleShape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = actions::onShutter)
-                .semantics { contentDescription = label },
+                .semantics { contentDescription = label }
+                .padding(if (state.isRecording) 24.dp else 8.dp)
+                .background(fill, shape),
         )
 
         Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) {
-            if (state.canFlip) {
+            if (state.isRecording) {
+                val paused = state.engine == EngineState.Recording(paused = true)
+                PictureButton(
+                    if (paused) R.drawable.ic_play else R.drawable.ic_pause,
+                    stringResource(if (paused) R.string.resume_recording else R.string.pause_recording),
+                    actions::onPause,
+                )
+            } else if (state.canFlip) {
                 PictureButton(R.drawable.ic_flip, stringResource(R.string.flip_camera), actions::onFlipCamera)
             }
         }
@@ -505,6 +606,11 @@ private fun textFor(message: CaptureMessage) = when (message) {
     CaptureMessage.SaveFailed -> R.string.save_failed
     CaptureMessage.CaptureFailed -> R.string.capture_failed
     CaptureMessage.UsedDefaultFolder -> R.string.used_default_folder
+    CaptureMessage.RecordingWithoutSound -> R.string.recording_without_sound
+    CaptureMessage.RecordingInterrupted -> R.string.recording_interrupted
+    CaptureMessage.RecordingRanOutOfSpace -> R.string.recording_out_of_space
+    CaptureMessage.RecordingFailed -> R.string.recording_failed
+    CaptureMessage.NothingRecorded -> R.string.nothing_recorded
 }
 
 @StringRes
@@ -515,6 +621,12 @@ private fun messageFor(reason: FailureReason) = when (reason) {
     FailureReason.SESSION_REFUSED -> R.string.failure_session_refused
     FailureReason.DEVICE_ERROR -> R.string.failure_device_error
     FailureReason.NO_PERMISSION -> R.string.failure_no_permission
+}
+
+@StringRes
+private fun modeName(mode: CaptureMode) = when (mode) {
+    CaptureMode.PHOTO -> R.string.mode_photo
+    CaptureMode.VIDEO -> R.string.mode_video
 }
 
 @StringRes
@@ -534,5 +646,8 @@ private fun flashIcon(mode: FlashMode) = when (mode) {
 }
 
 private val SCRIM = Color.Black.copy(alpha = 0.5f)
+private val RECORD_RED = Color(0xFFE53935)
+private val VIDEO_LIGHT = listOf(FlashMode.OFF, FlashMode.TORCH)
+private val SWIPE = 64.dp
 private const val FOCUS_RING_MS = 1_500L
 private const val THUMBNAIL_PX = 192
