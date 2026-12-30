@@ -25,7 +25,8 @@ class CapabilityReaderTest {
             val streams = manager.getCameraCharacteristics(lens.id.cameraId)
                 .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
             for ((format, code) in listOf(StillFormat.JPEG to ImageFormat.JPEG, StillFormat.PNG to ImageFormat.YUV_420_888)) {
-                val offered = streams.getOutputSizes(code).orEmpty() + streams.getHighResolutionOutputSizes(code).orEmpty()
+                val offered = listOfNotNull(streams.getOutputSizes(code), streams.getHighResolutionOutputSizes(code))
+                    .flatMap { it.toList() }
                 val largest = offered.maxOf { it.width.toLong() * it.height }
                 val planned: PixelSize = StreamPlanner.plan(lens, CaptureMode.PHOTO, format, null).still!!
                 assertEquals("${lens.id} $format", largest, planned.width.toLong() * planned.height)
