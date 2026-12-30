@@ -146,6 +146,8 @@ Decoding happens only in Scan mode, on the device. A result opens a sheet showin
 
 - Launcher and the standard "open camera" intents.
 - "Take a photo or video for me" intents from other apps, returning to the caller. Photos follow the current privacy level.
+  Since Android 11, only a preinstalled camera is offered for these. Other apps reach this one only by
+  naming it, or on Android 10.
 - **Lock screen:** a separate activity that shows only shots taken in that session. Settings, sharing and older photos need an unlock.
 - Unlocked, the last-shot button opens the system's photo viewer.
 
