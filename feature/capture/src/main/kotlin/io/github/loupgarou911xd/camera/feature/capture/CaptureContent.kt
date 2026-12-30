@@ -48,6 +48,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -102,13 +104,11 @@ internal fun CaptureContent(
     actions: CaptureActions,
     onOpenSettings: (() -> Unit)?,
     onOpenLastShot: (String) -> Unit,
+    displayDegrees: Int = currentDisplayDegrees(),
     preview: @Composable (Modifier) -> Unit,
 ) {
     val keyFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { keyFocus.requestFocus() }
-    // Reading the configuration makes this run again when the screen turns.
-    LocalConfiguration.current
-    val displayDegrees = (LocalView.current.display?.rotation ?: 0) * 90
 
     val view = LocalView.current
     DisposableEffect(state.isRecording) {
@@ -125,7 +125,8 @@ internal fun CaptureContent(
             .focusable(),
     ) {
         val wide = maxWidth > maxHeight
-        Viewfinder(state, actions, displayDegrees, preview, Modifier.align(Alignment.Center))
+        val halfTurn = wide && displayDegrees == 270
+        Viewfinder(state, actions, displayDegrees, halfTurn, preview, Modifier.align(Alignment.Center))
 
         (state.engine as? EngineState.Failed)?.let {
             Failure(it.reason, actions::onRetry, Modifier.align(Alignment.Center))
@@ -139,25 +140,44 @@ internal fun CaptureContent(
             )
         }
 
-        TopRow(state, actions, onOpenSettings, Modifier.align(Alignment.TopStart).safeDrawingPadding())
-        Column(
-            modifier = Modifier
-                .align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter)
-                .safeDrawingPadding()
-                .padding(16.dp)
-                .then(if (wide) Modifier.width(300.dp) else Modifier.widthIn(max = 480.dp).fillMaxWidth()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Messages(state.message, actions)
-            LensRow(state, actions)
-            if (state.modes.size > 1) {
-                // The space stays while recording so that the other controls do not move.
-                Box(Modifier.height(48.dp)) { if (!state.isRecording) ModeRow(state, actions::onMode) }
+        CompositionLocalProvider(LocalHalfTurn provides halfTurn) {
+            TopRow(
+                state,
+                actions,
+                onOpenSettings,
+                Modifier.align(if (halfTurn) Alignment.BottomStart else Alignment.TopStart).safeDrawingPadding(),
+            )
+            val end = when {
+                halfTurn -> AbsoluteAlignment.CenterLeft
+                wide -> AbsoluteAlignment.CenterRight
+                else -> Alignment.BottomCenter
             }
-            ShutterRow(state, actions, onOpenLastShot)
+            Column(
+                modifier = Modifier
+                    .align(end)
+                    .safeDrawingPadding()
+                    .padding(16.dp)
+                    .then(if (wide) Modifier.width(300.dp) else Modifier.widthIn(max = 480.dp).fillMaxWidth()),
+                verticalArrangement = turningColumn(Arrangement.spacedBy(12.dp)),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Messages(state.message, actions)
+                LensRow(state, actions)
+                if (state.modes.size > 1) {
+                    // The space stays while recording so that the other controls do not move.
+                    Box(Modifier.height(48.dp)) { if (!state.isRecording) ModeRow(state, actions::onMode) }
+                }
+                ShutterRow(state, actions, onOpenLastShot)
+            }
         }
     }
+}
+
+@Composable
+private fun currentDisplayDegrees(): Int {
+    // Reading the configuration makes this run again when the screen turns.
+    LocalConfiguration.current
+    return (LocalView.current.display?.rotation ?: 0) * 90
 }
 
 private fun onVolumeKey(event: NativeKeyEvent, state: CaptureUiState, actions: CaptureActions): Boolean {
@@ -177,6 +197,7 @@ private fun Viewfinder(
     state: CaptureUiState,
     actions: CaptureActions,
     displayDegrees: Int,
+    halfTurn: Boolean,
     preview: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -186,6 +207,7 @@ private fun Viewfinder(
     val ratio = if (sideways) size.height.toFloat() / size.width else size.width.toFloat() / size.height
     val current by rememberUpdatedState(state)
     val currentDegrees by rememberUpdatedState(displayDegrees)
+    val towardsNext by rememberUpdatedState(if (halfTurn) -1 else 1)
     val swipe = remember { ModeSwipe() }
     var touched by remember { mutableStateOf<IntOffset?>(null) }
     LaunchedEffect(touched) {
@@ -214,7 +236,7 @@ private fun Viewfinder(
                 var dragged = 0f
                 detectTransformGestures { _, pan, zoom, _ ->
                     if (!current.isRecording) {
-                        val steps = swipe.move(pan, zoom, SWIPE.toPx())
+                        val steps = swipe.move(pan, zoom, SWIPE.toPx()) * towardsNext
                         val next = current.modes.getOrNull(current.modes.indexOf(current.mode) + steps)
                         if (steps != 0 && next != null) actions.onMode(next)
                     }
@@ -270,7 +292,7 @@ private class ModeSwipe {
 
 @Composable
 private fun ModeRow(state: CaptureUiState, onMode: (CaptureMode) -> Unit) {
-    Row(Modifier.background(SCRIM, CircleShape)) {
+    Row(Modifier.background(SCRIM, CircleShape), horizontalArrangement = turningRow(Arrangement.Start)) {
         for (option in state.modes) {
             val active = option == state.mode
             Box(
@@ -310,7 +332,7 @@ private fun TopRow(
 ) {
     Row(
         modifier = modifier.fillMaxWidth().padding(8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        horizontalArrangement = turningRow(Arrangement.SpaceEvenly),
     ) {
         if (state.lens?.hasFlash == true) {
             ChoiceMenu(
@@ -434,7 +456,7 @@ private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
     val lens = state.lens ?: return
     var adjusting by rememberSaveable { mutableStateOf(false) }
     if (adjusting) Sliders(state, lens, actions)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(horizontalArrangement = turningRow(Arrangement.spacedBy(8.dp)), verticalAlignment = Alignment.CenterVertically) {
         // Another lens would end the clip.
         for (choice in state.choices.filter { !state.isRecording || it.lens == lens }) {
             val label = stringResource(R.string.zoom_to, choice.label)
@@ -485,7 +507,7 @@ private fun Sliders(state: CaptureUiState, lens: LensCapabilities, actions: Capt
 private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLastShot: (String) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        horizontalArrangement = turningRow(Arrangement.SpaceEvenly),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(56.dp)) {

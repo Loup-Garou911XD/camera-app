@@ -3,9 +3,12 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -13,6 +16,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,6 +28,7 @@ import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
@@ -56,6 +62,8 @@ class CaptureContentTest {
     private val lens = testLens()
     private val actions = RecordedActions()
     private var openedSettings = 0
+    private var landscape by mutableStateOf(false)
+    private var displayDegrees by mutableStateOf(0)
     private var state by mutableStateOf(
         CaptureUiState(
             engine = EngineState.Previewing,
@@ -70,13 +78,16 @@ class CaptureContentTest {
     @Before
     fun setUp() = compose.setContent {
         CameraTheme {
-            CaptureContent(
-                state = state,
-                actions = actions,
-                onOpenSettings = { openedSettings++ },
-                onOpenLastShot = {},
-                preview = { modifier -> Box(modifier) },
-            )
+            Box(if (landscape) Modifier.requiredSize(640.dp, 320.dp) else Modifier) {
+                CaptureContent(
+                    state = state,
+                    actions = actions,
+                    onOpenSettings = { openedSettings++ },
+                    onOpenLastShot = {},
+                    displayDegrees = displayDegrees,
+                    preview = { modifier -> Box(modifier) },
+                )
+            }
         }
     }
 
@@ -282,6 +293,51 @@ class CaptureContentTest {
         compose.onNodeWithText("Auto").assertDoesNotExist()
         compose.onNodeWithText("Always lit").performClick()
         assertEquals(listOf(FlashMode.TORCH), actions.flash)
+    }
+
+    private fun centres(labels: List<String>): List<Offset> {
+        compose.waitForIdle()
+        return labels.map { label ->
+            val node = compose.onNode(hasContentDescription(label) or hasText(label)).fetchSemanticsNode()
+            node.positionInRoot + Offset(node.size.width / 2f, node.size.height / 2f)
+        }
+    }
+
+    @Test
+    fun controlsStayAtTheSameEndOfThePhoneInBothLandscapes() {
+        state = state.copy(canRecord = true, canScan = true)
+        landscape = true
+        val top = listOf("Settings", "Privacy: private", "Timer: off", "Flash: off")
+        val side = listOf(
+            "Take photo", "Switch between front and back camera", "Scan", "Photo", "Video",
+            "Zoom 1x", "Zoom 2x", "Adjust zoom and brightness",
+        )
+        for (group in listOf(top, side)) {
+            displayDegrees = 90
+            val normal = centres(group)
+            displayDegrees = 270
+            val reverse = centres(group)
+            // Half a turn: whatever was to the right of the first control is now to its left, and so on.
+            for (i in group.indices) {
+                assertEquals("${group[i]} across", normal[i].x - normal[0].x, reverse[0].x - reverse[i].x, 3f)
+                assertEquals("${group[i]} down", normal[i].y - normal[0].y, reverse[0].y - reverse[i].y, 3f)
+            }
+        }
+        val (settings, shutter, preview) = centres(listOf("Settings", "Take photo")) +
+            compose.onNodeWithTag("preview").fetchSemanticsNode().let {
+                it.positionInRoot + Offset(it.size.width / 2f, it.size.height / 2f)
+            }
+        assertTrue("The shutter is at the camera's end", shutter.x < preview.x)
+        assertTrue("The settings are on the wrong side", settings.y > preview.y)
+    }
+
+    @Test
+    fun swipingFollowsTheTurnedModes() {
+        state = state.copy(canRecord = true, canScan = true)
+        landscape = true
+        displayDegrees = 270
+        compose.onNodeWithTag("preview").performTouchInput { swipe(percentOffset(0.6f, 0.5f), percentOffset(0.85f, 0.5f)) }
+        assertEquals(listOf(CaptureMode.VIDEO), actions.mode)
     }
 
     @Test
