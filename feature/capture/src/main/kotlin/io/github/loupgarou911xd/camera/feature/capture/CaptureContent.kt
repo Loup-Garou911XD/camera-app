@@ -100,7 +100,7 @@ import kotlinx.coroutines.delay
 internal fun CaptureContent(
     state: CaptureUiState,
     actions: CaptureActions,
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
     onOpenLastShot: (String) -> Unit,
     preview: @Composable (Modifier) -> Unit,
 ) {
@@ -305,7 +305,7 @@ private fun RecordingClock(seconds: Int, paused: Boolean) {
 private fun TopRow(
     state: CaptureUiState,
     actions: CaptureActions,
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -337,7 +337,9 @@ private fun TopRow(
             )
         }
         PrivacyButton(state.settings.privacy, actions::onPrivacy)
-        PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onOpenSettings)
+        if (onOpenSettings != null) {
+            PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onOpenSettings)
+        }
     }
 }
 
@@ -626,6 +628,7 @@ private fun messageFor(reason: FailureReason) = when (reason) {
 /** From left to right. */
 private val CaptureUiState.modes
     get() = CaptureMode.entries.filter {
+        if (!canChangeMode) return@filter it == mode
         when (it) {
             CaptureMode.SCAN -> canScan
             CaptureMode.PHOTO -> true

@@ -50,6 +50,8 @@
     <string name="save_failed">It could not be saved.</string>
     <string name="capture_failed">The camera could not take that photo. Try again.</string>
     <string name="used_default_folder">Your chosen folder is not available, so it was saved in DCIM/Camera.</string>
+    <string name="retake">Retake</string>
+    <string name="use">Use</string>
     <string name="shot">Photo or video you just took</string>
     <string name="shot_position">%1$d of %2$d</string>
     <string name="unlock_to_open">Unlock to open</string>

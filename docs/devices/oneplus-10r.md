@@ -20,3 +20,4 @@ Primary test phone. Read over adb with `dumpsys media.camera` on 2026-12-29.
 - No camera lists a 60 frames per second range, so video stops at 4K and 30 frames per second.
 - Video checked on 2026-12-30: Full HD and 4K, H.264 and HEVC, pause, sound and stabilisation. A clip interrupted by answering a call is kept.
 - Scan mode checked on 2026-12-30 with a QR link, QR text and an EAN-13 barcode.
+- Lock screen camera checked on 2026-12-30: only the session's photo is shown, and Settings and opening a photo need an unlock.

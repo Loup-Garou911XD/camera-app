@@ -25,14 +25,19 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 
 /**
  * On the lock screen, [whenUnlocked] asks the owner to unlock before it runs what it is given. Without
- * it, the phone is known to be unlocked.
+ * it, the phone is known to be unlocked. Without [onOpenSettings], the settings button is hidden.
  */
 @Composable
 fun CaptureScreen(
-    onOpenSettings: () -> Unit,
+    onOpenSettings: (() -> Unit)?,
     whenUnlocked: ((() -> Unit) -> Unit)? = null,
+    startMode: CaptureMode = CaptureMode.PHOTO,
+    viewModel: CaptureViewModel = hiltViewModel(),
 ) = CameraPermissionGate {
-    val viewModel: CaptureViewModel = hiltViewModel()
+    rememberSaveable {
+        if (startMode != CaptureMode.PHOTO) viewModel.startIn(startMode)
+        true
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 

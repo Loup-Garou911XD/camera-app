@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Plays the part of another app that asks for a picture. -->
+    <application>
+        <provider
+            android:name="io.github.loupgarou911xd.camera.OtherAppProvider"
+            android:authorities="io.github.loupgarou911xd.camera.otherapp"
+            android:exported="true"
+            tools:ignore="ExportedContentProvider" />
+    </application>
+
+</manifest>

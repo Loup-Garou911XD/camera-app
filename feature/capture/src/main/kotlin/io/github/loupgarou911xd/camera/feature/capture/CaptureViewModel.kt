@@ -86,6 +86,8 @@ data class CaptureUiState(
     val mode: CaptureMode = CaptureMode.PHOTO,
     val canScan: Boolean = false,
     val canRecord: Boolean = false,
+    /** False while another app waits for one kind of shot. */
+    val canChangeMode: Boolean = true,
     val lens: LensCapabilities? = null,
     val choices: List<LensChoice> = emptyList(),
     val canFlip: Boolean = false,
@@ -135,6 +137,7 @@ class CaptureViewModel @Inject constructor(
 ) : ViewModel(), CaptureActions {
     private data class Local(
         val mode: CaptureMode = CaptureMode.PHOTO,
+        val canChangeMode: Boolean = true,
         val facing: Facing = Facing.BACK,
         val choice: LensChoice? = null,
         val choices: List<LensChoice> = emptyList(),
@@ -187,6 +190,7 @@ class CaptureViewModel @Inject constructor(
                 mode = mode,
                 canScan = canScan,
                 canRecord = canRecord,
+                canChangeMode = local.canChangeMode,
                 lens = local.choice?.lens,
                 choices = local.choices,
                 canFlip = local.canFlip,
@@ -212,6 +216,15 @@ class CaptureViewModel @Inject constructor(
         }
         viewModelScope.launch { engine.recordingEnded.collect(::finishClip) }
     }
+
+    /** Call before the first [onStart]. */
+    fun startIn(mode: CaptureMode) = local.update { it.copy(mode = mode) }
+
+    /** Like [startIn], but the user cannot switch to another mode. */
+    fun useOnly(mode: CaptureMode) = local.update { it.copy(mode = mode, canChangeMode = false) }
+
+    /** Drops the shots from this screen. The files stay where they are. */
+    fun forgetShots() = local.update { it.copy(shots = emptyList()) }
 
     fun onStart() {
         started = true
@@ -416,7 +429,7 @@ class CaptureViewModel @Inject constructor(
     private val isClipOpen get() = isStartingClip || clip != null || engine.state.value is EngineState.Recording
 
     override fun onMode(mode: CaptureMode) {
-        if (isClipOpen || mode == local.value.mode) return
+        if (isClipOpen || !local.value.canChangeMode || mode == local.value.mode) return
         cancelCountdown()
         local.update {
             // Outside photo mode, the light can only be on all the time.

@@ -4,6 +4,7 @@ package io.github.loupgarou911xd.camera
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +13,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import dagger.hilt.android.AndroidEntryPoint
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import io.github.loupgarou911xd.camera.feature.capture.CaptureScreen
 import io.github.loupgarou911xd.camera.feature.scan.ScanResults
@@ -22,6 +24,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val wantsVideo = intent.action == MediaStore.INTENT_ACTION_VIDEO_CAMERA
+        val startMode = if (wantsVideo) CaptureMode.VIDEO else CaptureMode.PHOTO
         setContent {
             CameraTheme {
                 val navigation = rememberNavController()
@@ -31,7 +35,10 @@ class MainActivity : ComponentActivity() {
                 }
                 NavHost(navigation, startDestination = "capture") {
                     composable("capture") {
-                        CaptureScreen(onOpenSettings = { navigation.navigate("settings") { launchSingleTop = true } })
+                        CaptureScreen(
+                            onOpenSettings = { navigation.navigate("settings") { launchSingleTop = true } },
+                            startMode = startMode,
+                        )
                         ScanResults()
                     }
                     composable("settings") { SettingsScreen(onBack = navigation::popBackStack) }
