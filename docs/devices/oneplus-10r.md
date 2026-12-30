@@ -17,3 +17,5 @@ Primary test phone. Read over adb with `dumpsys media.camera` on 2026-12-29.
 - Cameras 2, 3 and 4 declare `SYSTEM_CAMERA`, so Android hides them from ordinary apps. This app should see only the main and front cameras here.
 - Lens switching between several rear cameras cannot be tested on this phone.
 - Both visible cameras report manual sensor control, RAW and burst capture, which suits the later Pro and merging work.
+- No camera lists a 60 frames per second range, so video stops at 4K and 30 frames per second.
+- Video checked on 2026-12-30: Full HD and 4K, H.264 and HEVC, pause, sound and stabilisation. A clip interrupted by answering a call is kept.
