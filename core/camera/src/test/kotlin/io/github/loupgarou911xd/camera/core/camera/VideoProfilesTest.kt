@@ -43,4 +43,21 @@ class VideoProfilesTest {
         assertEquals(uhd, VideoProfiles.default(profiles.filter { it.size == uhd })?.size)
         assertNull(VideoProfiles.default(emptyList()))
     }
+
+    @Test
+    fun `chosen quality carries over to a lens with other bit rates`() {
+        val lens = VideoProfiles.select(mapOf(uhd to 30_000_000), mapOf(uhd to 60), setOf(30, 60), setOf(VideoCodec.H264))
+        val wanted = VideoProfile(uhd, 60, VideoCodec.H264, 60_000_000)
+        assertEquals(VideoProfile(uhd, 60, VideoCodec.H264, 45_000_000), VideoProfiles.closest(lens, wanted))
+        assertEquals(60, VideoProfiles.closest(lens, wanted.copy(codec = VideoCodec.HEVC))?.fps)
+    }
+
+    @Test
+    fun `quality that a lens lacks becomes the usual one`() {
+        val lens = VideoProfiles.select(bitRates, mapOf(fullHd to 30), setOf(30), VideoCodec.entries.toSet())
+        val wanted = VideoProfile(uhd, 60, VideoCodec.HEVC, 1)
+        assertEquals(VideoProfiles.default(lens), VideoProfiles.closest(lens, wanted))
+        assertEquals(VideoProfiles.default(lens), VideoProfiles.closest(lens, null))
+        assertNull(VideoProfiles.closest(emptyList(), wanted))
+    }
 }

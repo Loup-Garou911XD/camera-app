@@ -92,6 +92,17 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `chosen quality survives a switch to a lens with another bit rate`() = runTest {
+        val frontUhd = uhd.copy(bitRate = 30_000_000)
+        engine.lenses.value = listOf(back, front.copy(videoProfiles = listOf(frontUhd, fullHd)))
+        settings.update { it.copy(video = uhd) }
+        val viewModel = inVideoMode()
+        viewModel.onFlipCamera()
+        runCurrent()
+        assertEquals(frontUhd, engine.config?.video)
+    }
+
+    @Test
     fun `lens without video stays in photo mode`() = runTest {
         engine.lenses.value = listOf(testLens())
         val viewModel = inVideoMode()

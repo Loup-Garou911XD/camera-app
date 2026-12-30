@@ -12,7 +12,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
+import io.github.loupgarou911xd.camera.core.settings.VideoCodec
+import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -27,11 +30,16 @@ class SettingsContentTest {
     private var settings by mutableStateOf(AppSettings())
     private var locationRequests = 0
 
-    private fun show(supportsHeic: Boolean = true) = compose.setContent {
+    private val uhd = VideoProfile(PixelSize(3840, 2160), 60, VideoCodec.H264, 60_000_000)
+    private val fullHd = VideoProfile(PixelSize(1920, 1080), 30, VideoCodec.H264, 16_000_000)
+    private val fullHdSmall = fullHd.copy(codec = VideoCodec.HEVC, bitRate = 9_600_000)
+
+    private fun show(supportsHeic: Boolean = true, videoProfiles: List<VideoProfile> = listOf(uhd, fullHd, fullHdSmall)) = compose.setContent {
         CameraTheme {
             SettingsContent(
                 settings = settings,
                 supportsHeic = supportsHeic,
+                videoProfiles = videoProfiles,
                 onChange = { settings = it(settings) },
                 onEnableLocation = { locationRequests++ },
                 onChooseFolder = {},
@@ -80,6 +88,35 @@ class SettingsContentTest {
         assertEquals(AppSettings(grid = true), settings)
         compose.onNodeWithText("Level").performClick()
         assertEquals(AppSettings(grid = true, level = true), settings)
+    }
+
+    @Test
+    fun videoQualityAndFormatAreChosenSeparately() {
+        show()
+        compose.onNodeWithText("Full HD, 30 frames per second").assertExists()
+        compose.onNodeWithText("Video format").performClick()
+        compose.onNodeWithText("HEVC").performClick()
+        assertEquals(fullHdSmall, settings.video)
+
+        // 4K has no HEVC here, so the format has to change with it.
+        compose.onNodeWithText("Video quality").performClick()
+        compose.onNodeWithText("4K, 60 frames per second").performClick()
+        assertEquals(uhd, settings.video)
+        compose.onNodeWithText("Video format").assertDoesNotExist()
+    }
+
+    @Test
+    fun stabilisationCanBeTurnedOff() {
+        show()
+        compose.onNodeWithText("Steady video").performClick()
+        assertEquals(AppSettings(stabilize = false), settings)
+    }
+
+    @Test
+    fun videoSettingsAreHiddenWithoutVideo() {
+        show(videoProfiles = emptyList())
+        compose.onNodeWithText("Video quality").assertDoesNotExist()
+        compose.onNodeWithText("Steady video").assertDoesNotExist()
     }
 
     @Test
