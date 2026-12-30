@@ -6,3 +6,7 @@ plugins {
 android {
     namespace = "io.github.loupgarou911xd.camera.feature.scan"
 }
+
+dependencies {
+    testImplementation(libs.junit)
+}
