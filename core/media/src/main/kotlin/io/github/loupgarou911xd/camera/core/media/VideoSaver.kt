@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.media
+
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+
+interface VideoSaver {
+    /** Creates the file to record into. Pass it to [finish] when recording ends. */
+    @Throws(IOException::class)
+    suspend fun begin(privacy: PrivacyLevel, folderUri: String?): PendingMedia
+
+    /** Cancelling the caller does not cancel the save. Without [hasContent] the file is deleted. */
+    suspend fun finish(media: PendingMedia, privacy: PrivacyLevel, hasContent: Boolean): SaveResult
+
+    /** True if there is room for a useful clip at [bitRate], in bits per second. */
+    fun hasSpaceFor(bitRate: Int): Boolean
+}
+
+/** Finishes clips in [scope], which should live as long as the app. */
+class PendingVideoSaver(
+    private val scope: CoroutineScope,
+    private val storage: MediaStorage,
+    private val namer: FileNamer,
+    private val freeBytes: () -> Long,
+    private val sanitize: suspend (PendingMedia) -> Unit = ::sanitizeInPlace,
+) : VideoSaver {
+    override suspend fun begin(privacy: PrivacyLevel, folderUri: String?): PendingMedia =
+        storage.create("${namer.name(privacy, video = true)}.mp4", "video/mp4", folderUri)
+
+    override suspend fun finish(media: PendingMedia, privacy: PrivacyLevel, hasContent: Boolean): SaveResult =
+        scope.async {
+            when {
+                !hasContent -> {
+                    media.discard()
+                    SaveResult.Failed(outOfSpace = false)
+                }
+
+                privacy == PrivacyLevel.PRIVATE && !isCleaned(media) -> SaveResult.StripFailed { publish(media) }
+                else -> publish(media)
+            }
+        }.await()
+
+    /** A clip cannot be recorded again, so any problem here leaves the decision to the user. */
+    private suspend fun isCleaned(media: PendingMedia): Boolean = try {
+        sanitize(media)
+        true
+    } catch (_: IOException) {
+        false
+    }
+
+    private suspend fun publish(media: PendingMedia): SaveResult = try {
+        SaveResult.Saved(media.publish(), media.usedFallbackFolder)
+    } catch (_: IOException) {
+        SaveResult.Failed(outOfSpace = false)
+    }
+
+    override fun hasSpaceFor(bitRate: Int): Boolean = freeBytes() >= bitRate / 8L * MIN_SECONDS + RESERVE_BYTES
+
+    private companion object {
+        const val MIN_SECONDS = 30
+        const val RESERVE_BYTES = 100_000_000L
+    }
+}
+
+private suspend fun sanitizeInPlace(media: PendingMedia) = withContext(Dispatchers.IO) {
+    media.descriptor.use { file ->
+        val input = FileInputStream(file.fileDescriptor).channel
+        val output = FileOutputStream(file.fileDescriptor).channel
+        Mp4Sanitizer.sanitize(input, output)
+        output.force(true)
+    }
+}

@@ -19,12 +19,13 @@ object Mp4Sanitizer {
         class MarkAsPadding(val typeAt: Long) : Edit
     }
 
-    fun sanitize(channel: FileChannel) {
+    /** [output] writes to the same file, for files that cannot be opened for both on one channel. */
+    fun sanitize(channel: FileChannel, output: FileChannel = channel) {
         val edits = mutableListOf<Edit>()
         val types = collect(channel, 0, channel.size(), edits)
         if ("moov" !in types) throw SanitizeException("No index")
         // Nothing is written until the whole structure has been checked.
-        edits.forEach { apply(channel, it) }
+        edits.forEach { apply(output, it) }
     }
 
     /** Finds the edits between [from] and [to], and returns the types of the boxes there. */

@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera
 
 import android.content.Context
+import android.os.Environment
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -14,8 +15,10 @@ import io.github.loupgarou911xd.camera.core.media.AndroidImageEncoder
 import io.github.loupgarou911xd.camera.core.media.AndroidMediaStorage
 import io.github.loupgarou911xd.camera.core.media.FileNamer
 import io.github.loupgarou911xd.camera.core.media.MediaStorage
+import io.github.loupgarou911xd.camera.core.media.PendingVideoSaver
 import io.github.loupgarou911xd.camera.core.media.PhotoSaver
 import io.github.loupgarou911xd.camera.core.media.QueuedPhotoSaver
+import io.github.loupgarou911xd.camera.core.media.VideoSaver
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
 import io.github.loupgarou911xd.camera.feature.capture.AndroidLocationSource
@@ -60,6 +63,15 @@ object AppModule {
         encoder = encoder,
         storage = storage,
         namer = FileNamer(Clock.systemDefaultZone()),
+    )
+
+    @Provides
+    @Singleton
+    fun videoSaver(storage: MediaStorage): VideoSaver = PendingVideoSaver(
+        scope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+        storage = storage,
+        namer = FileNamer(Clock.systemDefaultZone()),
+        freeBytes = { Environment.getExternalStorageDirectory().usableSpace },
     )
 
     @Provides
