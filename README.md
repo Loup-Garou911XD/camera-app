@@ -11,7 +11,12 @@ The name and app ID are provisional.
 - **Scanning** of QR codes and barcodes on the phone. Nothing opens until you tap it, and links show their full address first.
 - **Lock screen camera** that shows only what was taken since it opened. Settings and older photos need an unlock.
 - **Two privacy levels** for the details saved with photos and videos.
-- **Screen aids**: thirds grid and level, both off by default.
+- **Pro mode** with manual ISO, shutter, focus and white balance, on lenses that allow it.
+- **RAW** as DNG files, alone or together with a photo.
+- **Series**: exposure bracketing, focus bracketing, and star trails from many long exposures.
+- **Screen aids**: histogram, focus peaking, zebra, thirds grid and level, all off by default.
+- **Auto-level** straightens photos taken at a slight angle, if you turn it on.
+- The button on a wired headset and the volume keys work as a shutter.
 
 ## Privacy
 
@@ -23,13 +28,16 @@ What it cannot do:
 
 - The save folder and Android's own records still show when a file was made.
 - What is in the picture can still identify a person or place.
+- RAW files need details about the sensor to open properly, and these can reveal which phone model took them, even with Private.
 - Other apps with access to your photos can read them once they are saved.
 
 ## Known limits
 
 - Phone makers can hide lenses from other apps. The app can only offer the lenses that Android shows it.
 - Since Android 11, other apps offer only the preinstalled camera when they need a photo or video, unless they ask for this app by name.
-- RAW photos and manual controls are not available yet.
+- Each lens sets its own longest shutter time. Star trails go beyond it by combining many shots.
+- Live aids need an extra picture stream. A camera that refuses it next to RAW and a photo shows no aids for that combination, and the app says why.
+- RAW files always show the whole picture, without zoom, and are never straightened.
 
 ## Build
 

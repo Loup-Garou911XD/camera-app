@@ -12,6 +12,20 @@ Delete the photos and videos you took when you are done.
 - [ ] Photos taken in all four rotations are upright in the gallery.
 - [ ] Private photos show no camera, time or location details. Standard photos show camera and time.
 
+## Pro
+
+- [ ] ISO, shutter and focus set by hand match the details of a Standard photo.
+- [ ] White balance presets and temperatures change the picture as their names say.
+- [ ] A photo at the longest shutter time the lens allows is saved, and the countdown fits.
+- [ ] A Private and a Standard DNG open in a RAW editor. The Private one shows no time, place, maker or model.
+- [ ] RAW and photo with an aid on: the preview runs, and both files are saved under one name.
+- [ ] The preview stays smooth with every aid on. Peaking follows the focus, also when zoomed in.
+- [ ] Auto-level straightens photos from both cameras, in all four positions, and the right way round.
+- [ ] Exposure bracketing gives evenly darker and brighter photos. Focus bracketing moves from near to far.
+- [ ] 15 minutes of star trails give unbroken lines. Leaving the app halfway keeps the picture so far.
+- [ ] After Stop, star trails are saved at once, and the camera is ready again within a minute.
+- [ ] The button on a wired headset takes one photo. A double press takes none.
+
 ## Video
 
 - [ ] Every quality and format offered in settings records and plays with sound.
