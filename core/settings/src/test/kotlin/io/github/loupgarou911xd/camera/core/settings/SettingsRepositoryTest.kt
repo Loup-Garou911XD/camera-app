@@ -62,6 +62,7 @@ class SettingsRepositoryTest {
             trailMinutes = 0,
             keepTrailShots = true,
             headsetShutter = false,
+            night = NightChoice.OFF,
         )
         withStore { repository -> repository.update { changed } }
         assertEquals(changed, withStore { it.settings.first() })
