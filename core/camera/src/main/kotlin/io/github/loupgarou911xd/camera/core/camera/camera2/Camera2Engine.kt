@@ -170,7 +170,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         private set
 
     /** Lets tests make a step fail that a healthy camera always completes. */
-    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING, CONFIGURE_OUTPUTS, START_SERIES }
+    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING, CONFIGURE_OUTPUTS, START_SERIES, OPEN_DEVICE }
 
     @Volatile
     internal var beforeStep: (Step) -> Unit = {}
@@ -183,11 +183,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     internal val openStillImages: Int get() = active?.still?.openImages ?: 0
 
     private val availability = object : CameraManager.AvailabilityCallback() {
-        override fun onCameraAvailable(cameraId: String) {
-            val failed = _state.value as? EngineState.Failed ?: return
-            val config = wanted ?: return
-            if (config.lens.cameraId == cameraId && failed.reason in RETRY_WHEN_FREE) startOpening(config)
-        }
+        override fun onCameraAvailable(cameraId: String) = cameraIsFree(cameraId)
+    }
+
+    internal fun cameraIsFree(cameraId: String) {
+        val failed = _state.value as? EngineState.Failed ?: return
+        val config = wanted ?: return
+        // Android limits how many cameras are open at once, so any of them can be the one in the way.
+        val mayWork = cameraId == config.lens.cameraId || failed.reason == FailureReason.IN_USE
+        if (mayWork && failed.reason in RETRY_WHEN_FREE) startOpening(config)
     }
 
     init {
@@ -613,6 +617,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             throw EngineException(FailureReason.NO_PERMISSION)
         }
+        beforeStep(Step.OPEN_DEVICE)
         val closed = CompletableDeferred<Unit>()
         val device = suspendCancellableCoroutine { waiting ->
             manager.openCamera(

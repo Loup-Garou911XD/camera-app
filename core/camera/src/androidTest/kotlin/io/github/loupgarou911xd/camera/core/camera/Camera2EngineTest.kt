@@ -340,6 +340,23 @@ class Camera2EngineTest {
         }
     }
 
+    /** Android limits how many cameras are open at once, whichever they are. */
+    @Test
+    fun aRefusedCameraStartsOnceAnyCameraIsFree() = runBlocking<Unit> {
+        val lens = lenses().first()
+        engine.beforeStep = { step ->
+            if (step == Camera2Engine.Step.OPEN_DEVICE) {
+                throw CameraAccessException(CameraAccessException.MAX_CAMERAS_IN_USE)
+            }
+        }
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        assertEquals(EngineState.Failed(FailureReason.IN_USE), engine.state.value)
+
+        engine.beforeStep = {}
+        engine.cameraIsFree("another")
+        withTimeout(5_000) { engine.state.first { it == EngineState.Previewing } }
+    }
+
     @Test
     fun zoomReachesThePhoto() = runBlocking {
         val lens = lenses().first()
