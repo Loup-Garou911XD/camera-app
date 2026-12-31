@@ -31,6 +31,8 @@ class TurnGuideTest {
         private val shake: Float = 0f,
         /** How long a photo takes to arrive, exposed halfway through. Null if the test lets it arrive itself. */
         private val latency: Double? = 0.0,
+        /** Calls of the guide per second. */
+        private val rate: Int = 50,
     ) {
         private val guide = TurnGuide(view, limit)
         private var now = 5 * second
@@ -72,24 +74,29 @@ class TurnGuideTest {
         }
 
         /** The photo that was asked for arrives, exposed when the phone had turned [at] degrees. */
-        fun arrive(at: Float = turn) {
-            guide.took(Attitude.of(startYaw + at, pitch, roll))
+        fun arrive(at: Float = turn) = guide.took(Attitude.of(startYaw + at, pitch, roll))
+
+        /** A call of the guide whose time differs by [nanos] from the last one, after turning by [degrees]. */
+        fun call(nanos: Long, degrees: Float) {
+            now += nanos
+            turn += degrees
+            look()
         }
 
         /** Turns by [degrees], positive to the right, at [speed] degrees per second. */
         fun turn(degrees: Float, speed: Float = 10f) {
-            val calls = Math.round(abs(degrees) / speed * 50)
+            val calls = Math.round(abs(degrees) / speed * rate)
             val from = turn
             for (i in 1..calls) {
-                now += step
+                now += second / rate
                 turn = from + degrees * i / calls
                 look()
             }
         }
 
         fun hold(seconds: Double) {
-            repeat(Math.round(seconds * 50).toInt()) {
-                now += step
+            repeat(Math.round(seconds * rate).toInt()) {
+                now += second / rate
                 look()
             }
         }
@@ -199,7 +206,7 @@ class TurnGuideTest {
             phone.arrive()
             phone.turn(60f * sign)
             assertNull("Where the photo was exposed is not known yet", phone.ended)
-            phone.arrive(at = 18f * sign)
+            assertTrue("It is to be joined", phone.arrive(at = 18f * sign))
             phone.hold(0.02)
             assertEquals(End.TOO_FAST, phone.last.end)
             assertTrue(!phone.last.takesPhoto)
@@ -212,7 +219,7 @@ class TurnGuideTest {
         val phone = Phone(latency = null)
         phone.arrive()
         phone.turn(45f)
-        phone.arrive(at = 39f)
+        assertTrue("It is not to be joined", !phone.arrive(at = 39f))
         phone.hold(0.02)
         assertEquals(End.TOO_FAST, phone.last.end)
         assertEquals(50f, phone.last.covered, 0f)
@@ -244,7 +251,7 @@ class TurnGuideTest {
         phone.turn(-20f)
         assertEquals(End.TURNED_BACK, phone.last.end)
         assertEquals(50f, phone.last.covered, 0f)
-        phone.arrive(at = 17f)
+        assertTrue(phone.arrive(at = 17f))
         phone.hold(0.02)
         assertEquals(End.TURNED_BACK, phone.last.end)
         assertEquals(67f, phone.last.covered, 0.01f)
@@ -443,19 +450,60 @@ class TurnGuideTest {
 
     @Test
     fun `a hint stays for a second`() {
-        val phone = Phone()
-        phone.turn(20f)
-        phone.pitch = -4f
-        phone.hold(0.1)
-        phone.pitch = 0f
-        phone.hold(2.0)
-        val (shown, gone) = phone.shown(Hint.HIGHER)
-        assertEquals(shown + 1, gone!!, 0.03)
+        for (rate in listOf(50, 10, 200)) {
+            val phone = Phone(rate = rate)
+            phone.turn(20f)
+            phone.pitch = -4f
+            phone.hold(0.1)
+            phone.pitch = 0f
+            phone.hold(2.0)
+            val (shown, gone) = phone.shown(Hint.HIGHER)
+            assertEquals("$rate calls a second", shown + 1, gone!!, 1.0 / rate + 0.01)
 
-        val start = Phone()
-        start.turn(10f, speed = 14f)
-        start.hold(1.0)
-        assertEquals("The first hint too", 1.0, start.shown(Hint.TURN).second!!, 0.03)
+            val start = Phone(rate = rate)
+            start.turn(10f, speed = 14f)
+            start.hold(1.0)
+            assertEquals("The first hint too", 1.0, start.shown(Hint.TURN).second!!, 1.0 / rate + 0.01)
+        }
+    }
+
+    @Test
+    fun `a first photo that leans asks for level`() {
+        for (roll in listOf(8f, -98f)) {
+            val phone = Phone(roll = roll)
+            phone.hold(1.1)
+            assertEquals("$roll", Hint.LEVEL, phone.last.hint)
+        }
+    }
+
+    @Test
+    fun `a repeated or earlier time does not stop slower`() {
+        for (nanos in listOf(0L, -step)) {
+            val phone = Phone(view = 100f)
+            phone.turn(10f)
+            phone.call(nanos, 0.2f)
+            phone.never(Hint.SLOWER)
+            phone.turn(20f, speed = 30f)
+            assertEquals("$nanos ns", Hint.SLOWER, phone.last.hint)
+        }
+    }
+
+    /** The speed wavers around the limit while the phone also leans. */
+    @Test
+    fun `no other hint comes between two slowers`() {
+        val phone = Phone(view = 100f, roll = 8f)
+        phone.turn(30f, speed = 20f)
+        repeat(3) {
+            phone.turn(1.5f, speed = 5f)
+            phone.turn(6f, speed = 30f)
+        }
+        val (shown, gone) = phone.shown(Hint.SLOWER)
+        assertNull("Shown since $shown", gone)
+        val slower = phone.time
+        phone.turn(10f, speed = 5f)
+        // Below 80 percent after 0.19 s, and then a quarter of a second more.
+        assertEquals(slower + 0.44, phone.shown(Hint.SLOWER).second!!, 0.06)
+        assertEquals(Hint.LEVEL, phone.last.hint)
     }
 
     @Test
@@ -484,6 +532,16 @@ class TurnGuideTest {
     fun `the shutter is shortened to a 200th of a second`() {
         assertEquals(ManualExposure(400, second / 200), exposure(100, second / 50))
         assertEquals(ManualExposure(200, second / 200), exposure(100, second / 100))
+    }
+
+    @Test
+    fun `iso is rounded up so that the shutter is short enough`() {
+        for ((iso, shutter) in listOf(100 to second / 60, 125 to second / 70, 101 to second / 125)) {
+            val exposure = exposure(iso, shutter)!!
+            assertTrue("$exposure", exposure.shutterNs <= second / 200)
+            assertEquals("As bright", 1.0, exposure.iso * exposure.shutterNs.toDouble() / (iso * shutter), 0.0001)
+        }
+        assertEquals(334, exposure(100, second / 60)!!.iso)
     }
 
     @Test

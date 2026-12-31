@@ -48,13 +48,19 @@ internal enum class End { COMPLETE, TURNED_BACK, STOOD_STILL, TOO_FAST }
  *
  * [on] is told where the phone is now and answers when to take a photo. [took] is told where each photo was really
  * taken. No photo is due while the one before has not arrived.
+ *
+ * Both must be called from one thread. Every photo that was asked for needs a [took], or the caller must end the
+ * turn. An end is only reported by [on], so without further calls there is none: the caller needs its own timeout.
  */
 internal class TurnGuide(private val viewDegrees: Float, private val blurDegreesPerSecond: Float) {
     private var first: Attitude? = null
 
     /** The held roll of the first photo, to the nearest quarter turn: upright or sideways. */
     private var upright = 0f
+
+    /** When [speed] was last brought up to date, and how far the phone had turned then. */
     private var time = 0L
+    private var timedAt = 0f
 
     /** To the right since the first photo. It goes on beyond 180 degrees either way. */
     private var turned = 0f
@@ -84,6 +90,7 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
     private var tooLow = false
     private var tooHigh = false
     private var leaning = false
+    private var blurredAt: Long? = null
     private var hint: Hint? = null
     private var hintSince = 0L
 
@@ -95,31 +102,39 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
     /**
      * A photo has arrived, taken as [attitude] says at the middle of its exposure. That may be a little before what
      * [on] saw last.
+     *
+     * Returns whether the photo is to be joined to the panorama. It is not if it shares too little with the one
+     * before, and [on] then ends the turn as [End.TOO_FAST]. The turn can also end that way after a photo that is to
+     * be joined, if the phone has since gone too far beyond it.
      */
-    fun took(attitude: Attitude) {
-        val first = first ?: return
+    fun took(attitude: Attitude): Boolean {
+        val first = first ?: return false
         pending = false
         arrived = true
         val at = turned + turnBetween(first.yaw + turned, attitude.yaw)
         val last = lastAt
         if (last != null && abs(at - last) > viewDegrees * (1 - LEAST_SHARED)) {
             missed = true
-            return
+            return false
         }
         leftmost = if (last == null) at else minOf(leftmost, at)
         rightmost = if (last == null) at else maxOf(rightmost, at)
         lastAt = at
+        return true
     }
 
     fun on(attitude: Attitude, timeNs: Long): Advice {
         end?.let { return Advice(false, null, covered, direction, it) }
         val first = first ?: return start(attitude, timeNs)
 
-        val step = turnBetween(first.yaw + turned, attitude.yaw)
-        val seconds = (timeNs - time) / 1e9f
-        time = timeNs
-        turned += step
-        speed += (1 - exp(-seconds / SMOOTHING_S)) * (step / seconds - speed)
+        turned += turnBetween(first.yaw + turned, attitude.yaw)
+        // A time that is not later says nothing about speed. The movement counts with the next one.
+        if (timeNs > time) {
+            val seconds = (timeNs - time) / 1e9f
+            speed += (1 - exp(-seconds / SMOOTHING_S)) * ((turned - timedAt) / seconds - speed)
+            time = timeNs
+            timedAt = turned
+        }
         if (abs(turned - movedTo) >= MOVED) {
             movedTo = turned
             movedAt = timeNs
@@ -188,7 +203,11 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
 
     /** A hint stays long enough to be read and spoken. Only the one about blur cannot wait. */
     private fun show(wanted: Hint?, timeNs: Long) {
+        if (wanted == Hint.SLOWER) blurredAt = timeNs
         if (wanted == hint) return
+        // At a speed around the limit, no other hint comes in between.
+        val justBlurred = blurredAt?.let { timeNs - it < QUIET_NS } == true
+        if (wanted != null && wanted != Hint.SLOWER && justBlurred) return
         if (hint != null && wanted != Hint.SLOWER && timeNs - hintSince < HINT_NS) return
         hint = wanted
         hintSince = timeNs
@@ -215,6 +234,7 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         const val LEANING = 5f
         const val NEARLY_LEVEL = 4f
         const val HINT_NS = 1_000_000_000L
+        const val QUIET_NS = 250_000_000L
     }
 }
 
@@ -222,7 +242,7 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
 internal object TurnPlanner {
     private const val SECOND = 1_000_000_000L
     private const val SHORT_NS = SECOND / 200
-    private const val MOST_RAISE = 4.0
+    private const val MOST_RAISE = 4
     private const val BLUR_PIXELS = 3f
 
     /**
@@ -237,8 +257,9 @@ internal object TurnPlanner {
         if (iso > lens.isoMax) {
             return ManualExposure(lens.isoMax, minOf(iso * shutter / lens.isoMax, lens.shutterMaxNs))
         }
-        val raise = (shutter.toDouble() / SHORT_NS).coerceIn(1.0, MOST_RAISE)
-        val raised = (iso * raise).toInt().coerceIn(lens.isoMin, lens.isoMax)
+        // Rounded up, so that the shutter is not left a little longer than wanted.
+        val needed = (iso * shutter + SHORT_NS - 1) / SHORT_NS
+        val raised = needed.coerceIn(iso.toLong(), iso.toLong() * MOST_RAISE).toInt().coerceIn(lens.isoMin, lens.isoMax)
         return ManualExposure(raised, iso * shutter / raised)
     }
 
