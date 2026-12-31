@@ -23,3 +23,4 @@ Primary test phone. Read over adb with `dumpsys media.camera` on 2026-12-29.
 - Lock screen camera checked on 2026-12-30: only the session's photo is shown, and Settings and opening a photo need an unlock.
 - Checked on 2026-12-30: flash on, automatic, off and always lit; focus near and far; a photo taken just before locking the phone or switching cameras is kept; photos are upright in every rotation.
 - Checked on 2026-12-31: the controls stay at the same end of the phone in reverse landscape, TalkBack announces and works every control, and the device report holds nothing personal.
+- Gaps between long exposures measured on 2026-12-31 with the back camera, 6 exposures of 10 s each: at most 0.07 s, with and without RAW. That is short enough for unbroken star trails.
