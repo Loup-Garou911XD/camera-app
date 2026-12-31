@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.ImageData
 import io.github.loupgarou911xd.camera.core.imaging.Pose
+import io.github.loupgarou911xd.camera.core.imaging.Room
 import io.github.loupgarou911xd.camera.core.imaging.Scenes
 import io.github.loupgarou911xd.camera.core.imaging.YuvPicture
 import io.github.loupgarou911xd.camera.core.media.AndroidDngWriter
@@ -28,6 +29,9 @@ import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.io.File
 import java.time.Clock
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.log2
+import kotlin.math.pow
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,12 +93,12 @@ class NightPhotoTest {
         }
     }
 
-    private suspend fun saved(shots: List<YuvPicture>, format: StillFormat, tilt: Float?): Bitmap {
+    private suspend fun saved(shots: List<YuvPicture>, format: StillFormat, tilt: Float?, look: Look = Look.Night(gain = 1f, mostGain = 1f)): Bitmap {
         val stack = MergedShots().begin()
         for (shot in shots) stack.add(frame(shot))
         assertEquals(shots.size, stack.shots)
         val job = PhotoJob(
-            stack.picture(Look.Night(gain = 1f, mostGain = 1f)), 0, mirrored = false, metadata = null, format, quality = 95, PrivacyLevel.PRIVATE, folderUri = null, tilt = tilt,
+            stack.picture(look), 0, mirrored = false, metadata = null, format, quality = 95, PrivacyLevel.PRIVATE, folderUri = null, tilt = tilt,
         )
         val result = saver.save(job)
         assertTrue("$format: $result", result is SaveResult.Saved)
@@ -128,6 +132,29 @@ class NightPhotoTest {
             Log.i("NightPhoto", "$format, tilt $tilt: noise of one shot $single, merged $merged")
             assertTrue("$format, tilt $tilt: one shot is not noisy ($single)", single > 3)
             assertTrue("$format, tilt $tilt: $merged of $single", merged <= single * 0.45)
+        }
+    }
+
+    /** The average light of a part of the picture, as a share of white. */
+    private fun Bitmap.light(columns: IntRange, rows: IntRange) =
+        rows.sumOf { y -> columns.sumOf { x -> (getPixel(x, y).green / 255.0).pow(2.2) } } / (columns.count() * rows.count())
+
+    @Test
+    fun everyFormatHoldsAnHdrPhotoWithWindowAndRoom() = runBlocking {
+        val room = Room()
+        val shots = List(8) { i -> room.shot(stopsDarker = 3, noise = 1.0, seed = i.toLong(), dx = i % 3 * 1.4, dy = i % 4 * -1.2) }
+        val ordinary = room.shot(stopsDarker = 0, noise = 1.0)
+        for (format in StillFormat.entries) {
+            val usual = saved(listOf(ordinary), format, tilt = null)
+            val hdr = saved(shots, format, tilt = null, Look.Hdr(stops = 3))
+            // Between the bars of the window.
+            val glass = room.window.filter { (it - room.window.first) % 80 in 8..76 }
+            fun lost(picture: Bitmap) = room.windowRows.sumOf { y -> glass.count { x -> picture.getPixel(x, y).green >= 250 } } /
+                (room.windowRows.count() * glass.size).toDouble()
+            assertTrue("$format: ordinary ${lost(usual)}", lost(usual) > 0.9)
+            assertTrue("$format: ${lost(hdr)}", lost(hdr) < 0.01)
+            val stops = log2(hdr.light(room.wall, room.wallRows) / usual.light(room.wall, room.wallRows))
+            assertTrue("$format: the wall is $stops stops brighter", abs(stops) <= 0.5)
         }
     }
 
