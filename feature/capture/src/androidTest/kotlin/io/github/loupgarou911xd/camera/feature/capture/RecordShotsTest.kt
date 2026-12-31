@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.media.Image
 import android.media.ImageReader
@@ -59,10 +60,15 @@ class RecordShotsTest {
     private val readers = mutableListOf<ImageReader>()
     private var engine: Camera2Engine? = null
 
+    /** Some phones let only their owner give permissions, so this one is asked for instead of taken. */
     @Before
     fun setUp() {
-        InstrumentationRegistry.getInstrumentation().uiAutomation
-            .grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
+        if (InstrumentationRegistry.getArguments().getString("nightShots") == null) return
+        assertEquals(
+            "Allow the camera for this test app in Android's settings first",
+            PackageManager.PERMISSION_GRANTED,
+            context.checkSelfPermission(Manifest.permission.CAMERA),
+        )
     }
 
     @After
