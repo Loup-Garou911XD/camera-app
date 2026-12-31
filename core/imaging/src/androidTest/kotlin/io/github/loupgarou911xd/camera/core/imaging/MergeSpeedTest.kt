@@ -39,23 +39,21 @@ class MergeSpeedTest {
         assumeTrue("Only on request", count != null)
         val shots = List(4) { shot(it) }
         repeat(3) { round ->
-            val times = LongArray(3)
+            var pyramids = 0L
+            var merging = 0L
+            var finishing = 0L
             val total = measureTimeMillis {
-                lateinit var base: Pyramid
-                times[0] += measureTimeMillis { base = Pyramid.of(shots[0]) }
-                val merger = Merger(shots[0], base.levels[0])
+                val merger = Merger(shots[0], Pyramid.of(shots[0]))
                 var pyramid: Pyramid? = null
-                times[2] += measureTimeMillis { merger.start() }
                 for (i in 1 until count!!) {
                     val other = shots[i % shots.size]
-                    lateinit var shifts: TileShifts
-                    times[0] += measureTimeMillis { pyramid = Pyramid.of(other, unused = pyramid) }
-                    times[1] += measureTimeMillis { shifts = Aligner.align(base, pyramid!!) }
-                    times[2] += measureTimeMillis { merger.add(other, pyramid!!.levels[0], shifts) }
+                    pyramids += measureTimeMillis { pyramid = Pyramid.of(other, unused = pyramid) }
+                    merging += measureTimeMillis { merger.add(other, pyramid!!) }
                 }
+                finishing = measureTimeMillis { merger.finish() }
             }
             val memory = Runtime.getRuntime().run { totalMemory() - freeMemory() } / 1_000_000
-            Log.i("MergeSpeed", "round $round: $count shots in $total ms: pyramids ${times[0]}, aligning ${times[1]}, merging ${times[2]}, heap $memory MB")
+            Log.i("MergeSpeed", "round $round: $count shots in $total ms: pyramids $pyramids, aligning and merging $merging, finishing $finishing, heap $memory MB")
         }
     }
 

@@ -52,8 +52,17 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
         return (cx * cos(a) - cy * sin(a) + width / 2.0) to (cx * sin(a) + cy * cos(a) + height / 2.0)
     }
 
-    /** [noise] scales the noise; 1 is about ISO 3200, 0 is none. */
-    fun shot(pose: Pose = Pose(), noise: Double = 1.0, seed: Long = 0, disc: Disc? = null): YuvPicture {
+    /**
+     * [noise] scales the noise; 1 is about ISO 3200, 0 is none. [smear] is how far the phone moved to the side
+     * during the shot.
+     */
+    fun shot(
+        pose: Pose = Pose(),
+        noise: Double = 1.0,
+        seed: Long = 0,
+        disc: Disc? = null,
+        smear: Double = 0.0,
+    ): YuvPicture {
         val random = Random(seed)
         val stride = width + 32
         val luma = ByteBuffer.allocate(stride * height)
@@ -62,8 +71,12 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
             val (sx, sy) = original(x.toDouble(), y.toDouble(), pose)
             // Four samples, so that edges are as soft as a lens makes them.
             var sum = 0.0
-            for (oy in OFFSETS) for (ox in OFFSETS) sum += luma(sx + ox, sy + oy, disc)
-            luma.put(y * stride + x, (sum / 4).withNoise(noise, random))
+            val steps = if (smear == 0.0) 1 else 5
+            for (step in 0 until steps) {
+                val along = if (steps == 1) 0.0 else (step / (steps - 1.0) - 0.5) * smear
+                for (oy in OFFSETS) for (ox in OFFSETS) sum += luma(sx + ox + along, sy + oy, disc)
+            }
+            luma.put(y * stride + x, (sum / (4 * steps)).withNoise(noise, random))
         }
         for (y in 0 until height / 2) for (x in 0 until width / 2) {
             val (sx, sy) = original(x * 2 + 0.5, y * 2 + 0.5, pose)
