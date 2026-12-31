@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 
 /**
  * On the lock screen, [whenUnlocked] asks the owner to unlock before it runs what it is given. Without
@@ -88,11 +89,16 @@ fun CaptureScreen(
 }
 
 /** Lets anyone take pictures, but only the owner change what later pictures reveal. */
-private class LockedActions(
+internal class LockedActions(
     private val actions: CaptureActions,
     private val whenUnlocked: (() -> Unit) -> Unit,
 ) : CaptureActions by actions {
     override fun onPrivacy(level: PrivacyLevel) = whenUnlocked { actions.onPrivacy(level) }
+
+    /** RAW files say more about the phone than photos do, even private ones. */
+    override val pro = object : ProActions by actions.pro {
+        override fun onRaw(choice: RawChoice) = whenUnlocked { actions.pro.onRaw(choice) }
+    }
 }
 
 /** Asks once. Without the microphone, clips are recorded without sound. */

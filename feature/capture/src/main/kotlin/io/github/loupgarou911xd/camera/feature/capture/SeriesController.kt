@@ -189,6 +189,10 @@ class SeriesController internal constructor(
         var failed = false
         while (taken < photos.size && !failed && !state.value.isStopping) {
             _state.update { it.copy(progress = SeriesProgress(taken, photos.size)) }
+            // The lens needs time to move, so the preview goes there first. The engine waits until it has arrived.
+            if (photos[taken].focusDioptres != fixed.focusDioptres || taken > 0) {
+                context.setControls { copy(manual = manual.copy(focusDioptres = photos[taken].focusDioptres)) }
+            }
             val number = taken + 1
             if (context.shoot(photos[taken]) { names.name(it, number) }) taken++ else failed = true
         }

@@ -179,4 +179,48 @@ class ContinuousCaptureTest {
             Log.i("StarTrailGaps", "raw=$raw exposure=${shots.map { it.second / 1_000_000 }} ms, gaps=$gaps ms")
         }
     }
+
+    @Test
+    fun losingTheCameraEndsTheFlowAtOnce() = runBlocking {
+        open()
+        val frames = AtomicInteger()
+        val series = async(Dispatchers.Default) {
+            runCatching {
+                engine.captureContinuously(request(lens.shutterMaxNs.coerceAtMost(3_000_000_000))).collect { frame ->
+                    frame.close()
+                    frames.incrementAndGet()
+                }
+            }
+        }
+        withTimeout(15_000) { while (frames.get() == 0) delay(20) }
+        engine.loseCamera()
+        val error = withTimeout(4_000) { series.await() }.exceptionOrNull()
+        assertTrue("$error", error is EngineException)
+    }
+
+    @Test
+    fun stoppingDuringTheStartBringsThePreviewBack() = runBlocking {
+        open()
+        // Holds the start open, because it is usually over within a few milliseconds.
+        engine.beforeStep = { step -> if (step == Camera2Engine.Step.START_SERIES) Thread.sleep(100) }
+        for (wait in listOf(0L, 30, 60, 150)) {
+            val series = launch(Dispatchers.Default) { engine.captureContinuously(request()).collect { it.close() } }
+            delay(wait)
+            series.cancel()
+            withTimeout(6_000) { series.join() }
+            assertPreviewRuns()
+        }
+    }
+
+    @Test
+    fun aSeriesStartsWhileRawPicturesAreStillInUse() = runBlocking {
+        assumeTrue("No RAW", lens.rawSize != null)
+        open(RawChoice.WITH_PHOTO)
+        val held = List(2) { engine.capture(StillRequest(0)) }
+        val first = async(Dispatchers.Default) { engine.captureContinuously(request()).first().close() }
+        delay(1_500)
+        assertTrue("It did not wait", first.isActive)
+        held.forEach { it.close() }
+        withTimeout(6_000) { first.await() }
+    }
 }

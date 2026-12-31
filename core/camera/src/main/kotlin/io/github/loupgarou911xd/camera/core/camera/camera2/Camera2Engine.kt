@@ -170,10 +170,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         private set
 
     /** Lets tests make a step fail that a healthy camera always completes. */
-    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING, CONFIGURE_OUTPUTS }
+    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING, CONFIGURE_OUTPUTS, START_SERIES }
 
     @Volatile
     internal var beforeStep: (Step) -> Unit = {}
+
+    /** Acts out a camera that Android takes away. */
+    internal suspend fun loseCamera() = withContext(dispatcher) {
+        open?.device?.let { onDeviceLost(it, FailureReason.DISCONNECTED) }
+    }
 
     internal val openStillImages: Int get() = active?.still?.openImages ?: 0
 
@@ -299,13 +304,18 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     override fun captureContinuously(request: StillRequest): Flow<CapturedFrame> = flow {
         oneStill.withLock {
-            // Cancelling halfway through would leave the preview off.
-            val (current, series) = withContext(NonCancellable + dispatcher) { startSeries(request) }
+            var started: Pair<ActiveSession, StillCapture.Series>? = null
             try {
+                // Cancelling halfway through would leave the preview off. If it comes at that moment, it shows
+                // only after the block, so the series is remembered inside it.
+                withContext(NonCancellable + dispatcher) { started = startSeries(request) }
+                val (current, series) = started!!
                 val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
                 while (true) emit(nextFrame(current, series, rotation))
             } finally {
-                withContext(NonCancellable + dispatcher) { endSeries(current, series) }
+                started?.let { (current, series) ->
+                    withContext(NonCancellable + dispatcher) { endSeries(current, series) }
+                }
             }
         }
     }
@@ -316,6 +326,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         if (still == null || _state.value != EngineState.Previewing) throw EngineException(reason = null)
         val manual = manualFor(current, request.manual ?: controls.manual)
         try {
+            beforeStep(Step.START_SERIES)
             prepareStill(current, manual)
             val exposureMs = (manual.exposure?.shutterNs ?: 0) / 1_000_000
             val series = still.Series(current.session, stillRequest(current, still, manual), exposureMs)
@@ -385,6 +396,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode), manual)
         val started = SystemClock.elapsedRealtime()
         var seen = -1L
+        var framesAtRest = 0
         while (true) {
             val result = withTimeoutOrNull(FRAME_TIMEOUT_MS) {
                 current.latest.first { it != null && it.frameNumber > seen }
@@ -392,7 +404,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             if (active !== current) throw EngineException(reason = null)
             val af = result?.get(CaptureResult.CONTROL_AF_STATE)
             val ae = result?.get(CaptureResult.CONTROL_AE_STATE)
-            when (sequence.next(af, ae, SystemClock.elapsedRealtime() - started)) {
+            framesAtRest = if (result != null && isLensAtRest(result, manual)) framesAtRest + 1 else 0
+            when (sequence.next(af, ae, SystemClock.elapsedRealtime() - started, lensArrived = framesAtRest >= 2)) {
                 CaptureSequence.Action.SHOOT -> return
                 CaptureSequence.Action.WAIT -> Unit
                 CaptureSequence.Action.LOCK_FOCUS ->
@@ -407,6 +420,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             result?.let { seen = it.frameNumber }
         }
     }
+
+    /** The first frames for a new distance may come before the lens starts to move. */
+    private fun isLensAtRest(result: TotalCaptureResult, manual: ManualControls) =
+        result.request[CaptureRequest.LENS_FOCUS_DISTANCE] == manual.focusDioptres &&
+            result[CaptureResult.LENS_STATE] != CaptureResult.LENS_STATE_MOVING
 
     /** Scanning and video stay automatic. */
     private fun manualFor(current: ActiveSession, wanted: ManualControls) =
@@ -881,6 +899,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private fun closeSession() {
         val current = active ?: return
         endRecording(current, StopCause.INTERRUPTED)
+        // A lost camera may never say that its exposures have ended.
+        current.series?.interrupt()
         active = null
         _liveFrames.value = false
         _readings.value = null

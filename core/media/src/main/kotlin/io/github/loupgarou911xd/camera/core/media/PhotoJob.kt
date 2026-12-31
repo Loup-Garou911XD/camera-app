@@ -29,8 +29,8 @@ sealed interface PhotoSource : AutoCloseable {
     }
 
     /** Made by the app and already upright, so it is neither turned nor straightened. */
-    class Picture(val bitmap: Bitmap) : PhotoSource {
-        override fun close() = bitmap.recycle()
+    class Picture(val bitmap: Bitmap, private val onClose: () -> Unit = bitmap::recycle) : PhotoSource {
+        override fun close() = onClose()
     }
 }
 

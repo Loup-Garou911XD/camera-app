@@ -67,7 +67,8 @@ internal fun ProPanel(state: CaptureUiState, actions: ProActions, modifier: Modi
     // The values must not change in the middle of a series.
     if (state.series.isRunning) return
     val lens = state.lens ?: return
-    if (lens.rawSize != null) RawExplanation(state.settings, actions)
+    // It is for the owner, who may not be the one holding a locked phone.
+    if (lens.rawSize != null && !state.isLocked) RawExplanation(state.settings, actions)
     if (!state.pro.open) {
         Column(
             modifier = modifier,

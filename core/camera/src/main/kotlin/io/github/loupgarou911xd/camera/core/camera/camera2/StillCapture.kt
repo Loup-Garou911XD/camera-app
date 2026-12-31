@@ -86,6 +86,12 @@ internal class StillCapture private constructor(
             if (closed) throw EngineException(reason = null)
             startOutputs()
             queueMore()
+            if (inFlight == 0 && raw != null) {
+                // Earlier RAW pictures are still being saved.
+                roomForRaw.acquire()
+                roomForRaw.release()
+                queueMore()
+            }
             // One exposure may have only just begun when this one is asked for.
             val result = withTimeoutOrNull(QUEUED * exposureMs + TIMEOUT_MS) { results.receive() }
                 ?: throw EngineException(FailureReason.DEVICE_ERROR)

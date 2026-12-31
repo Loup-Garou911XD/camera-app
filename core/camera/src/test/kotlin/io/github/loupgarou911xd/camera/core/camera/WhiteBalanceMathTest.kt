@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.core.camera
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -48,5 +49,22 @@ class WhiteBalanceMathTest {
     private companion object {
         /** Rows that add up to the D50 white point, as every forward matrix must. */
         val D50_ROWS = listOf(0.45f, 0.35f, 0.1642f, 0.25f, 0.70f, 0.05f, 0.02f, 0.08f, 0.7249f)
+    }
+
+    @Test
+    fun `matrices that say nothing about the sensor are not used`() {
+        val nothing = listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+        assertFalse(calibration.copy(toSensor1 = nothing).isUsable)
+        assertFalse(calibration.copy(toSensor1 = List(9) { 0f }).isUsable)
+        assertTrue(calibration.isUsable)
+        // As the OnePlus 10R reports them.
+        val phone = ColorCalibration(
+            6_504,
+            listOf(0.667f, -0.159f, -0.086f, -0.574f, 1.39f, 0.143f, -0.138f, 0.265f, 0.604f),
+            listOf(0.673f, 0.195f, 0.096f, 0.276f, 0.818f, -0.094f, 0.022f, -0.232f, 1.036f),
+        )
+        assertTrue(phone.isUsable)
+        val gains = WhiteBalanceMath.gains(6_504, phone)
+        assertEquals(listOf(2.6f, 1f, 1.3f), gains.map { Math.round(it * 10) / 10f })
     }
 }

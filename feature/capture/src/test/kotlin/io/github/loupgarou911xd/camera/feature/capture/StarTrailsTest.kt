@@ -419,7 +419,7 @@ class StarTrailsTest {
     }
 
     @Test
-    fun `the copy stays if the photo cannot be saved`() = runTest {
+    fun `every shot is kept if the photo cannot be saved`() = runTest {
         prepare()
         val fails = object : ShotContext by context {
             override suspend fun save(job: PhotoJob) = SaveResult.Failed(outOfSpace = true)
@@ -427,10 +427,11 @@ class StarTrailsTest {
         series = SeriesController(fails, store, testScheduler.timeSource)
         val run = launch { series.run(trails) }
         runCurrent()
-        shots(10)
+        shots(12)
         series.stop()
         run.join()
-        assertEquals(listOf("keep 10", "take 10"), store.events)
+        // Also the last two, which came after the regular copy.
+        assertEquals(listOf("keep 10", "take 12", "keep 12"), store.events)
         assertEquals("The saver has said what is wrong", emptyList<CaptureMessage>(), context.messages)
     }
 

@@ -17,7 +17,7 @@ internal fun CameraCharacteristics.colorCalibration(): ColorCalibration? {
         kelvin2 = this[CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2]?.let { kelvinOf(it.toInt()) },
         toSensor2 = this[CameraCharacteristics.SENSOR_COLOR_TRANSFORM2]?.rows(),
         forward2 = this[CameraCharacteristics.SENSOR_FORWARD_MATRIX2]?.rows(),
-    )
+    ).takeIf { it.isUsable }
 }
 
 private fun ColorSpaceTransform.rows() = List(9) { getElement(it % 3, it / 3).toFloat() }

@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -130,6 +131,9 @@ data class CaptureUiState(
 ) {
     val lastShot get() = shots.lastOrNull()
     val isRecording get() = engine is EngineState.Recording
+
+    /** While true, the camera must stay as it is, so choices that would restart it are not offered. */
+    val isOccupied get() = isRecording || series.isRunning || exposingNs != null
 }
 
 /** Everything the controls on the capture screen can ask for. */
@@ -223,6 +227,7 @@ class CaptureViewModel @Inject constructor(
     private var isScanning = false
     private var clip: Clip? = null
     private var isStartingClip = false
+    private var seriesTilt: Float? = null
     private var clock: Job? = null
     private var place: Location? = null
     private var locating: Job? = null
@@ -285,8 +290,12 @@ class CaptureViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             // The camera must deliver different data for each of these.
-            settings.settings.map { listOf(it.format, it.video, it.stabilize, it.raw, it.liveAids) }.distinctUntilChanged().drop(1)
-                .collect { if (started && !isBusy) reopen() }
+            val wanted = settings.settings.map { listOf(it.format, it.video, it.stabilize, it.raw, it.liveAids) }
+            val isExposing = combine(local, series.state) { local, series -> local.exposingNs != null || series.isRunning }
+            // A change in the middle of an exposure waits until it is over.
+            combine(wanted, isExposing) { wanted, exposing -> wanted.takeIf { !exposing } }
+                .filterNotNull().distinctUntilChanged().drop(1)
+                .collect { if (started && !isClipOpen) reopen() }
         }
         viewModelScope.launch {
             settings.settings.map { it.wantsLocation }.distinctUntilChanged().drop(1)
@@ -442,7 +451,7 @@ class CaptureViewModel @Inject constructor(
             when {
                 profile != null -> startClip(current, profile)
                 local.value.usedMode == CaptureMode.PRO && series.takesOver(current) ->
-                    withContext(NonCancellable) { series.run(current) }
+                    withContext(NonCancellable) { runSeries(current) }
 
                 else -> withContext(NonCancellable) { takePhoto(current) }
             }
@@ -550,7 +559,7 @@ class CaptureViewModel @Inject constructor(
     private fun report(message: CaptureMessage) = local.update { it.copy(message = message) }
 
     /** While true, the camera must not be reopened. */
-    private val isBusy get() = isClipOpen || series.state.value.isRunning
+    private val isBusy get() = isClipOpen || series.state.value.isRunning || local.value.exposingNs != null
 
     private val isClipOpen get() = isStartingClip || clip != null || engine.state.value is EngineState.Recording
 
@@ -566,6 +575,12 @@ class CaptureViewModel @Inject constructor(
         reopen()
     }
 
+    /** Photos that belong together must be turned and cropped alike. */
+    private suspend fun runSeries(settings: AppSettings) {
+        seriesTilt = if (settings.autoLevel) aids.tiltForPhoto() else null
+        series.run(settings)
+    }
+
     private suspend fun takePhoto(settings: AppSettings, manual: ManualControls? = null, name: String? = null): Boolean {
         val setup = local.value.setup
         val exposure = if (setup.mode == CaptureMode.PRO) (manual ?: setup.controls.manual).exposure else null
@@ -574,14 +589,18 @@ class CaptureViewModel @Inject constructor(
         try {
             coroutineScope {
                 val place = if (settings.wantsLocation) async { location.current() } else null
-                val tilt = if (settings.autoLevel) aids.tiltForPhoto() else null
+                val tilt = when {
+                    series.state.value.isRunning -> seriesTilt
+                    settings.autoLevel -> aids.tiltForPhoto()
+                    else -> null
+                }
                 val frame = engine.capture(StillRequest(deviceRotation, manual))
                 var handedOver = false
                 try {
                     val job = photoJob(frame, settings, place?.await()).copy(tilt = tilt, name = name)
                     handedOver = true
                     // Started at once so that the saver owns the photo even if this screen goes away.
-                    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { saveShot(job, settings.raw) }
+                    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { saveShot(job, setup.wantsBoth(settings)) }
                 } finally {
                     if (!handedOver) frame.close()
                 }
@@ -597,9 +616,7 @@ class CaptureViewModel @Inject constructor(
     }
 
     /** The camera can lose one of two pictures, which the saver has no way of knowing. */
-    private suspend fun saveShot(job: PhotoJob, raw: RawChoice): SaveResult {
-        val setup = local.value.setup
-        val wantedBoth = raw == RawChoice.WITH_PHOTO && setup.mode == CaptureMode.PRO && setup.lens?.rawSize != null
+    private suspend fun saveShot(job: PhotoJob, wantedBoth: Boolean): SaveResult {
         val lost = when {
             !wantedBoth || job.source is PhotoSource.Picture -> null
             job.raw == null -> SaveResult.Part.RAW
@@ -609,6 +626,9 @@ class CaptureViewModel @Inject constructor(
         val result = saver.save(job)
         return (if (result is SaveResult.Saved && lost != null) result.copy(missing = lost) else result).also(::show)
     }
+
+    private fun CameraSetup.wantsBoth(settings: AppSettings) =
+        settings.raw == RawChoice.WITH_PHOTO && mode == CaptureMode.PRO && lens?.rawSize != null
 
     private fun photoJob(frame: CapturedFrame, settings: AppSettings, place: Location?) = PhotoJob(
         source = when (val data = frame.photo) {
@@ -764,7 +784,7 @@ class CaptureViewModel @Inject constructor(
             return photoJob(frame, current, place).copy(name = name)
         }
 
-        override suspend fun save(job: PhotoJob) = saveShot(job, settings.settings.first().raw)
+        override suspend fun save(job: PhotoJob) = saveShot(job, camera.wantsBoth(settings.settings.first()))
 
         override fun report(message: CaptureMessage) = this@CaptureViewModel.report(message)
     }

@@ -26,6 +26,8 @@ Manual controls for video, merging bracketed photos and lining up star shots (st
 - One dial panel, opened by a button and closed the same way or by dragging. A row of tabs picks what the dial changes: brightness, ISO, shutter, focus, white balance. Each has an Auto button. Every value can also be changed with plus and minus buttons, for TalkBack.
 - Dial values last until the app is closed. A new start begins with everything on Auto. Changing lens keeps the values, limited to what the new lens allows.
 - The RAW choice, the aids and the bracketing setup are remembered.
+- On the lock screen, the RAW choice needs an unlock, like the privacy level, because RAW files reveal more.
+- During a series or an exposure of 1 s or longer, choices that would restart the camera are not offered.
 
 ### Manual values
 
@@ -57,7 +59,7 @@ A DNG cannot be opened properly without details about the sensor. The rules are:
 | | Private | Standard |
 |---|---|---|
 | Time, place, software, description | Removed | Kept; place only if separately enabled |
-| Maker and model tags | Blanked | Kept |
+| Maker and model tags | Blanked; the camera name that DNG requires becomes "DNG" | Kept |
 | Colour, noise and lens data | Kept, because the file needs it | Kept |
 | File name | Random ID | Date and time |
 

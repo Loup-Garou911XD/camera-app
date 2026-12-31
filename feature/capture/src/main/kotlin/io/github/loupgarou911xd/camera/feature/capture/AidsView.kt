@@ -80,8 +80,8 @@ internal fun AidsButton(state: CaptureUiState, actions: AidActions) {
         inUse.isEmpty() -> stringResource(R.string.aids_off)
         else -> inUse.joinToString().lowercase(locale)
     }
-    // The camera cannot be set up again in the middle of a series.
-    val enabled = !state.series.isRunning
+    // The camera cannot be set up again in the middle of a series or a long exposure.
+    val enabled = !state.isOccupied
     Box {
         IconButton(
             onClick = { open = true },

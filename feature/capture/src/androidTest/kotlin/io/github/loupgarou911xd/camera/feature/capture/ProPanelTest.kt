@@ -275,6 +275,15 @@ class ProPanelTest {
     }
 
     @Test
+    fun onlyTheOwnerIsToldWhatRawGivesAway() {
+        val unexplained = state.copy(settings = AppSettings(raw = RawChoice.ONLY))
+        state = unexplained.copy(isLocked = true)
+        compose.onNodeWithText("sensor data", substring = true).assertDoesNotExist()
+        state = unexplained
+        compose.onNodeWithText("sensor data", substring = true).assertExists()
+    }
+
+    @Test
     fun rawIsHiddenWithoutIt() {
         state = state.copy(lens = lens.copy(rawSize = null), settings = AppSettings(raw = RawChoice.ONLY))
         compose.onNodeWithText("RAW only").assertDoesNotExist()

@@ -76,6 +76,15 @@ class CaptureSequenceTest {
     }
 
     @Test
+    fun `manual focus waits until the lens has arrived`() {
+        val sequence = CaptureSequence(FlashMode.OFF, canFocus = true, ManualControls(focusDioptres = 1f))
+        assertEquals(Action.WAIT, sequence.next(searching, converged, 0, lensArrived = false))
+        assertEquals(Action.SHOOT, sequence.next(searching, converged, 100, lensArrived = true))
+        // Some lenses never say so.
+        assertEquals(Action.SHOOT, sequence.next(searching, converged, 1_500, lensArrived = false))
+    }
+
+    @Test
     fun `manual exposure skips measuring the flash`() {
         val sequence = CaptureSequence(FlashMode.ON, canFocus = true, ManualControls(ManualExposure(100, 1_000_000)))
         assertEquals(Action.SHOOT, sequence.next(passive, dark, 0))

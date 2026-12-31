@@ -12,7 +12,14 @@ data class ColorCalibration(
     val kelvin2: Int? = null,
     val toSensor2: List<Float>? = null,
     val forward2: List<Float>? = null,
-)
+) {
+    /** Some cameras fill these in without meaning. Colours made from that would be far off. */
+    val isUsable get() = listOf(toSensor1, forward1).none { it == UNCHANGED || it.all { value -> value == 0f } }
+
+    private companion object {
+        val UNCHANGED = listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+    }
+}
 
 /** Turns a colour temperature into sensor settings, the way the DNG format describes it. */
 object WhiteBalanceMath {

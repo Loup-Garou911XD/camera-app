@@ -107,6 +107,18 @@ class SeriesControllerTest {
     }
 
     @Test
+    fun `the lens moves before each photo of a focus series`() = runTest {
+        val context = context(focus)
+        val shown = mutableListOf<Float?>()
+        context.onShoot = {
+            shown += context.camera.controls.manual.focusDioptres
+            true
+        }
+        SeriesController(context).run(focus)
+        assertEquals(listOf(10f, 5f, 0f), shown)
+    }
+
+    @Test
     fun `a focus point is where the camera focuses now if focus is automatic`() = runTest {
         val series = SeriesController(context(focus))
         series.onNear()

@@ -315,4 +315,76 @@ class ProModeTest {
         runCurrent()
         assertEquals(PrivacyLevel.PRIVATE to "PRIVATE", saver.jobs.single().let { it.privacy to it.name })
     }
+
+    @Test
+    fun `a long exposure is not cut short by another choice`() = runTest {
+        val engine = FakeCameraEngine(listOf(back, front))
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.context.setControls { copy(manual = ManualControls(ManualExposure(100, 30_000_000_000))) }
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onMode(CaptureMode.VIDEO)
+        viewModel.onMode(CaptureMode.PHOTO)
+        viewModel.onFlipCamera()
+        settings.settings.value = AppSettings(histogram = true)
+        advanceTimeBy(29_000)
+        runCurrent()
+        assertEquals(CaptureMode.PRO, viewModel.state.value.mode)
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+        assertNull(viewModel.state.value.message)
+        // What was changed meanwhile applies now.
+        assertTrue(engine.config!!.liveFrames)
+    }
+
+    @Test
+    fun `all photos of a series are levelled alike`() = runTest {
+        settings.settings.value = AppSettings(series = SeriesKind.EXPOSURE, autoLevel = true)
+        val engine = FakeCameraEngine(listOf(back))
+        engine.readings.value = CameraReadings(iso = 100, shutterNs = 10_000_000, focusDioptres = 1f)
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.aids.onGravity(Gravity(1f, 9.7f, 0f))
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.aids.onGravity(Gravity(0.5f, 9.7f, 0f))
+        engine.exposure!!.complete(Unit)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(3, saver.jobs.size)
+        assertEquals(1, saver.jobs.map { it.tilt }.distinct().size)
+        assertTrue(saver.jobs.first().tilt != null)
+    }
+
+    @Test
+    fun `raw is missing only if the photo was taken with it`() = runTest {
+        settings.settings.value = AppSettings(raw = RawChoice.WITH_PHOTO)
+        val engine = FakeCameraEngine(listOf(back))
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine, CaptureMode.PHOTO)
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onMode(CaptureMode.PRO)
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+        assertNull(viewModel.state.value.message)
+    }
+
+    @Test
+    fun `only the owner turns raw on`() = runTest {
+        val viewModel = started(FakeCameraEngine(listOf(back)))
+        val asked = mutableListOf<() -> Unit>()
+        val locked = LockedActions(viewModel) { asked += it }
+        locked.pro.onRaw(RawChoice.ONLY)
+        locked.pro.onOpen(true)
+        runCurrent()
+        assertEquals(RawChoice.OFF, settings.settings.value.raw)
+        assertTrue(viewModel.state.value.pro.open)
+        asked.single().invoke()
+        runCurrent()
+        assertEquals(RawChoice.ONLY, settings.settings.value.raw)
+    }
 }

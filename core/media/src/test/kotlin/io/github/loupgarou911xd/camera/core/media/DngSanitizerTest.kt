@@ -72,13 +72,21 @@ class DngSanitizerTest {
             text(270, "PLANTED-DESCRIPTION"), text(305, "PLANTED-SOFTWARE"), text(306, "PLANTED-DATE"),
             text(315, "PLANTED-ARTIST"), text(271, "PLANTED-MAKER"), text(272, "PLANTED-MODEL"), text(50735, "PLANTED-SERIAL"),
             text(36867, "PLANTED-ORIGINAL"), blob(700, "PLANTED-XMP"), blob(50740, "PLANTED-VENDOR"),
-            text(65000, "PLANTED-UNKNOWN"), int(34665, exif), int(34853, gps),
+            text(65000, "PLANTED-UNKNOWN"), text(50708, "PLANTED-CAMERA"), int(34665, exif), int(34853, gps),
         )
     }
 
     private val kept = mapOf(
-        50708 to "Model-Maker", 50721 to "KEPT-COLOUR-MATRIX", 51041 to "KEPT-NOISE", 51009 to "KEPT-LENS-CORRECTION",
+        50721 to "KEPT-COLOUR-MATRIX", 51041 to "KEPT-NOISE", 51009 to "KEPT-LENS-CORRECTION",
     )
+
+    @Test
+    fun `the camera model that readers expect says nothing`() {
+        for (order in listOf(ByteOrder.LITTLE_ENDIAN, ByteOrder.BIG_ENDIAN)) {
+            val file = sample(order).also(DngSanitizer::sanitize)
+            assertEquals("DNG\u0000", Listing(file).directories.first().getValue(50708).decodeToString())
+        }
+    }
 
     private fun sample(order: ByteOrder, more: Tiff.() -> List<Tag> = { emptyList() }): ByteArray {
         val tiff = Tiff(order)
@@ -159,7 +167,7 @@ class DngSanitizerTest {
         val picture = setOf(256, 257, 258, 259, 262, 273, 274, 277, 278, 279)
         for (order in orders) {
             val directories = Listing(cleaned(sample(order))).directories
-            assertEquals(picture + kept.keys + setOf(271, 272, 330), directories[0].keys)
+            assertEquals(picture + kept.keys + setOf(271, 272, 50708, 330), directories[0].keys)
             assertEquals(listOf(picture, picture), directories.drop(1).map { it.keys })
             for (tag in listOf(271, 272)) assertArrayEquals(ByteArray(1), directories[0].getValue(tag))
         }

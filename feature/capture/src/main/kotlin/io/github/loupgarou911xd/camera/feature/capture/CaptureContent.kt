@@ -117,7 +117,7 @@ internal fun CaptureContent(
     val keys = remember(scope) { HardwareKeys(scope) }
 
     val view = LocalView.current
-    val staysOn = state.isRecording || state.series.isRunning || state.exposingNs != null
+    val staysOn = state.isOccupied
     DisposableEffect(staysOn) {
         view.keepScreenOn = staysOn
         onDispose { view.keepScreenOn = false }
@@ -197,7 +197,7 @@ internal fun CaptureContent(
                 LensRow(state, actions)
                 if (state.modes.size > 1) {
                     // The space stays while recording so that the other controls do not move.
-                    Box(Modifier.height(48.dp)) { if (!state.isRecording && !state.series.isRunning) ModeRow(state, actions::onMode) }
+                    Box(Modifier.height(48.dp)) { if (!state.isOccupied) ModeRow(state, actions::onMode) }
                 }
                 ShutterRow(state, actions, onOpenLastShot)
             }
@@ -522,7 +522,7 @@ private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
     if (adjusting) Sliders(state, lens, actions)
     Row(horizontalArrangement = turningRow(Arrangement.spacedBy(8.dp)), verticalAlignment = Alignment.CenterVertically) {
         // Another lens would end the clip.
-        for (choice in state.choices.filter { !state.isRecording || it.lens == lens }) {
+        for (choice in state.choices.filter { !state.isOccupied || it.lens == lens }) {
             val label = stringResource(R.string.zoom_to, choice.label)
             val active = choice.lens == lens && abs(choice.zoom - state.controls.zoom) < 0.05f
             Box(
@@ -599,7 +599,7 @@ private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLas
                     stringResource(if (paused) R.string.resume_recording else R.string.pause_recording),
                     actions::onPause,
                 )
-            } else if (state.canFlip && !state.series.isRunning) {
+            } else if (state.canFlip && !state.isOccupied) {
                 PictureButton(R.drawable.ic_flip, stringResource(R.string.flip_camera), actions::onFlipCamera)
             }
         }

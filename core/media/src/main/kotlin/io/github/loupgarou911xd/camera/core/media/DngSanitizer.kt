@@ -66,7 +66,8 @@ private class DngCleaning(private val file: ByteArray) {
         val tag = short(entry)
         val size = sizeOf(entry)
         val value = if (size <= 4) entry + 8 else check(int(entry + 8), size)
-        if (tag in EMPTIED) return emptyText(tag)
+        if (tag in EMPTIED) return text(tag, "\u0000")
+        if (tag == CAMERA_MODEL) return text(tag, "DNG\u0000")
         if (tag !in NEEDED) return null
         if (tag == SUB_DIRECTORIES) waiting += numbers(entry)
         val kept = file.copyOfRange(entry, entry + ENTRY)
@@ -75,9 +76,10 @@ private class DngCleaning(private val file: ByteArray) {
         return kept
     }
 
-    /** DNG readers expect these tags, so they stay without a text. */
-    private fun emptyText(tag: Int): ByteArray =
-        ByteBuffer.allocate(ENTRY).order(buffer.order()).putShort(tag.toShort()).putShort(TEXT).putInt(1).array()
+    /** DNG readers expect some tags, so these stay with a [value] that says nothing. It fits into the entry. */
+    private fun text(tag: Int, value: String): ByteArray =
+        ByteBuffer.allocate(ENTRY).order(buffer.order())
+            .putShort(tag.toShort()).putShort(TEXT).putInt(value.length).put(value.encodeToByteArray()).array()
 
     private fun readPicture(at: Int, count: Int) {
         val entries = (0 until count).map { at + 2 + it * ENTRY }.associateBy { short(it) }
@@ -156,6 +158,9 @@ private class DngCleaning(private val file: ByteArray) {
         /** Where strips and tiles are, and how long they are. */
         val PICTURE_PARTS = listOf(273 to 279, 324 to 325)
 
+        /** The name of the camera, which colour profiles of some editors go by. The file has its own colours. */
+        const val CAMERA_MODEL = 50708
+
         /** Maker and model. */
         val EMPTIED = setOf(271, 272)
 
@@ -164,7 +169,7 @@ private class DngCleaning(private val file: ByteArray) {
             273, 274, 277, 278, 279, 282, 283, 284, 296, // Strips, orientation and resolution
             317, 322, 323, 324, 325, SUB_DIRECTORIES, 339, // Tiles, further directories and sample format
             33421, 33422, 37398, // Colour filter and the version of its format
-            50706, 50707, 50708, // DNG versions and the camera model that colour profiles go by
+            50706, 50707, // DNG versions
             50710, 50711, 50712, 50713, 50714, 50715, 50716, 50717, // Colour filter layout, black and white level
             50718, 50719, 50720, 50829, 50830, // Scale, crop and the parts of the sensor in use
             50721, 50722, 50723, 50724, 50725, 50726, 50727, 50728, 50729, // Colour matrices and white balance

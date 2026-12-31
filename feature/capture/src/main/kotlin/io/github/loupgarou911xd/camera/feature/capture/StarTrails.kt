@@ -53,7 +53,7 @@ internal interface TrailPicture {
     /** Writes a copy that survives a crash. */
     suspend fun keep()
 
-    /** Hands over the finished picture, or null if there were no shots. The copy stays until [discard]. */
+    /** The finished picture, or null if there were no shots. It can still be kept until [discard]. */
     fun take(): PhotoSource?
 
     fun discard()
@@ -82,9 +82,13 @@ internal class StackedTrails(private val encoder: ImageEncoder, private val fold
 
         override suspend fun keep() = stack.keep()
 
-        override fun take() = stack.take()?.let(PhotoSource::Picture)
+        /** The saver must not recycle it, because it may have to be kept after all. */
+        override fun take() = stack.picture?.let { PhotoSource.Picture(it, onClose = {}) }
 
-        override fun discard() = stack.discard()
+        override fun discard() {
+            stack.take()?.recycle()
+            stack.discard()
+        }
     }
 
     /** Always a new bitmap, because the picture itself changes while the screen shows it. */
@@ -249,8 +253,8 @@ internal class StarTrails(
             return context.report(CaptureMessage.Note(R.string.trails_nothing))
         }
         val result = context.save(job.copy(source = source, name = names.base(settings.privacy)))
-        // Otherwise the copy, if there is one, is offered at the next start.
-        if (result !is SaveResult.Saved) return
+        // With a copy of everything, the picture is offered again at the next start.
+        if (result !is SaveResult.Saved) return keep()
         picture.discard()
         val wasLeft = !context.camera.isOpen && (end == TrailEnd.STOPPED || end == TrailEnd.CAMERA)
         val message = if (wasLeft) TrailEnd.LEFT.message else end.message
