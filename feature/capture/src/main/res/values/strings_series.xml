@@ -1,3 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="series_stopped">The series was stopped. Photos taken: %1$d of %2$d.</string>
+    <string name="series_failed">The camera could not take every photo. Photos taken: %1$d of %2$d.</string>
+    <string name="series_not_ready">The camera has not measured the light yet. Try again, or set ISO and shutter yourself.</string>
+    <string name="series_off">Series: off</string>
+    <string name="series_title">What the shutter does</string>
+    <string name="series_exposure">Exposure bracketing</string>
+    <string name="series_exposure_summary">Darker and brighter photos of the same scene.</string>
+    <string name="series_focus">Focus bracketing</string>
+    <string name="series_focus_summary">Photos focused at even steps from near to far.</string>
+    <plurals name="series_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <plurals name="series_exposure_now">
+        <item quantity="one">Exposure: %1$d photo</item>
+        <item quantity="other">Exposure: %1$d photos</item>
+    </plurals>
+    <plurals name="series_focus_now">
+        <item quantity="one">Focus: %1$d photo</item>
+        <item quantity="other">Focus: %1$d photos</item>
+    </plurals>
+    <string name="series_step">Difference between photos</string>
+    <string name="series_step_third">1/3 stop</string>
+    <string name="series_step_half">1/2 stop</string>
+    <string name="series_step_one">1 stop</string>
+    <string name="series_step_two">2 stops</string>
+    <string name="series_fewer">This lens can take %1$d of these %2$d photos.</string>
+    <string name="series_points_hint">Turn the focus dial and set the near and the far point on the camera screen. 0%% is far away, 100%% is as close as this lens can focus.</string>
+    <string name="series_set_near">Set near point (%1$d%%)</string>
+    <string name="series_set_far">Set far point (%1$d%%)</string>
+    <string name="series_progress">Photo %1$d of %2$d</string>
+    <string name="series_stopping">Finishing this photo</string>
 </resources>

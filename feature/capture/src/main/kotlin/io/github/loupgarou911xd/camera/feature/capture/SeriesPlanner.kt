@@ -1,14 +1,57 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
+import io.github.loupgarou911xd.camera.core.camera.CameraReadings
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
+import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
+import io.github.loupgarou911xd.camera.core.camera.limitedTo
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.SeriesKind
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 /** Works out what each photo of a series is set to. */
 internal object SeriesPlanner {
+    /** What every photo of the chosen bracketing is set to. [fixed] says what stays the same. */
+    fun photos(
+        settings: AppSettings,
+        fixed: ManualControls,
+        lens: LensCapabilities,
+        points: SeriesState,
+    ): List<ManualControls> = when (settings.seriesOn(lens)) {
+        SeriesKind.EXPOSURE -> fixed.exposure?.let { base ->
+            exposure(base, settings.exposureShots, settings.exposureStep.stops, lens).map { fixed.copy(exposure = it) }
+        }.orEmpty()
+
+        SeriesKind.FOCUS -> {
+            val range = 0f..lens.closestFocusDioptres
+            val near = (points.near ?: range.endInclusive).coerceIn(range)
+            val far = (points.far ?: range.start).coerceIn(range)
+            focus(near, far, settings.focusShots).map { fixed.copy(focusDioptres = it) }
+        }
+
+        SeriesKind.OFF, SeriesKind.STAR_TRAILS -> emptyList()
+    }
+
+    /**
+     * Keeps automatic values as they are now, so that they cannot change between photos. Null if the
+     * exposure is automatic and the camera has not said what it uses.
+     */
+    fun fixed(manual: ManualControls, readings: CameraReadings?, lens: LensCapabilities): ManualControls? {
+        val exposure = manual.exposure ?: ManualExposure(
+            iso = readings?.iso ?: return null,
+            shutterNs = readings.shutterNs ?: return null,
+        )
+        return ManualControls(
+            exposure = exposure,
+            focusDioptres = manual.focusDioptres ?: readings?.focusDioptres,
+            whiteBalance = manual.whiteBalance.takeIf { it != WhiteBalance.Auto } ?: WhiteBalance.Locked,
+        ).limitedTo(lens)
+    }
+
     /** From dark to bright, with [base] in the middle. Photos that [lens] cannot take are left out. */
     fun exposure(base: ManualExposure, shots: Int, stepStops: Float, lens: LensCapabilities): List<ManualExposure> {
         val possible = ManualExposure(
