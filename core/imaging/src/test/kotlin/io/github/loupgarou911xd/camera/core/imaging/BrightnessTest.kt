@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.imaging
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.pow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BrightnessTest {
+    private val curve = ToneCurve.gamma(2.2f)
+
+    /** One row of pictures whose values are given in brightness from 0 to 255, with fractions. */
+    private fun merged(luma: List<Float>, u: Float = 128f, v: Float = 128f): MergedPicture {
+        val width = luma.size
+        fun plane(size: Int, value: (Int) -> Float) = ShortArray(size) { Math.round(value(it) * 256).toShort() }
+        return MergedPicture(
+            width,
+            2,
+            plane(width * 2) { luma[it % width] },
+            plane(width / 2) { u },
+            plane(width / 2) { v },
+            ByteArray((width + 7) / 8) { 8 },
+        )
+    }
+
+    private fun row(picture: MergedPicture, gain: Float): List<Triple<Int, Int, Int>> {
+        val argb = IntArray(picture.width)
+        Brightness(picture, curve, gain).row(0, argb)
+        return argb.map { Triple(it shr 16 and 0xFF, it shr 8 and 0xFF, it and 0xFF) }
+    }
+
+    /** What a grey value stands for in light, from 0 to 1. */
+    private fun light(value: Int) = (value / 255.0).pow(2.2)
+
+    @Test
+    fun `black stays black and nothing is clipped`() {
+        for (gain in listOf(1f, 2f, 4f)) {
+            val grey = row(merged(List(256) { it.toFloat() }), gain).map { it.first }
+            assertTrue("$gain: ${grey[0]}", grey[0] <= 2)
+            assertTrue("$gain: ${grey[250]}", grey[250] < 255)
+            assertEquals("$gain", 255.0, grey[255].toDouble(), 1.0)
+            grey.zipWithNext { a, b -> assertTrue("$gain: $a then $b", b >= a) }
+        }
+    }
+
+    @Test
+    fun `middle tones rise by the gain`() {
+        for (gain in listOf(1f, 2f, 4f)) for (value in listOf(50, 70, 90)) {
+            val after = row(merged(List(16) { value.toFloat() }), gain).first().first
+            assertEquals("$gain at $value", light(value) * gain, light(after), light(value) * gain * 0.1)
+        }
+    }
+
+    @Test
+    fun `a soft ramp has no bands`() {
+        val values = row(merged(List(4_096) { it / 4_096f * 255 }), 4f).map { it.first }.distinct()
+        assertTrue("${values.size} steps", values.size >= 200)
+    }
+
+    private fun hue(colour: Triple<Int, Int, Int>): Double {
+        val (r, g, b) = colour
+        return Math.toDegrees(atan2(kotlin.math.sqrt(3.0) * (g - b), 2.0 * r - g - b))
+    }
+
+    @Test
+    fun `colours keep their hue, also in lamps`() {
+        for (luma in listOf(60f, 120f, 215f)) for ((u, v) in listOf(100f to 150f, 150f to 110f, 118f to 160f)) {
+            val before = row(merged(List(16) { luma }, u, v), 1f).first()
+            val after = row(merged(List(16) { luma }, u, v), 4f).first()
+            val turn = abs((hue(after) - hue(before) + 540) % 360 - 180)
+            assertTrue("$luma $u $v: $before became $after, $turn degrees", turn <= 3)
+            assertTrue("$luma $u $v is white: $after", after.toList().let { it.max() - it.min() } >= 12)
+        }
+    }
+
+    @Test
+    fun `without gain the picture stays as the camera drew it`() {
+        val before = listOf(30f, 90f, 160f, 220f)
+        val after = row(merged(before.flatMap { value -> List(4) { value } }, u = 110f, v = 140f), 1f)
+        for ((i, luma) in before.withIndex()) {
+            val expected = Triple(luma + 1.402f * 12, luma - 0.344f * -18 - 0.714f * 12, luma + 1.772f * -18)
+            val (r, g, b) = after[i * 4]
+            val off = hypot(hypot(r - expected.first, g - expected.second), b - expected.third)
+            assertTrue("$luma: $r $g $b instead of $expected", off <= 12)
+        }
+    }
+
+    @Test
+    fun `a curve from the camera is undone`() {
+        val points = floatArrayOf(0f, 0f, 0.25f, 0.5f, 1f, 1f)
+        val given = ToneCurve(points)
+        assertEquals(0.25f, given.toLinear(127.5f), 0.01f)
+        assertEquals(0f, given.toLinear(0f), 0.001f)
+        assertEquals(1f, given.toLinear(255f), 0.001f)
+        assertEquals(0.625f, given.toLinear(191.25f), 0.01f)
+    }
+}

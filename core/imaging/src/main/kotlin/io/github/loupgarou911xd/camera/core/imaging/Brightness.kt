@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.core.imaging
+
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+/**
+ * How a camera turned light into brightness: pairs of light and brightness, each from 0 to 1 and rising, one
+ * after the other.
+ */
+class ToneCurve(private val points: FloatArray) {
+    init {
+        require(points.size >= 4 && points.size % 2 == 0) { "A curve needs at least two points" }
+    }
+
+    /** The light behind a [value] from 0 to 255. */
+    fun toLinear(value: Float): Float {
+        val wanted = value / 255
+        var i = 2
+        while (i < points.size - 2 && points[i + 1] < wanted) i += 2
+        val below = points[i - 1]
+        val share = if (points[i + 1] > below) ((wanted - below) / (points[i + 1] - below)).coerceIn(0f, 1f) else 1f
+        return points[i - 2] + (points[i] - points[i - 2]) * share
+    }
+
+    companion object {
+        private const val STEPS = 64
+
+        fun gamma(gamma: Float) = ToneCurve(
+            FloatArray(STEPS * 2) { i ->
+                val brightness = i / 2 / (STEPS - 1f)
+                if (i % 2 == 0) brightness.pow(gamma) else brightness
+            },
+        )
+    }
+}
+
+/**
+ * Brightens a merged picture by [gain] as if it had been exposed longer. Lights are squeezed instead of cut
+ * off, and all three colours change by the same factor, so that lamps keep their colour.
+ */
+class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Float) {
+    /** From brightness in 4,096 steps to light in 65,536 steps. */
+    private val toLight = IntArray(FINE) { (curve.toLinear(it / 16f) * LIGHT).roundToInt() }
+
+    /** The factor for each light, by the strongest of the three colours. */
+    private val factor = FloatArray(FINE) { i ->
+        val light = (i + 0.5f) / FINE
+        brightened(light, gain) / light
+    }
+
+    /** Fills [argb] with the finished pixels of row [y]. */
+    fun row(y: Int, argb: IntArray) {
+        val half = merged.width / 2
+        val start = y * merged.width
+        val colour = minOf(y / 2, merged.height / 2 - 1) * half
+        for (x in 0 until merged.width) {
+            val c = colour + minOf(x / 2, half - 1)
+            // Full range, as cameras deliver it, in 1/256 steps.
+            val luma = merged.y[start + x].toInt() and 0xFFFF
+            val u = (merged.u[c].toInt() and 0xFFFF) - MIDDLE
+            val v = (merged.v[c].toInt() and 0xFFFF) - MIDDLE
+            val r = toLight[(luma + (v * 359 shr 8) shr 4).coerceIn(0, FINE - 1)]
+            val g = toLight[(luma - (u * 88 + v * 183 shr 8) shr 4).coerceIn(0, FINE - 1)]
+            val b = toLight[(luma + (u * 454 shr 8) shr 4).coerceIn(0, FINE - 1)]
+            val by = factor[maxOf(r, g, b) shr 4]
+            argb[x] = (0xFF shl 24) or (shown(r * by) shl 16) or (shown(g * by) shl 8) or shown(b * by)
+        }
+    }
+
+    private fun shown(light: Float) = SHOWN[light.toInt().coerceIn(0, LIGHT)].toInt() and 0xFF
+
+    private companion object {
+        const val FINE = 4_096
+        const val LIGHT = 65_535
+        const val MIDDLE = 128 * 256
+
+        /** Up to here everything rises by the full gain. */
+        const val KNEE = 0.4f
+
+        /** Screens expect about this curve. */
+        val SHOWN = ByteArray(LIGHT + 1) { ((it / LIGHT.toFloat()).pow(1 / 2.2f) * 255).roundToInt().toByte() }
+
+        fun brightened(light: Float, gain: Float): Float {
+            val wanted = light * gain
+            if (wanted <= KNEE || gain <= 1f) return wanted
+            // Continues at the same slope and reaches white exactly where the camera did.
+            val slope = (gain - KNEE) / (1 - KNEE)
+            val share = (wanted - KNEE) / (gain - KNEE)
+            return KNEE + (1 - KNEE) * slope * share / (1 + (slope - 1) * share)
+        }
+    }
+}
