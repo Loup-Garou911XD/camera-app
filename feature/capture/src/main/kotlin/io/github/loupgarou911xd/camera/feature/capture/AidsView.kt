@@ -2,6 +2,10 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import android.graphics.Bitmap
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -42,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.outputRotation
 
@@ -172,8 +178,27 @@ private fun Histogram(bins: IntArray, modifier: Modifier) {
 }
 
 /** Sensors that the aids listen to while the screen is shown. */
-@Suppress("UNUSED_PARAMETER")
 @Composable
-internal fun AidsEffects(state: CaptureUiState, actions: AidActions) = Unit
+internal fun AidsEffects(state: CaptureUiState, actions: AidActions) {
+    if (!state.settings.autoLevel || !state.mode.takesPhotos) return
+    val context = LocalContext.current
+    LifecycleStartEffect(context, actions) {
+        val sensors = context.getSystemService(SensorManager::class.java)
+        val sensor = sensors.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sensors.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val (x, y, z) = event.values
+                actions.onGravity(Gravity(x, y, z))
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+        }
+        sensor?.let { sensors.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
+        onStopOrDispose {
+            sensors.unregisterListener(listener)
+            actions.onGravity(null)
+        }
+    }
+}
 
 private val SCRIM = Color.Black.copy(alpha = 0.5f)

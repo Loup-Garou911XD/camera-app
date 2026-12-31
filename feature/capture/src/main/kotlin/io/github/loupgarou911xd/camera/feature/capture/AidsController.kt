@@ -3,9 +3,14 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.media.Image
 import io.github.loupgarou911xd.camera.core.camera.EngineState
+import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.media.canStraighten
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -36,11 +41,17 @@ data class AidState(
 /** Colours for the pixels of a live frame, which is not turned like the preview. Unmarked pixels are 0. */
 class MarkedPicture(val width: Int, val height: Int, val pixels: IntArray)
 
+/** Where up is, as Android's sensors report it: along the phone's right, top and front, in m/s². */
+data class Gravity(val x: Float, val y: Float, val z: Float)
+
 /** Everything the aids can be asked for. */
 interface AidActions {
     fun onHistogram(on: Boolean) = Unit
     fun onPeaking(on: Boolean) = Unit
     fun onZebra(on: Boolean) = Unit
+
+    /** Null means that the sensor is off. */
+    fun onGravity(gravity: Gravity?) = Unit
 }
 
 /** Without focus to adjust, there is nothing for peaking to show. */
@@ -62,10 +73,14 @@ class AidsController(private val context: ShotContext) : AidActions {
     /** Used only on the camera's thread. */
     private var nextDue: TimeMark? = null
 
+    private var autoLevel = false
+    private var gravity: Gravity? = null
+
     private val onImage: (Image) -> Unit = { image -> offer { LumaFrame.copyOf(image) } }
 
     init {
         context.scope.launch { wantedAids().collectLatest { if (it != null) run(it) } }
+        context.scope.launch { context.settings.settings.collect { autoLevel = it.autoLevel } }
     }
 
     /** Null while no frames are needed. */
@@ -130,10 +145,32 @@ class AidsController(private val context: ShotContext) : AidActions {
     }
 
     /** How far a photo taken now must turn clockwise to be level, or null if it should stay as it is. */
-    fun tiltForPhoto(): Float? = null
+    fun tiltForPhoto(): Float? {
+        val (mode, lens) = context.camera
+        if (!autoLevel || !mode.takesPhotos) return null
+        val turned = gravity?.let(::phoneTurn) ?: return null
+        // Photos are turned upright in quarter turns, so only the rest is left.
+        val tilt = turned - (turned / 90).roundToInt() * 90
+        // The front camera looks at the phone's turn from the other side, and its photos are not mirrored.
+        return (if (lens?.facing == Facing.FRONT) -tilt else tilt).takeIf(::canStraighten)
+    }
+
+    override fun onGravity(gravity: Gravity?) {
+        this.gravity = gravity
+    }
 
     private companion object {
         val INTERVAL = 1.seconds / 15
+
+        /** Up must lie at least this much in the plane of the screen, or the horizon is not clear. */
+        const val UPRIGHT = 0.5f
+
+        /** Degrees clockwise from the phone's natural position. Null if it points up or down too steeply. */
+        fun phoneTurn(up: Gravity): Float? {
+            val inPlane = hypot(up.x, up.y)
+            if (inPlane < UPRIGHT * hypot(inPlane, up.z)) return null
+            return -Math.toDegrees(atan2(up.x, up.y).toDouble()).toFloat()
+        }
 
         fun look(frame: LumaFrame, aids: Aids) = AidState(
             histogram = if (aids.histogram) histogram(frame) else null,

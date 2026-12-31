@@ -38,6 +38,7 @@ import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -59,6 +60,9 @@ class AidsViewTest {
     private val actions = object : AidActions {
         val chosen = mutableListOf<String>()
 
+        @Volatile var gravity: Gravity? = null
+
+        override fun onGravity(gravity: Gravity?) { this.gravity = gravity }
         override fun onHistogram(on: Boolean) { chosen += "histogram $on" }
         override fun onPeaking(on: Boolean) { chosen += "peaking $on" }
         override fun onZebra(on: Boolean) { chosen += "zebra $on" }
@@ -68,6 +72,7 @@ class AidsViewTest {
     fun setUp() = compose.setContent {
         CameraTheme {
             DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
+                AidsEffects(state, actions)
                 Column {
                     AidsButton(state, actions)
                     val upright = displayDegrees % 180 == 0
@@ -186,6 +191,18 @@ class AidsViewTest {
         // The same place on the phone.
         assertEquals(1 - left.x, right.x, 0.02f)
         assertEquals(1 - left.y, right.y, 0.02f)
+    }
+
+    @Test
+    fun theSensorRunsOnlyForStraightening() {
+        compose.waitForIdle()
+        assertNull(actions.gravity)
+        state = state.copy(settings = AppSettings(autoLevel = true))
+        compose.waitUntil(5_000) { actions.gravity != null }
+
+        state = state.copy(mode = CaptureMode.VIDEO)
+        compose.waitForIdle()
+        assertNull(actions.gravity)
     }
 
     private companion object {
