@@ -94,10 +94,9 @@ class MergedShots : ShotMerge {
                     spare = null
                     val merged = (merger ?: start()).finish()
                     merger = null
-                    val curve = ToneCurve.gamma(USUAL_GAMMA)
                     val finish = when (look) {
-                        is Look.Night -> Brightness(merged, curve, suitableGain(merged, curve, look.gain, look.mostGain))
-                        is Look.Hdr -> AreaBrightness.of(merged, curve, look.stops)
+                        is Look.Night -> ToneCurve.gamma(NIGHT_GAMMA).let { Brightness(merged, it, suitableGain(merged, it, look.gain, look.mostGain)) }
+                        is Look.Hdr -> AreaBrightness.of(merged, ToneCurve.srgb(), look.stops)
                     }
                     object : PhotoSource.Rows {
                         override val width = merged.width
@@ -126,7 +125,7 @@ class MergedShots : ShotMerge {
         const val CHOICE = 3
 
         /** Cameras do not tell their curve reliably, but all of them are close to this one. */
-        const val USUAL_GAMMA = 2.2f
+        const val NIGHT_GAMMA = 2.2f
 
         fun ImageData.Yuv.picture(): YuvPicture {
             val (y, u, v) = image.planes

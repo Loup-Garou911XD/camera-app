@@ -26,6 +26,19 @@ class ToneCurve(private val points: FloatArray) {
 
     companion object {
         private const val STEPS = 64
+        private const val SRGB_STEPS = 256
+
+        /** What most cameras come close to. Unlike a plain power, it is straight near black. */
+        fun srgb() = ToneCurve(
+            FloatArray(SRGB_STEPS * 2) { i ->
+                val brightness = i / 2 / (SRGB_STEPS - 1f)
+                when {
+                    i % 2 == 1 -> brightness
+                    brightness <= 0.04045f -> brightness / 12.92f
+                    else -> ((brightness + 0.055f) / 1.055f).pow(2.4f)
+                }
+            },
+        )
 
         fun gamma(gamma: Float) = ToneCurve(
             FloatArray(STEPS * 2) { i ->

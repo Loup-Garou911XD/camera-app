@@ -137,4 +137,12 @@ class BrightnessTest {
         val rows = listOf(1f, 2f, 4f, 5f, 8f, 12f, 20f, 28f).map { gain -> row(merged(List(256) { it.toFloat() }), gain).map { it.first } }
         rows.zipWithNext { less, more -> for (i in less.indices) assertTrue("$i: ${less[i]} then ${more[i]}", more[i] >= less[i] - 1) }
     }
+
+    @Test
+    fun `the sRGB curve is right at its known points`() {
+        val curve = ToneCurve.srgb()
+        for ((level, light) in listOf(0f to 0f, 5f to 0.00152f, 10.31f to 0.00313f, 25f to 0.0097f, 128f to 0.2159f, 255f to 1f)) {
+            assertEquals("$level", light, curve.toLinear(level), light * 0.03f + 1e-6f)
+        }
+    }
 }

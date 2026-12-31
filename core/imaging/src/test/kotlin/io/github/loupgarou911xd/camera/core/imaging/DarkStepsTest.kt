@@ -9,7 +9,7 @@ import org.junit.Test
 
 /** The dark parts of a dark shot have only few of the 256 levels, which must not show after brightening. */
 class DarkStepsTest {
-    private val room = Room()
+    private val room = Room(isSrgb = false)
 
     /** The largest jump between neighbouring columns of the wall, in levels beyond the wall's own slope. */
     private fun largestStep(stops: Int, shots: Int, noise: Double): Double = runBlocking {

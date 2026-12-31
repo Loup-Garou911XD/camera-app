@@ -52,7 +52,7 @@ Shots of different brightness in one photo, the phone maker's own HDR, Ultra HDR
 
 1. **Merging** as in night mode: the sharpest of the first three shots is the base, the others are aligned to it, and what moved comes from the base alone.
 2. **Light map:** a small, smooth copy of the picture tells how bright each area is. It follows strong edges, so that a dark wall next to a bright window counts as dark right up to the edge.
-3. **Brightening by area:** dark areas are lifted back to what the automatic exposure would have shown, at most by the stops that the shots were darker. Bright areas keep the exposure of the shots. In between, the change is gradual, and a brighter area never becomes darker than a dark one next to it.
+3. **Brightening by area:** first the whole picture is brightened until its brightest part is almost white, at most by the stops that the shots were darker. Then dark areas are lifted back to what the automatic exposure would have shown, at most by the stops that the shots were darker. Bright areas keep their detail. In between, the change is gradual, and a brighter area never becomes darker than a dark one next to it.
 4. **Colour:** all three colours of a pixel are brightened by the same factor, so hues stay as they are.
 
 If memory runs out, the same fallbacks apply as in night mode.

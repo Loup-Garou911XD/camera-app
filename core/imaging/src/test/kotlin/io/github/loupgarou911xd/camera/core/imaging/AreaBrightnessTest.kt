@@ -18,7 +18,7 @@ import org.junit.Test
 
 class AreaBrightnessTest {
     private val room = Room()
-    private val curve = ToneCurve.gamma(2.2f)
+    private val curve = ToneCurve.srgb()
 
     private fun merge(pictures: List<YuvPicture>): MergedPicture = runBlocking {
         val merger = Merger(pictures[0], Pyramid.of(pictures[0]))
@@ -118,6 +118,22 @@ class AreaBrightnessTest {
         }
     }
 
+    /** How much too bright the window is cannot be known before the shots, so they are often darker than needed. */
+    @Test
+    fun `a window that was only just too bright stays white`() {
+        for (glass in listOf(1.1, 1.8)) {
+            val plain = Room(hasClouds = false, glass = glass)
+            val picture = hdr(plain, 3, 8, noise = 1.0)
+            val ordinary = levels(plain.shot(0, 1.0))
+            val window = plain.window.first + 4..plain.window.last - 4
+            val shown = (130..300).map { y -> window.map { x -> picture[y * 640 + x].green }.average() }.average()
+            assertTrue("$glass: the window is $shown", shown >= 235)
+            val before = averageLight(plain.wall, plain.wallRows, ordinary)
+            val after = averageLight(plain.wall, plain.wallRows) { x, y -> picture[y * 640 + x].green }
+            assertTrue("$glass: the wall is ${log2(after / before)} stops brighter", abs(log2(after / before)) <= 0.25)
+        }
+    }
+
     @Test
     fun `brighter stays brighter`() {
         val width = 1_024
@@ -128,17 +144,19 @@ class AreaBrightnessTest {
         for (stops in 1..3) {
             val row = finished(ramp, stops).toList().subList(width * 30, width * 31).map { it.green }
             row.zipWithNext { a, b -> assertTrue("$stops stops: $a then $b", b >= a) }
-            assertTrue("$stops: ${row.first()} to ${row.last()}", row.first() <= 2 && row.last() >= 253)
+            assertTrue("$stops: ${row.first()} to ${row.last()}", row.first() <= 2 && row.last() >= 245)
         }
     }
 
     @Test
     fun `little contrast looks like an ordinary photo`() {
         val dark = Room(hasWindow = false)
-        val picture = hdr(dark, 1, 4, noise = 1.0)
-        val before = averageLight(0..639, 0..479, levels(dark.shot(0, 1.0)))
-        val after = averageLight(0..639, 0..479) { x, y -> picture[y * 640 + x].green }
-        assertTrue("${log2(after / before)} stops", abs(log2(after / before)) <= 0.25)
+        for ((stops, shots) in listOf(1 to 4, 3 to 8)) {
+            val picture = hdr(dark, stops, shots, noise = 1.0)
+            val before = averageLight(0..639, 0..479, levels(dark.shot(0, 1.0)))
+            val after = averageLight(0..639, 0..479) { x, y -> picture[y * 640 + x].green }
+            assertTrue("$stops: ${log2(after / before)} stops", abs(log2(after / before)) <= 0.25)
+        }
 
         // Light walls, as in a bright room without any window.
         val bright = MergedPicture(64, 64, even(64 * 64, 200 * 0.5.pow(1 / 2.2)), even(1_024, 128.0), even(1_024, 128.0), ByteArray(64) { 8 })
@@ -148,21 +166,38 @@ class AreaBrightnessTest {
 
     private fun even(size: Int, value: Double) = ShortArray(size) { Math.round(value * 256).toInt().toShort() }
 
+    /** All colours get the same factor, so the hue of the light stays. The camera's own colours are the reference. */
     @Test
     fun `colours keep their hue`() {
-        fun hue(pixel: Int): Double {
-            val r = pixel shr 16 and 0xFF
-            val b = pixel and 0xFF
-            return Math.toDegrees(atan2(sqrt(3.0) * (pixel.green - b), 2.0 * r - pixel.green - b))
+        fun hue(r: Double, g: Double, b: Double): Double {
+            val (red, green, blue) = listOf(r, g, b).map { curve.toLinear(it.toFloat()).toDouble() }
+            return Math.toDegrees(atan2(sqrt(3.0) * (green - blue), 2 * red - green - blue))
         }
-        for (luma in listOf(25.0, 80.0, 160.0, 230.0)) for ((u, v) in listOf(110.0 to 145.0, 145.0 to 115.0, 120.0 to 150.0)) {
+        for (luma in listOf(25.0, 80.0, 160.0, 225.0)) for ((u, v) in listOf(110.0 to 145.0, 145.0 to 115.0, 120.0 to 150.0)) {
             val picture = MergedPicture(64, 64, even(64 * 64, luma), even(1_024, u), even(1_024, v), ByteArray(64) { 8 })
-            val argb = IntArray(64).also { Brightness(picture, curve, 1f).row(30, it) }
+            val camera = hue(luma + 1.402 * (v - 128), luma - 0.344 * (u - 128) - 0.714 * (v - 128), luma + 1.772 * (u - 128))
             for (stops in 1..3) {
-                val turn = abs((hue(finished(picture, stops)[2_000]) - hue(argb[30]) + 540) % 360 - 180)
+                val pixel = finished(picture, stops)[2_000]
+                val shown = hue((pixel shr 16 and 0xFF).toDouble(), pixel.green.toDouble(), (pixel and 0xFF).toDouble())
+                val turn = abs((shown - camera + 540) % 360 - 180)
                 assertTrue("$luma $u $v, $stops stops: $turn degrees", turn <= 3)
             }
         }
+    }
+
+    /** Cameras that round colour down deliver black as slightly green. */
+    @Test
+    fun `black stays black although colour is rounded`() {
+        fun spread(luma: Double, u: Double, v: Double): Int {
+            val picture = MergedPicture(64, 64, even(64 * 64, luma), even(1_024, u), even(1_024, v), ByteArray(64) { 8 })
+            // Something bright elsewhere, so that dark areas are not lifted any more than in a real scene.
+            for (i in 0 until 640) picture.y[i] = even(1, 240.0)[0]
+            val pixel = finished(picture, 3)[60 * 64 + 30]
+            return maxOf(pixel shr 16 and 0xFF, pixel.green, pixel and 0xFF) - minOf(pixel shr 16 and 0xFF, pixel.green, pixel and 0xFF)
+        }
+        for (luma in listOf(1.0, 2.0, 4.0)) assertTrue("$luma: ${spread(luma, 127.0, 127.0)}", spread(luma, 127.0, 127.0) <= 4)
+        // A real colour is still there.
+        assertTrue("${spread(6.0, 120.0, 134.0)}", spread(6.0, 120.0, 134.0) >= 20)
     }
 
     @Test

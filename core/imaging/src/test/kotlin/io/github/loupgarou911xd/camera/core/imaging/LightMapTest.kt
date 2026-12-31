@@ -11,7 +11,7 @@ class LightMapTest {
 
     private fun map(stops: Int) = runBlocking {
         val shot = room.shot(stops, noise = 0.0)
-        LightMap.of(Merger(shot, Pyramid.of(shot)).finish(), ToneCurve.gamma(2.2f))
+        LightMap.of(Merger(shot, Pyramid.of(shot)).finish(), ToneCurve.srgb())
     }
 
     @Test
