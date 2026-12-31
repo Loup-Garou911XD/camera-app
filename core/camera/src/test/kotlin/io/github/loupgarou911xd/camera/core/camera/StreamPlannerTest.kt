@@ -157,6 +157,25 @@ class StreamPlannerTest {
     }
 
     @Test
+    fun `the focal length in pixels is right for pictures cut at the sides`() {
+        // 4000 x 2250 pixels cover this sensor, so 3000 x 2250 have the same scale.
+        val wide = testLens(focalLengthMm = 5f).copy(sensorWidthMm = 8f, sensorHeightMm = 4.5f)
+        assertEquals(2_500f, wide.focalPixels(PixelSize(4000, 2250)), 0.01f)
+        assertEquals(2_500f, wide.focalPixels(PixelSize(3000, 2250)), 0.01f)
+        assertEquals(2_500f, wide.focalPixels(PixelSize(2250, 2250)), 0.01f)
+        assertEquals("Upright", 2_500f, wide.focalPixels(PixelSize(2250, 3000)), 0.01f)
+        assertEquals("Square from 4:3", 2_500f, testLens().focalPixels(PixelSize(3000, 3000)), 0.01f)
+    }
+
+    @Test
+    fun `a turn needs a known angle of view`() {
+        val lens = testLens()
+        assertEquals(false, lens.copy(focalLengthMm = 0f).canTurn)
+        assertEquals(false, lens.copy(sensorWidthMm = 0f).canTurn)
+        assertEquals(false, lens.copy(sensorHeightMm = 0f).canTurn)
+    }
+
+    @Test
     fun `a turn needs uncompressed photos, whatever the format`() {
         for (format in StillFormat.entries) {
             val plans = plans(testLens(), CaptureMode.PANORAMA, format, raw = RawChoice.WITH_PHOTO)

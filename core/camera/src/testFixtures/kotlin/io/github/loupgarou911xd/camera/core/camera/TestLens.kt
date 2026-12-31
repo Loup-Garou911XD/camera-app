@@ -33,6 +33,7 @@ fun testLens(
     physicalIds = emptySet(),
     focalLengthMm = focalLengthMm,
     sensorWidthMm = 8f,
+    sensorHeightMm = 6f,
     sensorOrientation = 90,
     jpegSizes = jpegSizes,
     yuvSizes = yuvSizes,

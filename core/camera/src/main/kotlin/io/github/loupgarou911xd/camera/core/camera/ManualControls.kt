@@ -24,7 +24,10 @@ data class ManualControls(
     /** 0 is as far away as possible; larger values are closer. */
     val focusDioptres: Float? = null,
     val whiteBalance: WhiteBalance = WhiteBalance.Auto,
-    /** Holds automatic exposure and white balance where they are. Values set above still count. */
+    /**
+     * Holds automatic exposure, white balance and focus where they are, until it is taken off. Values set above
+     * still count. Let them come to rest first, see [CameraEngine.settle].
+     */
     val lock: Boolean = false,
 ) {
     val holdsWhiteBalance get() = whiteBalance == WhiteBalance.Locked || lock && whiteBalance == WhiteBalance.Auto

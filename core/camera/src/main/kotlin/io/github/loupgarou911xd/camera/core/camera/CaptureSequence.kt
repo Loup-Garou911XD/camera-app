@@ -5,12 +5,14 @@ import android.hardware.camera2.CaptureResult
 
 /**
  * Decides, one preview frame at a time, what must happen before a photo is taken: first focus,
- * then a flash measurement if the flash will fire. Create a new one for each photo.
+ * then a flash measurement if the flash will fire. Create a new one for each photo. With [isFocusHeld], the
+ * preview has been told to lock focus already, and telling it again could start another search.
  */
 class CaptureSequence(
     flash: FlashMode,
     canFocus: Boolean,
     manual: ManualControls = ManualControls(),
+    isFocusHeld: Boolean = false,
 ) {
     private val waitsForLens = manual.focusDioptres != null
 
@@ -20,7 +22,7 @@ class CaptureSequence(
 
     enum class Action { LOCK_FOCUS, PRECAPTURE, WAIT, SHOOT }
 
-    private var focusing = false
+    private var focusing = isFocusHeld
     private var focused = !this.canFocus
     private var measuring = false
     private var sawMeasurement = false

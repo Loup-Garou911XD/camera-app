@@ -97,6 +97,18 @@ class CaptureSequenceTest {
     }
 
     @Test
+    fun `held focus is waited for but never started again`() {
+        for (end in listOf(locked, gaveUp)) {
+            val sequence = CaptureSequence(FlashMode.OFF, canFocus = true, ManualControls(lock = true), isFocusHeld = true)
+            // These frames are from before focus was held.
+            for (early in listOf(passive, searching, CaptureResult.CONTROL_AF_STATE_INACTIVE)) {
+                assertEquals(Action.WAIT, sequence.next(early, converged, 0))
+            }
+            assertEquals(Action.SHOOT, sequence.next(end, converged, 100))
+        }
+    }
+
+    @Test
     fun `missing states count as ready`() {
         assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, null to null))
     }

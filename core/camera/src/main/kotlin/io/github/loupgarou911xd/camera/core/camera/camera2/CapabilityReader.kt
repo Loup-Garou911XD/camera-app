@@ -70,6 +70,7 @@ class CapabilityReader(private val manager: CameraManager) {
             physicalIds = info.physicalCameraIds,
             focalLengthMm = info[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.firstOrNull() ?: 0f,
             sensorWidthMm = info[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]?.width ?: 0f,
+            sensorHeightMm = info[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]?.height ?: 0f,
             sensorOrientation = info[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0,
             jpegSizes = jpegSizes,
             yuvSizes = streams.getOutputSizes(ImageFormat.YUV_420_888).toPixelSizes(),

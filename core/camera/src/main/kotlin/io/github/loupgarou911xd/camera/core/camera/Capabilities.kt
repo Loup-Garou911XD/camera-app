@@ -32,6 +32,7 @@ data class LensCapabilities(
     val physicalIds: Set<String>,
     val focalLengthMm: Float,
     val sensorWidthMm: Float,
+    val sensorHeightMm: Float,
     val sensorOrientation: Int,
     val jpegSizes: List<PixelSize>,
     val yuvSizes: List<PixelSize>,
@@ -81,7 +82,10 @@ data class LensCapabilities(
         get() = largestUncompressed(LEAST_FOR_TURN)
 
     /** All photos of a turn need the same exposure, set by hand or held by the camera. */
-    val canTurn get() = facing == Facing.BACK && turnSize != null && (manualSensor || canLockExposure)
+    val canTurn get() = facing == Facing.BACK && turnSize != null && (manualSensor || canLockExposure) && knowsAngle
+
+    /** Some cameras report 0 for what they do not know. */
+    private val knowsAngle get() = focalLengthMm > 0 && sensorWidthMm > 0 && sensorHeightMm > 0
 
     private fun largestUncompressed(least: Long) =
         (yuvSizes + slowYuvSizes).filter { it.width.toLong() * it.height in least..MOST_TO_MERGE }
@@ -100,8 +104,13 @@ data class LensCapabilities(
 }
 
 /**
- * The focal length without zoom, measured in pixels of a photo of this [size]. Photos of another shape than the
- * sensor's, such as 16:9, use its whole width and are only cut off above and below. So the width alone tells the scale.
+ * The focal length without zoom, measured in pixels of a photo of this [size]. A photo of another shape than the
+ * sensor's is cut off either above and below or at the sides, and covers the other side of the sensor fully. That
+ * side has more pixels to the millimetre than the cut one seems to have. Only for lenses that know their optics, as
+ * all with [LensCapabilities.canTurn] do.
  */
-fun LensCapabilities.focalPixels(size: PixelSize): Float =
-    focalLengthMm / sensorWidthMm * maxOf(size.width, size.height)
+fun LensCapabilities.focalPixels(size: PixelSize): Float {
+    val long = maxOf(size.width, size.height) / maxOf(sensorWidthMm, sensorHeightMm)
+    val short = minOf(size.width, size.height) / minOf(sensorWidthMm, sensorHeightMm)
+    return focalLengthMm * maxOf(long, short)
+}
