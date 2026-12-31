@@ -126,10 +126,11 @@ class MergedShots : ShotMerge {
 
         /** Cameras do not tell their curve reliably, but all of them are close to this one. */
         const val NIGHT_GAMMA = 2.2f
-
-        fun ImageData.Yuv.picture(): YuvPicture {
-            val (y, u, v) = image.planes
-            return YuvPicture(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
-        }
     }
+}
+
+/** The same picture, readable until the frame is closed. */
+internal fun ImageData.Yuv.picture(): YuvPicture {
+    val (y, u, v) = image.planes
+    return YuvPicture(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
 }
