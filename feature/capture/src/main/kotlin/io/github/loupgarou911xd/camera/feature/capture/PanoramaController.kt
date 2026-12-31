@@ -91,22 +91,27 @@ class PanoramaController internal constructor(
     suspend fun run() {
         shown.value = Shown(isRunning = true)
         try {
-            if (!takeTurn()) context.shoot()
+            val turn = newTurn()
+            this.turn = turn
+            if (turn != null && turn.take()) return
+            // It says itself if it fails.
+            if (context.shoot()) (if (turn != null) turn.whyNone else R.string.panorama_not_started)?.let(::tell)
         } finally {
             turn = null
             shown.value = Shown()
         }
     }
 
-    private suspend fun takeTurn(): Boolean {
-        val lens = context.camera.lens ?: return false
-        val size = lens.turnSize ?: return false
-        val turning = context.host.turning ?: return false
-        if (!context.engine.uncompressed.value) return false
-        val turn = Turn(lens, LensView(lens.focalPixels(size), size.width, size.height), turning)
-        this.turn = turn
-        return turn.take()
+    /** Null if the camera or the phone cannot do it now. */
+    private fun newTurn(): Turn? {
+        val lens = context.camera.lens ?: return null
+        val size = lens.turnSize ?: return null
+        val turning = context.host.turning ?: return null
+        if (!context.engine.uncompressed.value) return null
+        return Turn(lens, LensView(lens.focalPixels(size), size.width, size.height), turning)
     }
+
+    private fun tell(@StringRes note: Int) = context.report(CaptureMessage.Note(note))
 
     /** Null if the camera cannot be held at what it uses now. */
     private fun fixed(readings: CameraReadings, lens: LensCapabilities): ManualControls? {
@@ -178,7 +183,11 @@ class PanoramaController internal constructor(
 
         private var joining: Joining? = null
         private var joined = 0
+        private var isHalved = false
         private var takesMore = true
+
+        /** Why there was not even one photo, if the user should know. */
+        val whyNone get() = if (note == R.string.panorama_interrupted) R.string.panorama_not_started else note
 
         fun end(@StringRes note: Int? = null) {
             if (ending.complete(Unit)) this.note = note
@@ -234,7 +243,11 @@ class PanoramaController internal constructor(
             } catch (_: EngineException) {
                 return false
             }
-            val fixed = fixed(readings, lens) ?: return false
+            val fixed = fixed(readings, lens)
+            if (fixed == null) {
+                end(R.string.panorama_not_started)
+                return false
+            }
             if (ending.isCompleted) return false
             joining = join.begin(view)
             shutterNs = fixed.exposure?.shutterNs ?: readings.shutterNs ?: USUAL_SHUTTER_NS
@@ -255,6 +268,8 @@ class PanoramaController internal constructor(
             motion.add(turned)
             val request = request
             if (request == null || ending.isCompleted) return
+            // Nothing can be sized for a phone that looks almost straight up or down.
+            if (guide == null && abs(turned.attitude.pitch) > STEEPEST) return end(R.string.panorama_too_steep)
             val guide = guide ?: guideFor(turned.attitude).also { guide = it }
             val advice = guide.on(turned.attitude, turned.timeNs)
             shown.update { it.copy(advice = advice) }
@@ -290,8 +305,7 @@ class PanoramaController internal constructor(
             val photo = frame
             if (photo == null) {
                 room.release()
-                // Without any photo, an ordinary one is tried, which tells what is wrong.
-                return end(R.string.panorama_interrupted.takeIf { description != null })
+                return end(R.string.panorama_interrupted)
             }
             val started = photo.startedNs?.takeIf { lens.hasSensorClock }
             val attitude = started?.let { motion.at(it + (photo.exposureNs ?: shutterNs) / 2) } ?: askedAt?.attitude
@@ -333,8 +347,15 @@ class PanoramaController internal constructor(
             val joining = joining ?: return false
             try {
                 if (joining.add(shot.frame, shot.attitude)) return true
-                // Beyond 180 degrees nothing fits, which is as it should be.
-                end(R.string.panorama_does_not_fit.takeIf { joining.degrees < NEARLY_ALL })
+                end(
+                    when {
+                        // Only the pitch can be wrong with the first one.
+                        joined == 0 -> R.string.panorama_too_steep
+                        // Beyond 180 degrees nothing fits, which is as it should be.
+                        joining.degrees >= NEARLY_ALL -> null
+                        else -> R.string.panorama_does_not_fit
+                    },
+                )
                 return false
             } catch (_: OutOfMemoryError) {
                 if (joined > 1) {
@@ -345,20 +366,27 @@ class PanoramaController internal constructor(
             return fitsHalved(shot)
         }
 
-        /** Begins again at half the size, as long as all photos are still there. */
+        /** Begins again at half the size, once, as long as all photos are still there. */
         private suspend fun fitsHalved(shot: Shot): Boolean {
             joining?.discard()
             joining = null
+            if (isHalved) return lackMemory()
+            isHalved = true
             try {
                 val halved = join.begin(view.halved()).also { joining = it }
                 val before = first?.takeIf { it !== shot }
                 if ((before == null || halved.add(before.frame, before.attitude)) && halved.add(shot.frame, shot.attitude)) return true
-                end(R.string.panorama_does_not_fit)
+                end(if (joined == 0) R.string.panorama_too_steep else R.string.panorama_does_not_fit)
             } catch (_: OutOfMemoryError) {
-                // Even if it has ended already, this is why the photo is no panorama.
-                end()
-                note = R.string.panorama_no_memory
+                return lackMemory()
             }
+            return false
+        }
+
+        private fun lackMemory(): Boolean {
+            end()
+            // Even if it had ended already, this is why the photo is no panorama.
+            note = R.string.panorama_no_memory
             return false
         }
 
@@ -374,7 +402,7 @@ class PanoramaController internal constructor(
                 first = null
                 save(job.copy(metadata = metadata, tilt = tilt))
             }
-            note?.let { context.report(CaptureMessage.Note(it)) }
+            note?.let(::tell)
             return true
         }
     }
@@ -390,6 +418,9 @@ class PanoramaController internal constructor(
 
         /** For cameras that do not tell theirs. */
         const val USUAL_SHUTTER_NS = 16_666_667L
+
+        /** In degrees up or down. A photo that looks further away from the horizon cannot be joined. */
+        const val STEEPEST = 45f
 
         /** In degrees. */
         const val NEARLY_ALL = 175f

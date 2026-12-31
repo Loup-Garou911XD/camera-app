@@ -491,8 +491,12 @@ class PanoramaControllerTest {
             runCurrent()
             assertEquals("$refused", refused, join.begun.single().yaws.size)
             assertEquals("$refused", refused > 1, alone.context.saved.single().isPanorama())
-            val message = CaptureMessage.Note(R.string.panorama_does_not_fit).takeIf { covers < 170 }
-            assertEquals("A full panorama is no failure", listOfNotNull(message), alone.context.messages)
+            val message = when {
+                refused == 0 -> R.string.panorama_too_steep
+                covers < 170 -> R.string.panorama_does_not_fit
+                else -> null
+            }
+            assertEquals("$refused at $covers", listOfNotNull(message).map { CaptureMessage.Note(it) }, alone.context.messages)
             alone.assertClean()
         }
     }
@@ -524,6 +528,8 @@ class PanoramaControllerTest {
         alone.assertClean()
     }
 
+    private val notStarted = CaptureMessage.Note(R.string.panorama_not_started)
+
     @Test
     fun `without a first photo an ordinary one is tried`() = runTest {
         failsAt = 0
@@ -532,8 +538,16 @@ class PanoramaControllerTest {
         assertEquals(1, alone.context.shots.size)
         assertEquals("As it was before", null, alone.context.holds.last())
         assertEquals(0, alone.context.saved.size)
-        assertEquals(emptyList<CaptureMessage>(), alone.context.messages)
+        assertEquals(listOf(notStarted), alone.context.messages)
         alone.assertClean()
+
+        // What the ordinary photo says about its own failure is enough.
+        asked.clear()
+        val broken = pressed()
+        broken.context.onShoot = { false }
+        turn(5f)
+        assertEquals(1, broken.context.shots.size)
+        assertEquals(emptyList<CaptureMessage>(), broken.context.messages)
     }
 
     @Test
@@ -546,6 +560,7 @@ class PanoramaControllerTest {
         alone.job = backgroundScope.launch { alone.panorama.run() }
         runCurrent()
         assertEquals(1, alone.context.shots.size)
+        assertEquals(listOf(notStarted), alone.context.messages)
         alone.assertClean()
 
         // The sensors say nothing.
@@ -553,6 +568,7 @@ class PanoramaControllerTest {
         advanceTimeBy(3_000)
         runCurrent()
         assertEquals(1, silent.context.shots.size)
+        assertEquals(listOf(notStarted), silent.context.messages)
         silent.assertClean()
 
         // The camera does not tell its exposure and cannot hold it either.
@@ -562,8 +578,35 @@ class PanoramaControllerTest {
         unsure.job = backgroundScope.launch { unsure.panorama.run() }
         turn(1f)
         assertEquals(1, unsure.context.shots.size)
+        assertEquals(listOf(notStarted), unsure.context.messages)
         assertEquals(0, asked.size)
         unsure.assertClean()
+    }
+
+    @Test
+    fun `looking up or down too steeply gives an ordinary photo that says why`() = runTest {
+        val long = lens.copy(focalLengthMm = 40f)
+        for ((used, pitch) in listOf(long to -90f, long to 90f, lens to 50f, lens to -50f, lens to 44f)) {
+            asked.clear()
+            join.begun.clear()
+            val alone = pressed(used)
+            repeat(20) {
+                move(Attitude.of(yaw, pitch, 0f))
+                advanceTimeBy(20)
+            }
+            runCurrent()
+            assertEquals("$pitch", pitch == 44f, alone.isRunning)
+            if (pitch == 44f) {
+                alone.panorama.stop()
+                advanceTimeBy(500)
+                runCurrent()
+                assertEquals(1, alone.context.saved.size)
+            } else {
+                assertEquals("$pitch", 1, alone.context.shots.size)
+                assertEquals("$pitch", listOf(CaptureMessage.Note(R.string.panorama_too_steep)), alone.context.messages)
+            }
+            alone.assertClean()
+        }
     }
 
     @Test
@@ -608,6 +651,17 @@ class PanoramaControllerTest {
             assertEquals(listOf(CaptureMessage.Note(R.string.panorama_no_memory)), alone.context.messages)
             alone.assertClean()
         }
+    }
+
+    @Test
+    fun `the same half size is not tried twice`() = runTest {
+        join.lacksMemory = { it.yaws.size == if (it.view.width == 4_000) 0 else 1 }
+        val alone = pressed()
+        turn(60f)
+        assertEquals(2, join.begun.size)
+        assertFalse(alone.context.saved.single().isPanorama())
+        assertEquals(listOf(CaptureMessage.Note(R.string.panorama_no_memory)), alone.context.messages)
+        alone.assertClean()
     }
 
     @Test
@@ -738,6 +792,41 @@ class PanoramaControllerTest {
             saver.jobs.single().source!!.close()
             assertEquals(0, open)
         }
+    }
+
+    @Test
+    fun `a turn that ends late leaves the next screen's controls alone`() = runTest {
+        photoMs = 600
+        val engine = engineFor()
+        val old = screen(engine)
+        old.onShutter()
+        turn(22f)
+        assertEquals("One is on its way", 2, asked.size)
+        // Android starts the new screen before it stops the old one.
+        val next = CaptureViewModel(
+            engine, FakeSaver(), FakeVideoSaver(), settings, FakeLocation(), { true }, FakeEncoder, host, shotJoin = FakeJoin(),
+        )
+        next.startIn(CaptureMode.PRO)
+        next.onStart()
+        runCurrent()
+        assertEquals("Not those of the turn", ManualControls(), engine.controls.manual)
+        val own = ManualControls(ManualExposure(800, 10_000_000), 2f)
+        next.context.setControls { copy(zoom = 3f, manual = own) }
+        old.onStop()
+        turn(0f, ms = 1_500)
+        assertFalse(old.panorama.isRunning)
+        assertEquals(1, saver.jobs.size)
+        assertEquals(CaptureControls(zoom = 3f, manual = own), engine.controls)
+        assertEquals(EngineState.Previewing, engine.state.value)
+
+        // And back again, where nothing of the turn may be left.
+        old.onStart()
+        next.onStop()
+        turn(0f, ms = 100)
+        assertEquals(CaptureControls(), engine.controls)
+        next.onStart()
+        turn(0f, ms = 100)
+        assertEquals(CaptureControls(zoom = 3f, manual = own), engine.controls)
     }
 
     @Test

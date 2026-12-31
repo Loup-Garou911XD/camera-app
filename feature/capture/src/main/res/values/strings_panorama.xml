@@ -4,4 +4,6 @@
     <string name="panorama_does_not_fit">A photo did not fit the ones before, so the panorama ends early.</string>
     <string name="panorama_interrupted">The panorama could not go on, so it ends early.</string>
     <string name="panorama_no_memory">There was not enough memory for a panorama, so only the first photo was saved.</string>
+    <string name="panorama_too_steep">Hold the phone more upright for a panorama. An ordinary photo was taken.</string>
+    <string name="panorama_not_started">The panorama could not start, so an ordinary photo was taken.</string>
 </resources>
