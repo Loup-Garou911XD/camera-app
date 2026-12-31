@@ -34,18 +34,21 @@ class AreaBrightness private constructor(
         map.row(y, area)
         for (x in 0 until width) {
             val c = colour + minOf(x / 2, half - 1)
-            val luma = calm((merged.y[start + x].toInt() and 0xFFFF).toFloat(), area[x])
+            // The map never rises above white, so this is not negative.
+            val at = minOf(-area[x] * PER_STOP, STEPS - 1f)
+            val step = at.toInt()
+            val part = at - step
+            val around = level[step] + (level[step + 1] - level[step]) * part
+            val wanted = factor[step] + (factor[step + 1] - factor[step]) * part
+            val luma = calm((merged.y[start + x].toInt() and 0xFFFF).toFloat(), around).toInt()
             val u = (merged.u[c].toInt() and 0xFFFF) - MIDDLE
             val v = (merged.v[c].toInt() and 0xFFFF) - MIDDLE
-            val r = light(luma + v * 1.402f)
-            val g = light(luma - u * 0.344f - v * 0.714f)
-            val b = light(luma + u * 1.772f)
-            val at = (-area[x] * PER_STOP).coerceIn(0f, STEPS - 1f)
-            val step = at.toInt()
-            val wanted = factor[step] + (factor[step + 1] - factor[step]) * (at - step)
+            val r = light(luma + (v * 359 shr 8))
+            val g = light(luma - (u * 88 + v * 183 shr 8))
+            val b = light(luma + (u * 454 shr 8))
             // A small lamp in a dark area must not lose its colour.
-            val strongest = maxOf(r, g, b)
-            val by = if (strongest * wanted > 1) 1 / strongest else wanted
+            val strongest = maxOf(r, maxOf(g, b))
+            val by = (if (strongest * wanted > 1) 1 / strongest else wanted) * LIGHT
             argb[x] = (0xFF shl 24) or (shown(r * by) shl 16) or (shown(g * by) shl 8) or shown(b * by)
         }
     }
@@ -54,20 +57,17 @@ class AreaBrightness private constructor(
      * Cameras round to whole levels, which would show as steps once a dark wall is brightened. So a pixel that
      * differs from its smooth surroundings by no more than rounding explains takes their brightness.
      */
-    private fun calm(luma: Float, area: Float): Float {
-        val around = levelOf(area)
-        val apart = abs(luma - around) / 256
-        val own = ((apart - LightMap.ROUNDED) * LightMap.PER_CLEAR).coerceIn(0f, 1f)
-        return around + (luma - around) * own
+    private fun calm(luma: Float, around: Float): Float {
+        val apart = luma - around
+        val levels = abs(apart) / 256
+        return when {
+            levels >= LightMap.CLEAR -> luma
+            levels <= LightMap.ROUNDED -> around
+            else -> around + apart * (levels - LightMap.ROUNDED) * LightMap.PER_CLEAR
+        }
     }
 
-    /** The brightness, in 1/256 levels, that lies [stops] below white. */
-    private fun levelOf(stops: Float): Float {
-        val at = (-stops * PER_STOP).coerceIn(0f, STEPS - 1f)
-        val step = at.toInt()
-        return level[step] + (level[step + 1] - level[step]) * (at - step)
-    }
-
+    /** The brightness, in 1/256 levels, of an area so many stops below white. */
     private val level = FloatArray(STEPS + 1) { i ->
         // The table falls, so the first entry that is dark enough is the one.
         val wanted = -i.toFloat() / PER_STOP
@@ -83,9 +83,9 @@ class AreaBrightness private constructor(
     }
 
     /** [level] is in 1/256 levels. */
-    private fun light(level: Float) = toLight[(level * (VERY_FINE / 65_536f)).toInt().coerceIn(0, VERY_FINE - 1)]
+    private fun light(level: Int) = toLight[(level shr 2).coerceIn(0, VERY_FINE - 1)]
 
-    private fun shown(light: Float) = SHOWN[(light * LIGHT).toInt().coerceIn(0, LIGHT)].toInt() and 0xFF
+    private fun shown(light: Float) = SHOWN[minOf(light.toInt(), LIGHT)].toInt() and 0xFF
 
     companion object {
         private const val FINE = 4_096

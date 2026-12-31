@@ -20,6 +20,8 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** [leftTilted] is true if the photo should have been straightened but there was not enough memory. */
@@ -95,12 +97,16 @@ class AndroidImageEncoder(
         is PhotoSource.Made -> rowsToBitmap(source.make())
     }
 
-    private fun rowsToBitmap(rows: PhotoSource.Rows): Bitmap {
+    /** Works on a few rows for each core at a time, which needs hardly any memory. */
+    private suspend fun rowsToBitmap(rows: PhotoSource.Rows): Bitmap {
         val bitmap = Bitmap.createBitmap(rows.width, rows.height, Bitmap.Config.ARGB_8888)
-        val pixels = IntArray(rows.width)
-        for (y in 0 until rows.height) {
-            rows.row(y, pixels)
-            bitmap.setPixels(pixels, 0, rows.width, 0, y, rows.width, 1)
+        val lines = Array(Runtime.getRuntime().availableProcessors() * ROWS_PER_CORE) { IntArray(rows.width) }
+        for (first in 0 until rows.height step lines.size) {
+            val count = minOf(lines.size, rows.height - first)
+            coroutineScope {
+                for (i in 0 until count) launch(Dispatchers.Default) { rows.row(first + i, lines[i]) }
+            }
+            for (i in 0 until count) bitmap.setPixels(lines[i], 0, rows.width, 0, first + i, rows.width, 1)
         }
         return bitmap
     }
@@ -251,6 +257,7 @@ class AndroidImageEncoder(
     }
 
     private companion object {
+        const val ROWS_PER_CORE = 4
         val HEIC_ENCODERS = setOf("image/vnd.android.heic", "video/hevc")
         const val HEIC_TIMEOUT_MS = 10_000L
         val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT)

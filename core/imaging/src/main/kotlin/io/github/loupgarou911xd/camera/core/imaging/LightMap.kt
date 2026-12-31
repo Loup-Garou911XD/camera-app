@@ -52,7 +52,12 @@ class LightMap private constructor(
             val near = around[l] + (around[l + 1] - around[l]) * f
             // Cameras round to whole levels, so a difference from the surroundings that rounding explains does not count.
             val apart = stops[brightness] - near
-            val own = near + apart * ((abs(apart) * levelsPerStop[brightness] - ROUNDED) * PER_CLEAR).coerceIn(0f, 1f)
+            val levels = abs(apart) * levelsPerStop[brightness]
+            val own = when {
+                levels >= CLEAR -> stops[brightness]
+                levels <= ROUNDED -> near
+                else -> near + apart * (levels - ROUNDED) * PER_CLEAR
+            }
             into[x] = minOf((slope[l] + (slope[l + 1] - slope[l]) * f) * own + start[l] + (start[l + 1] - start[l]) * f, 0f)
         }
     }
