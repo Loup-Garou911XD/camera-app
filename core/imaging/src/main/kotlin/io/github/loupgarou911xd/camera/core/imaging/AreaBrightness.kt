@@ -16,7 +16,7 @@ class AreaBrightness private constructor(
     private val map: LightMap,
 ) : Finish {
     private val gain = (1 shl stops).toFloat()
-    private val toLight = FloatArray(FINE) { curve.toLinear(it / 16f) }
+    private val toLight = FloatArray(VERY_FINE) { curve.toLinear(it * 256f / VERY_FINE) }
     private val below = LightMap.stopsBelowWhite(curve)
 
     /** The factor for an area, by how many stops it lies below white. */
@@ -44,7 +44,8 @@ class AreaBrightness private constructor(
             val step = at.toInt()
             val wanted = factor[step] + (factor[step + 1] - factor[step]) * (at - step)
             // A small lamp in a dark area must not lose its colour.
-            val by = minOf(wanted, 1 / maxOf(r, g, b, SMALLEST))
+            val strongest = maxOf(r, g, b)
+            val by = if (strongest * wanted > 1) 1 / strongest else wanted
             argb[x] = (0xFF shl 24) or (shown(r * by) shl 16) or (shown(g * by) shl 8) or shown(b * by)
         }
     }
@@ -56,7 +57,7 @@ class AreaBrightness private constructor(
     private fun calm(luma: Float, area: Float): Float {
         val around = levelOf(area)
         val apart = abs(luma - around) / 256
-        val own = ((apart - LightMap.ROUNDED) / (LightMap.CLEAR - LightMap.ROUNDED)).coerceIn(0f, 1f)
+        val own = ((apart - LightMap.ROUNDED) * LightMap.PER_CLEAR).coerceIn(0f, 1f)
         return around + (luma - around) * own
     }
 
@@ -81,21 +82,18 @@ class AreaBrightness private constructor(
         (under + (low - under) * share) * 16
     }
 
-    private fun light(level: Float): Float {
-        val at = (level / 16).coerceIn(0f, FINE - 1.001f)
-        val step = at.toInt()
-        return toLight[step] + (toLight[step + 1] - toLight[step]) * (at - step)
-    }
+    /** [level] is in 1/256 levels. */
+    private fun light(level: Float) = toLight[(level * (VERY_FINE / 65_536f)).toInt().coerceIn(0, VERY_FINE - 1)]
 
     private fun shown(light: Float) = SHOWN[(light * LIGHT).toInt().coerceIn(0, LIGHT)].toInt() and 0xFF
 
     companion object {
         private const val FINE = 4_096
+        private const val VERY_FINE = 16_384
         private const val LIGHT = 65_535
         private const val MIDDLE = 128 * 256
         private const val PER_STOP = 64
         private const val STEPS = 13 * PER_STOP
-        private const val SMALLEST = 1e-6f
 
         /** How bright dark areas may become, so that room is left for the bright ones. */
         private const val CEILING = 0.35f

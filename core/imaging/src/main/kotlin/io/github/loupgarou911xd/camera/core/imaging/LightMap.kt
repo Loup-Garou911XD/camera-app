@@ -26,36 +26,47 @@ class LightMap private constructor(
     /** The light around ([x], [y]), from 0 to 1. */
     fun at(x: Int, y: Int): Float = FloatArray(merged.width).also { row(y, it) }[x].let { maxOf(2f.pow(it) - BLACK, 0f) }
 
+    /** Which cells each column of the picture lies between, and how close it is to the right one. */
+    private val left = IntArray(merged.width) { fromLeft(it).toInt() }
+    private val share = FloatArray(merged.width) { fromLeft(it) - left[it] }
+
+    private fun fromLeft(x: Int) = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, columns - 1f)
+
+    /** One divided by how many stops one more level of brightness is. In the dark, that is a lot. */
+    private val levelsPerStop = FloatArray(stops.size) { i ->
+        val low = minOf(i, stops.size - 1 - LEVEL)
+        1 / (stops[low + LEVEL] - stops[low])
+    }
+
     /** Fills [into] with the light around each pixel of row [y] in stops below white. */
     internal fun row(y: Int, into: FloatArray) {
         val fromTop = ((y + 0.5f) / cell - 0.5f).coerceIn(0f, rows - 1f)
-        val top = fromTop.toInt()
-        val bottom = minOf(top + 1, rows - 1)
-        val fy = fromTop - top
+        val around = between(around, fromTop)
+        val slope = between(slope, fromTop)
+        val start = between(start, fromTop)
+        val first = y * merged.width
         for (x in 0 until merged.width) {
-            val fromLeft = ((x + 0.5f) / cell - 0.5f).coerceIn(0f, columns - 1f)
-            val left = fromLeft.toInt()
-            val right = minOf(left + 1, columns - 1)
-            val fx = fromLeft - left
-            fun between(values: FloatArray): Float {
-                val above = values[top * columns + left] * (1 - fx) + values[top * columns + right] * fx
-                val below = values[bottom * columns + left] * (1 - fx) + values[bottom * columns + right] * fx
-                return above * (1 - fy) + below * fy
-            }
-            val own = calm((merged.y[y * merged.width + x].toInt() and 0xFFFF) shr 4, between(around))
-            into[x] = minOf(between(slope) * own + between(start), 0f)
+            val l = left[x]
+            val f = share[x]
+            val brightness = (merged.y[first + x].toInt() and 0xFFFF) shr 4
+            val near = around[l] + (around[l + 1] - around[l]) * f
+            // Cameras round to whole levels, so a difference from the surroundings that rounding explains does not count.
+            val apart = stops[brightness] - near
+            val own = near + apart * ((abs(apart) * levelsPerStop[brightness] - ROUNDED) * PER_CLEAR).coerceIn(0f, 1f)
+            into[x] = minOf((slope[l] + (slope[l + 1] - slope[l]) * f) * own + start[l] + (start[l + 1] - start[l]) * f, 0f)
         }
     }
 
-    /**
-     * The stops at a [brightness] in 4,096 steps. Cameras round to whole levels, and in the dark one level is a
-     * large step, so a difference from the surroundings that rounding explains does not count.
-     */
-    private fun calm(brightness: Int, around: Float): Float {
-        val own = stops[brightness]
-        val low = brightness.coerceAtMost(stops.size - 1 - LEVEL)
-        val apart = abs(own - around) / (stops[low + LEVEL] - stops[low])
-        return around + (own - around) * ((apart - ROUNDED) / (CLEAR - ROUNDED)).coerceIn(0f, 1f)
+    /** One row of cells between two others, with its last value twice. */
+    private fun between(values: FloatArray, fromTop: Float): FloatArray {
+        val top = fromTop.toInt()
+        val above = top * columns
+        val below = minOf(top + 1, rows - 1) * columns
+        val share = fromTop - top
+        return FloatArray(columns + 1) { i ->
+            val column = minOf(i, columns - 1)
+            values[above + column] * (1 - share) + values[below + column] * share
+        }
     }
 
     companion object {
@@ -65,6 +76,7 @@ class LightMap private constructor(
         /** In levels. Up to the first a difference is rounding, from the second on it is part of the picture. */
         internal const val ROUNDED = 0.6f
         internal const val CLEAR = 1.2f
+        internal const val PER_CLEAR = 1 / (CLEAR - ROUNDED)
 
         /** The small copy is about this wide. */
         private const val SMALL = 512
