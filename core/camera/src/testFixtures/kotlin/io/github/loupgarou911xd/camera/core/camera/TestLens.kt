@@ -60,4 +60,6 @@ fun testLens(
     canSetTemperature = true,
     raw = true,
     rawSize = PixelSize(4032, 3024),
+    canLockExposure = true,
+    hasSensorClock = true,
 )

@@ -209,6 +209,8 @@ class CaptureViewModel @Inject constructor(
                 CaptureMode.SCAN -> canScan
                 CaptureMode.PHOTO -> true
                 CaptureMode.PRO -> canUsePro
+                // Not finished yet.
+                CaptureMode.PANORAMA -> false
                 CaptureMode.VIDEO -> canRecord
             }.let { if (it) mode else CaptureMode.PHOTO }
 
@@ -254,7 +256,7 @@ class CaptureViewModel @Inject constructor(
             val mode = local.usedMode
             val isReady = local.isOpen && engine == EngineState.Previewing && when (mode) {
                 CaptureMode.SCAN -> false
-                CaptureMode.PHOTO, CaptureMode.PRO -> !busy
+                CaptureMode.PHOTO, CaptureMode.PRO, CaptureMode.PANORAMA -> !busy
                 CaptureMode.VIDEO -> true
             }
             CaptureUiState(

@@ -43,6 +43,15 @@ class FakeCameraEngineTest {
     }
 
     @Test
+    fun `photos of a turn come uncompressed unless the camera refuses`() = runTest {
+        engine.open(photo.copy(mode = CaptureMode.PANORAMA))
+        assertEquals(true, engine.uncompressed.value)
+        engine.refusesMerging = true
+        engine.open(photo.copy(mode = CaptureMode.PANORAMA))
+        assertEquals(false, engine.uncompressed.value)
+    }
+
+    @Test
     fun `failNext makes only the next open fail`() = runTest {
         engine.failNext(FailureReason.IN_USE)
 

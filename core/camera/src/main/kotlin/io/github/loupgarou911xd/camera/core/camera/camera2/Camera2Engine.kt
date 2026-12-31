@@ -938,9 +938,14 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
             set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
         }
+        if (manual.lock && info[CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE] == true) {
+            set(CaptureRequest.CONTROL_AE_LOCK, true)
+        }
+        if (manual.holdsWhiteBalance && info[CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE] == true) {
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+        }
         when (val balance = manual.whiteBalance) {
-            WhiteBalance.Auto -> Unit
-            WhiteBalance.Locked -> set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            WhiteBalance.Auto, WhiteBalance.Locked -> Unit
             is WhiteBalance.Preset -> set(CaptureRequest.CONTROL_AWB_MODE, balance.awbMode)
             is WhiteBalance.Temperature -> {
                 val calibration = info.colorCalibration() ?: return

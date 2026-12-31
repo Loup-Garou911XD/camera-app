@@ -91,6 +91,12 @@ class CaptureSequenceTest {
     }
 
     @Test
+    fun `a locked exposure is not measured again`() {
+        val sequence = CaptureSequence(FlashMode.ON, canFocus = true, ManualControls(lock = true))
+        assertEquals(Action.SHOOT, sequence.next(passive, dark, 0))
+    }
+
+    @Test
     fun `missing states count as ready`() {
         assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, null to null))
     }

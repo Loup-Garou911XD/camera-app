@@ -14,8 +14,8 @@ class CaptureSequence(
 ) {
     private val waitsForLens = manual.focusDioptres != null
 
-    // Nothing is measured for values that the user has set.
-    private val flash = if (manual.exposure == null) flash else FlashMode.OFF
+    // Nothing is measured for values that the user has set, or that must stay as they are.
+    private val flash = if (manual.exposure == null && !manual.lock) flash else FlashMode.OFF
     private val canFocus = canFocus && manual.focusDioptres == null
 
     enum class Action { LOCK_FOCUS, PRECAPTURE, WAIT, SHOOT }

@@ -13,6 +13,8 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -307,6 +309,94 @@ class Camera2EngineTest {
                 assertEquals(image.timestamp, frame.result!![CaptureResult.SENSOR_TIMESTAMP])
             }
         }
+    }
+
+    private fun turnOf(lens: LensCapabilities) = config(lens.id, CaptureMode.PANORAMA)
+
+    private fun turningLens(isUsable: (LensCapabilities) -> Boolean): LensCapabilities {
+        val lens = lenses().firstOrNull { it.canTurn && isUsable(it) }
+        assumeTrue("No lens for a turn", lens != null)
+        return lens!!
+    }
+
+    /** Everything stays as it is during a turn, so there is nothing to wait for. */
+    @Test
+    fun photosOfATurnFollowEachOtherQuickly() = runBlocking {
+        val lens = turningLens { it.manualSensor && it.closestFocusDioptres > 0 }
+        engine.open(turnOf(lens).copy(liveFrames = true))
+        assertTrue(engine.uncompressed.value)
+        val fixed = ManualControls(ManualExposure(400, 5_000_000), focusDioptres = 1f, WhiteBalance.Locked)
+        engine.update(CaptureControls(manual = fixed))
+        withTimeout(3_000) { engine.readings.first { it?.iso == 400 && it.focusDioptres == 1f } }
+
+        val times = List(5) {
+            val before = SystemClock.elapsedRealtime()
+            engine.capture(StillRequest(0)).use { frame ->
+                val image = (frame.photo as ImageData.Yuv).image
+                assertEquals(lens.turnSize, PixelSize(image.width, image.height))
+                val result = frame.result!!
+                assertEquals(CaptureResult.CONTROL_AF_MODE_OFF, result[CaptureResult.CONTROL_AF_MODE])
+                assertEquals(1f, result[CaptureResult.LENS_FOCUS_DISTANCE]!!, 0.05f)
+                assertEquals(400, result[CaptureResult.SENSOR_SENSITIVITY])
+                assertEquals(5_000_000f, result[CaptureResult.SENSOR_EXPOSURE_TIME]!!.toFloat(), 250_000f)
+                assertEquals(true, result[CaptureResult.CONTROL_AWB_LOCK])
+            }
+            SystemClock.elapsedRealtime() - before
+        }
+        Log.i("TurnTiming", "${lens.turnSize}: $times ms, together ${times.sum()} ms")
+        // Giving up on the lens would take 1.5 s.
+        assertTrue("The first photo waited: $times", times.first() < 1_500)
+        assertTrue("$times", times.sum() < 5_000)
+
+        val before = frames.get()
+        withTimeout(5_000) { while (frames.get() < before + 5) delay(20) }
+    }
+
+    @Test
+    fun afterATurnPhotosAreAutomaticAgain() = runBlocking {
+        val lens = turningLens { it.manualSensor }
+        engine.open(turnOf(lens))
+        val fixed = ManualControls(ManualExposure(400, 5_000_000), focusDioptres = 1f, WhiteBalance.Locked, lock = true)
+        engine.update(CaptureControls(manual = fixed))
+        engine.capture(StillRequest(0)).close()
+
+        engine.update(CaptureControls(manual = ManualControls()))
+        engine.capture(StillRequest(0)).use { frame ->
+            val result = frame.result!!
+            assertEquals(CaptureResult.CONTROL_AE_MODE_ON, result[CaptureResult.CONTROL_AE_MODE])
+            assertEquals(false, result[CaptureResult.CONTROL_AE_LOCK])
+            assertEquals(false, result[CaptureResult.CONTROL_AWB_LOCK])
+            assertTrue(result[CaptureResult.CONTROL_AF_MODE] != CaptureResult.CONTROL_AF_MODE_OFF)
+        }
+    }
+
+    @Test
+    fun theLockHoldsPreviewAndPhotos() = runBlocking {
+        val lens = turningLens { it.canLockExposure }
+        engine.open(turnOf(lens))
+        engine.settle()
+        engine.update(CaptureControls(manual = ManualControls(lock = true)))
+        val exposures = List(3) {
+            engine.capture(StillRequest(0)).use { frame ->
+                val result = frame.result!!
+                assertEquals(true, result[CaptureResult.CONTROL_AE_LOCK])
+                assertEquals(true, result[CaptureResult.CONTROL_AWB_LOCK])
+                result[CaptureResult.SENSOR_SENSITIVITY] to result[CaptureResult.SENSOR_EXPOSURE_TIME]
+            }
+        }
+        assertEquals("$exposures", 1, exposures.toSet().size)
+    }
+
+    /** Motion data counts from the same moment as this clock. */
+    @Test
+    fun aSensorClockTellsWhenAPhotoWasTaken() = runBlocking {
+        val lens = turningLens { it.hasSensorClock }
+        engine.open(turnOf(lens))
+        val before = SystemClock.elapsedRealtimeNanos()
+        val started = engine.capture(StillRequest(0)).use { it.startedNs!! }
+        // The emulated camera gives the time of its next frame, which is up to 20 ms ahead.
+        val latest = SystemClock.elapsedRealtimeNanos() + 40_000_000
+        assertTrue("$started is not in $before..$latest", started in before..latest)
     }
 
     private fun rawLens(): LensCapabilities {

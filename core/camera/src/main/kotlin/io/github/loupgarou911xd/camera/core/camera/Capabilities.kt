@@ -15,10 +15,11 @@ enum class CaptureMode {
     SCAN,
     PHOTO,
     PRO,
+    PANORAMA,
     VIDEO,
     ;
 
-    val takesPhotos get() = this == PHOTO || this == PRO
+    val takesPhotos get() = this == PHOTO || this == PRO || this == PANORAMA
 }
 
 /** Everything the app needs to know about one camera, free of Android types. */
@@ -63,20 +64,44 @@ data class LensCapabilities(
     val raw: Boolean,
     /** The full sensor picture, or null without [raw]. */
     val rawSize: PixelSize?,
+    /** Automatic exposure can be held where it is. */
+    val canLockExposure: Boolean,
+    /** Frame times can be compared with those of the motion sensors. */
+    val hasSensorClock: Boolean,
 ) {
     /** The largest uncompressed photos that several can be merged of, or null if the lens has none. */
     val mergeSize: PixelSize?
-        get() = (yuvSizes + slowYuvSizes).filter { it.width.toLong() * it.height in LEAST_TO_MERGE..MOST_TO_MERGE }
-            .maxByOrNull { it.width.toLong() * it.height }
+        get() = largestUncompressed(LEAST_TO_MERGE)
 
     /** Merging needs shots that are all exposed alike. */
     val canMerge get() = manualSensor && mergeSize != null
+
+    /** The largest uncompressed photos that a panorama can be joined of, or null if the lens has none. */
+    val turnSize: PixelSize?
+        get() = largestUncompressed(LEAST_FOR_TURN)
+
+    /** All photos of a turn need the same exposure, set by hand or held by the camera. */
+    val canTurn get() = facing == Facing.BACK && turnSize != null && (manualSensor || canLockExposure)
+
+    private fun largestUncompressed(least: Long) =
+        (yuvSizes + slowYuvSizes).filter { it.width.toLong() * it.height in least..MOST_TO_MERGE }
+            .maxByOrNull { it.width.toLong() * it.height }
 
     private companion object {
         /** Less is a picture for the screen, not a photo. */
         const val LEAST_TO_MERGE = 2_000_000L
 
+        /** A panorama is made of many, so each may be smaller. */
+        const val LEAST_FOR_TURN = 900_000L
+
         /** More would not fit into memory several times. */
         const val MOST_TO_MERGE = 16_800_000L
     }
 }
+
+/**
+ * The focal length without zoom, measured in pixels of a photo of this [size]. Photos of another shape than the
+ * sensor's, such as 16:9, use its whole width and are only cut off above and below. So the width alone tells the scale.
+ */
+fun LensCapabilities.focalPixels(size: PixelSize): Float =
+    focalLengthMm / sensorWidthMm * maxOf(size.width, size.height)

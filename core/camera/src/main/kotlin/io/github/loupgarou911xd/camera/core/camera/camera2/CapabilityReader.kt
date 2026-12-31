@@ -103,6 +103,9 @@ class CapabilityReader(private val manager: CameraManager) {
             canSetTemperature = info.colorCalibration() != null,
             raw = rawSize != null,
             rawSize = rawSize,
+            canLockExposure = info[CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE] == true,
+            hasSensorClock = info[CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE] ==
+                CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
         )
     }
 

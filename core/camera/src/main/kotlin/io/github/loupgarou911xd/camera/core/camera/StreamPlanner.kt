@@ -26,6 +26,9 @@ object StreamPlanner {
     fun plans(lens: LensCapabilities, config: SessionConfig): List<StreamPlan> = when (config.mode) {
         CaptureMode.PHOTO, CaptureMode.PRO -> photoPlans(lens, config)
 
+        // The size alone decides here. Whether a lens is fit for a turn is up to those who offer the mode.
+        CaptureMode.PANORAMA -> lens.turnSize?.let { mergingPlans(lens, config, it) } ?: photoPlans(lens, config)
+
         CaptureMode.SCAN -> {
             val analysis = analysisSize(lens)
             withSmallerPreview { limit ->

@@ -371,7 +371,8 @@ class CaptureContentTest {
                 compose.onNodeWithText(mode).performScrollTo().assertIsDisplayed().performClick()
             }
         }
-        assertEquals(CaptureMode.entries + CaptureMode.entries, actions.mode)
+        val offered = CaptureMode.entries - CaptureMode.PANORAMA
+        assertEquals(offered + offered, actions.mode)
     }
 
     @Test

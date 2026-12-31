@@ -31,7 +31,7 @@ interface CameraEngine {
     /** Whether the analyzer receives frames. False if the camera refused them next to its other outputs. */
     val liveFrames: StateFlow<Boolean>
 
-    /** Whether photos come uncompressed, as a session for merging asks for. */
+    /** Whether photos come uncompressed, as a session for merging or a panorama asks for. */
     val uncompressed: StateFlow<Boolean>
 
     /** Updated a few times a second while the camera is open. */

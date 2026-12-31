@@ -752,6 +752,8 @@ private val CaptureUiState.modes
             CaptureMode.SCAN -> canScan
             CaptureMode.PHOTO -> true
             CaptureMode.PRO -> canUsePro
+            // Not finished yet.
+            CaptureMode.PANORAMA -> false
             CaptureMode.VIDEO -> canRecord
         }
     }
@@ -761,6 +763,7 @@ private fun modeName(mode: CaptureMode) = when (mode) {
     CaptureMode.SCAN -> R.string.mode_scan
     CaptureMode.PHOTO -> R.string.mode_photo
     CaptureMode.PRO -> R.string.mode_pro
+    CaptureMode.PANORAMA -> R.string.mode_panorama
     CaptureMode.VIDEO -> R.string.mode_video
 }
 

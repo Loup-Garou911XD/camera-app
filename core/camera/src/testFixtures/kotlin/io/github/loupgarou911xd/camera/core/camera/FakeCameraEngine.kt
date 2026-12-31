@@ -82,7 +82,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         val failure = nextFailure
         nextFailure = null
         if (failure != null) recentErrors += failure.name
-        uncompressed.value = failure == null && config.forMerging && !refusesMerging
+        uncompressed.value = failure == null && !refusesMerging && (config.forMerging || config.mode == CaptureMode.PANORAMA)
         liveFrames.value = failure == null && config.liveFrames && !refusesLiveFrames
         state.value = failure?.let { EngineState.Failed(it) } ?: EngineState.Previewing
     }
