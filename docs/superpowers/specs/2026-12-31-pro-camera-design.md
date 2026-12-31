@@ -119,7 +119,7 @@ One exposure cannot show long trails, because lenses stop at a fixed time: 32 s 
 
 ## Headset shutter
 
-The button on a wired headset takes a photo, or starts and stops a clip, while the camera is on screen. It is one more choice next to the volume keys setting, on by default. Double presses and other headset buttons are left to the system.
+The button on a wired headset takes a photo, or starts and stops a clip, while the camera is on screen. It is one more choice next to the volume keys setting, on by default. A double press does nothing, and other headset buttons are left to the system.
 
 ## Engine changes
 
