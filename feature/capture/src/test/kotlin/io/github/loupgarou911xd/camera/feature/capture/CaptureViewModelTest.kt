@@ -50,7 +50,7 @@ class CaptureViewModelTest {
     private val location = FakeLocation()
 
     private fun viewModel(engine: FakeCameraEngine) = CaptureViewModel(
-        engine, saver, FakeVideoSaver(), settings, location, microphone = { true },
+        engine, saver, FakeVideoSaver(), settings, location, { true }, FakeEncoder, FakeSeriesHost(),
     )
 
     /** Starts the camera and keeps the state up to date, as the screen would. */
@@ -320,7 +320,7 @@ class CaptureViewModelTest {
         viewModel.onShutter()
         runCurrent()
         viewModel.onStop()
-        advanceTimeBy(5_001)
+        advanceTimeBy(10_001)
         runCurrent()
         assertEquals(EngineState.Closed, engine.state.value)
 

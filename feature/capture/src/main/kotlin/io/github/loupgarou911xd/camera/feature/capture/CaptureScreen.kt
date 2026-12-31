@@ -46,6 +46,9 @@ fun CaptureScreen(
         onStopOrDispose { viewModel.onStop() }
     }
     DeviceRotationEffect(viewModel::onDeviceRotation)
+    LaunchedEffect(whenUnlocked == null) { viewModel.setLocked(whenUnlocked != null) }
+    AidsEffects(state, viewModel.aids)
+    SeriesEffects(state, viewModel.series)
     if (state.mode == CaptureMode.VIDEO) MicrophoneRequest()
 
     fun openInViewer(uri: String) {

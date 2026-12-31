@@ -4,10 +4,12 @@ package io.github.loupgarou911xd.camera.feature.capture
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.location.Location
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
+import io.github.loupgarou911xd.camera.core.camera.CameraReadings
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
@@ -20,6 +22,7 @@ import io.github.loupgarou911xd.camera.core.camera.ImageData
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.LensCatalog
 import io.github.loupgarou911xd.camera.core.camera.LensChoice
+import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.PreviewTarget
 import io.github.loupgarou911xd.camera.core.camera.RecordingResult
 import io.github.loupgarou911xd.camera.core.camera.RecordingTarget
@@ -28,6 +31,9 @@ import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.StopCause
 import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
 import io.github.loupgarou911xd.camera.core.camera.VideoProfiles
+import io.github.loupgarou911xd.camera.core.camera.limitedTo
+import io.github.loupgarou911xd.camera.core.media.CameraRaw
+import io.github.loupgarou911xd.camera.core.media.ImageEncoder
 import io.github.loupgarou911xd.camera.core.media.PendingMedia
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.media.PhotoMetadata
@@ -39,6 +45,7 @@ import io.github.loupgarou911xd.camera.core.media.YuvPlane
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import java.io.IOException
@@ -52,6 +59,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -73,6 +81,15 @@ sealed interface CaptureMessage {
     data object StorageFull : CaptureMessage
     data object SaveFailed : CaptureMessage
     data object CaptureFailed : CaptureMessage
+
+    /** The app was left for too long during a long exposure. */
+    data object PhotoGivenUp : CaptureMessage
+    data object PhotoMissing : CaptureMessage
+    data object RawMissing : CaptureMessage
+    data object NotStraightened : CaptureMessage
+
+    /** A message that only one part of the screen needs. */
+    data class Note(@StringRes val text: Int, val args: List<Any> = emptyList()) : CaptureMessage
     data object UsedDefaultFolder : CaptureMessage
     data object RecordingWithoutSound : CaptureMessage
     data object RecordingInterrupted : CaptureMessage
@@ -87,6 +104,7 @@ data class CaptureUiState(
     val mode: CaptureMode = CaptureMode.PHOTO,
     val canScan: Boolean = false,
     val canRecord: Boolean = false,
+    val canUsePro: Boolean = false,
     /** False while another app waits for one kind of shot. */
     val canChangeMode: Boolean = true,
     val lens: LensCapabilities? = null,
@@ -101,6 +119,14 @@ data class CaptureUiState(
     /** What was taken since this screen opened, oldest first. */
     val shots: List<String> = emptyList(),
     val message: CaptureMessage? = null,
+    /** How long the photo that is being taken is exposed, if that is long enough to notice. */
+    val exposingNs: Long? = null,
+    val isLocked: Boolean = false,
+    val readings: CameraReadings? = null,
+    val liveFrames: Boolean = false,
+    val pro: ProState = ProState(),
+    val aids: AidState = AidState(),
+    val series: SeriesState = SeriesState(),
 ) {
     val lastShot get() = shots.lastOrNull()
     val isRecording get() = engine is EngineState.Recording
@@ -108,6 +134,10 @@ data class CaptureUiState(
 
 /** Everything the controls on the capture screen can ask for. */
 interface CaptureActions {
+    val pro: ProActions
+    val aids: AidActions
+    val series: SeriesActions
+
     /** Takes a photo, or starts or stops a clip. */
     fun onShutter()
 
@@ -136,6 +166,8 @@ class CaptureViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val location: LocationSource,
     private val microphone: Microphone,
+    encoder: ImageEncoder,
+    host: SeriesHost,
 ) : ViewModel(), CaptureActions {
     private data class Local(
         /** False while the camera opens, switches or closes. The engine shows this a little later. */
@@ -151,9 +183,28 @@ class CaptureViewModel @Inject constructor(
         val recordedSeconds: Int? = null,
         val shots: List<String> = emptyList(),
         val message: CaptureMessage? = null,
+        val exposingNs: Long? = null,
+        val isLocked: Boolean = false,
         /** Files that could not be cleaned. The user decides about each, oldest first. */
         val uncleaned: List<SaveResult.StripFailed> = emptyList(),
-    )
+    ) {
+        val canUsePro get() = canChangeMode && choice?.lens?.manualSensor == true
+
+        val canRecord get() = choice?.lens?.videoProfiles.orEmpty().isNotEmpty()
+
+        val canScan get() = choice?.lens?.let(StreamPlanner::analysisSize) != null
+
+        /** The wanted mode, or Photo if the lens cannot do it. */
+        val usedMode
+            get() = when (mode) {
+                CaptureMode.SCAN -> canScan
+                CaptureMode.PHOTO -> true
+                CaptureMode.PRO -> canUsePro
+                CaptureMode.VIDEO -> canRecord
+            }.let { if (it) mode else CaptureMode.PHOTO }
+
+        val setup get() = CameraSetup(usedMode, choice?.lens, controls, isOpen, isLocked)
+    }
 
     private class Clip(val media: PendingMedia, val privacy: PrivacyLevel)
 
@@ -176,15 +227,14 @@ class CaptureViewModel @Inject constructor(
     private var place: Location? = null
     private var locating: Job? = null
 
-    val state: StateFlow<CaptureUiState> =
+    internal val context: ShotContext = Context(encoder, host)
+    override val pro = ProController(context)
+    override val aids = AidsController(context)
+    override val series = SeriesController(context)
+
+    private val basicState: Flow<CaptureUiState> =
         combine(engine.state, engine.previewSize, saver.busy, settings.settings, local) { engine, size, busy, settings, local ->
-            val canRecord = local.choice?.lens?.videoProfiles.orEmpty().isNotEmpty()
-            val canScan = local.choice?.lens?.let(StreamPlanner::analysisSize) != null
-            val mode = when (local.mode) {
-                CaptureMode.SCAN -> if (canScan) CaptureMode.SCAN else CaptureMode.PHOTO
-                CaptureMode.VIDEO -> if (canRecord) CaptureMode.VIDEO else CaptureMode.PHOTO
-                CaptureMode.PHOTO, CaptureMode.PRO -> CaptureMode.PHOTO
-            }
+            val mode = local.usedMode
             val isReady = local.isOpen && engine == EngineState.Previewing && when (mode) {
                 CaptureMode.SCAN -> false
                 CaptureMode.PHOTO, CaptureMode.PRO -> !busy
@@ -194,8 +244,9 @@ class CaptureViewModel @Inject constructor(
                 engine = engine,
                 previewSize = size,
                 mode = mode,
-                canScan = canScan,
-                canRecord = canRecord,
+                canScan = local.canScan,
+                canRecord = local.canRecord,
+                canUsePro = local.canUsePro,
                 canChangeMode = local.canChangeMode,
                 lens = local.choice?.lens,
                 choices = local.choices,
@@ -207,14 +258,35 @@ class CaptureViewModel @Inject constructor(
                 settings = settings,
                 shots = local.shots,
                 message = if (local.uncleaned.isEmpty()) local.message else CaptureMessage.CannotRemoveDetails,
+                exposingNs = local.exposingNs,
+                isLocked = local.isLocked,
+            )
+        }
+
+    val state: StateFlow<CaptureUiState> =
+        combine(
+            basicState,
+            pro.state,
+            aids.state,
+            series.state,
+            combine(engine.readings, engine.liveFrames, ::Pair),
+        ) { basic, pro, aids, series, (readings, liveFrames) ->
+            basic.copy(
+                pro = pro,
+                aids = aids,
+                series = series,
+                readings = readings,
+                liveFrames = liveFrames,
+                // The shutter stops a running series.
+                shutterEnabled = basic.shutterEnabled || series.isRunning,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
 
     init {
         viewModelScope.launch {
             // The camera must deliver different data for each of these.
-            settings.settings.map { Triple(it.format, it.video, it.stabilize) }.distinctUntilChanged().drop(1)
-                .collect { if (started && !isClipOpen) reopen() }
+            settings.settings.map { listOf(it.format, it.video, it.stabilize, it.raw, it.liveAids) }.distinctUntilChanged().drop(1)
+                .collect { if (started && !isBusy) reopen() }
         }
         viewModelScope.launch {
             settings.settings.map { it.wantsLocation }.distinctUntilChanged().drop(1)
@@ -229,6 +301,9 @@ class CaptureViewModel @Inject constructor(
     /** Like [startIn], but the user cannot switch to another mode. */
     fun useOnly(mode: CaptureMode) = local.update { it.copy(mode = mode, canChangeMode = false) }
 
+    /** Tells the parts of the screen that the phone may be in someone else's hands. */
+    fun setLocked(locked: Boolean) = local.update { it.copy(isLocked = locked) }
+
     /** Drops the shots from this screen. The files stay where they are. */
     fun forgetShots() = local.update { it.copy(shots = emptyList()) }
 
@@ -240,6 +315,7 @@ class CaptureViewModel @Inject constructor(
     fun onStop() {
         started = false
         cancelCountdown()
+        series.stop()
         opening?.cancel()
         local.update { it.copy(isOpen = false) }
         locating?.cancel()
@@ -280,25 +356,42 @@ class CaptureViewModel @Inject constructor(
                     choice = choice,
                     canFlip = all.any { lens -> lens.facing == Facing.BACK } &&
                         all.any { lens -> lens.facing == Facing.FRONT },
+                    controls = it.controls.copy(manual = it.controls.manual.limitedTo(choice.lens)),
                 )
             }
-            engine.update(local.value.controls)
+            sendControls()
             val current = settings.settings.first()
-            val profile = if (local.value.mode == CaptureMode.VIDEO) VideoProfiles.closest(choice.lens.videoProfiles, current.video) else null
+            val mode = local.value.usedMode
+            val profile = if (mode == CaptureMode.VIDEO) VideoProfiles.closest(choice.lens.videoProfiles, current.video) else null
             video = profile
             readPlace(profile != null && current.wantsLocation)
-            isScanning = local.value.mode == CaptureMode.SCAN && StreamPlanner.analysisSize(choice.lens) != null
-            val mode = when {
-                profile != null -> CaptureMode.VIDEO
-                isScanning -> CaptureMode.SCAN
-                else -> CaptureMode.PHOTO
-            }
+            isScanning = mode == CaptureMode.SCAN
             engine.open(
-                SessionConfig(choice.lens.id, mode, current.format, profile, current.stabilize),
+                SessionConfig(
+                    choice.lens.id,
+                    mode,
+                    current.format,
+                    profile,
+                    current.stabilize,
+                    raw = if (mode == CaptureMode.PRO) current.raw else RawChoice.OFF,
+                    liveFrames = mode.takesPhotos && current.needsFrames(choice.lens),
+                ),
                 owner = this@CaptureViewModel,
             )
             local.update { it.copy(isOpen = true) }
         }
+    }
+
+    private val AppSettings.liveAids get() = listOf(histogram, peaking, zebra)
+
+    /** Without focus to adjust, there is nothing for peaking to show. */
+    private fun AppSettings.needsFrames(lens: LensCapabilities) =
+        histogram || zebra || peaking && lens.closestFocusDioptres > 0
+
+    /** Manual values are kept while another mode is in use, but only Pro applies them. */
+    private fun sendControls() {
+        val (mode, _, controls) = local.value.setup
+        engine.update(if (mode == CaptureMode.PRO) controls else controls.copy(manual = ManualControls()))
     }
 
     private val AppSettings.wantsLocation get() = privacy == PrivacyLevel.STANDARD && saveLocation
@@ -327,6 +420,7 @@ class CaptureViewModel @Inject constructor(
             viewModelScope.launch { withContext(NonCancellable) { stopClip() } }
             return
         }
+        if (series.state.value.isRunning) return series.stop()
         if (shot?.isActive == true) {
             cancelCountdown()
             return
@@ -345,7 +439,13 @@ class CaptureViewModel @Inject constructor(
                 local.update { it.copy(countdown = null) }
             }
             // Once the picture is being taken, leaving must not lose it.
-            if (profile == null) withContext(NonCancellable) { takePhoto(current) } else startClip(current, profile)
+            when {
+                profile != null -> startClip(current, profile)
+                local.value.usedMode == CaptureMode.PRO && series.takesOver(current) ->
+                    withContext(NonCancellable) { series.run(current) }
+
+                else -> withContext(NonCancellable) { takePhoto(current) }
+            }
         }
     }
 
@@ -450,27 +550,35 @@ class CaptureViewModel @Inject constructor(
     private fun report(message: CaptureMessage) = local.update { it.copy(message = message) }
 
     /** While true, the camera must not be reopened. */
+    private val isBusy get() = isClipOpen || series.state.value.isRunning
+
     private val isClipOpen get() = isStartingClip || clip != null || engine.state.value is EngineState.Recording
 
     override fun onMode(mode: CaptureMode) {
-        if (isClipOpen || !local.value.canChangeMode || mode == local.value.mode) return
+        if (isBusy || !local.value.canChangeMode || mode == local.value.mode) return
         cancelCountdown()
         local.update {
-            // Outside photo mode, the light can only be on all the time.
-            val flash = if (it.controls.flash == FlashMode.TORCH) FlashMode.TORCH else FlashMode.OFF
+            // Outside the photo modes, the light can only be on all the time.
+            val fits = it.controls.flash == FlashMode.TORCH || it.mode.takesPhotos && mode.takesPhotos
+            val flash = if (fits) it.controls.flash else FlashMode.OFF
             it.copy(mode = mode, controls = it.controls.copy(flash = flash, focus = null))
         }
         reopen()
     }
 
-    private suspend fun takePhoto(settings: AppSettings) {
+    private suspend fun takePhoto(settings: AppSettings, manual: ManualControls? = null, name: String? = null): Boolean {
+        val setup = local.value.setup
+        val exposure = if (setup.mode == CaptureMode.PRO) (manual ?: setup.controls.manual).exposure else null
+        val exposingNs = exposure?.shutterNs?.takeIf { it >= LONG_EXPOSURE_NS }
+        local.update { it.copy(exposingNs = exposingNs) }
         try {
             coroutineScope {
                 val place = if (settings.wantsLocation) async { location.current() } else null
-                val frame = engine.capture(StillRequest(deviceRotation))
+                val tilt = if (settings.autoLevel) aids.tiltForPhoto() else null
+                val frame = engine.capture(StillRequest(deviceRotation, manual))
                 var handedOver = false
                 try {
-                    val job = photoJob(frame, settings, place?.await())
+                    val job = photoJob(frame, settings, place?.await()).copy(tilt = tilt, name = name)
                     handedOver = true
                     // Started at once so that the saver owns the photo even if this screen goes away.
                     viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { show(saver.save(job)) }
@@ -478,19 +586,26 @@ class CaptureViewModel @Inject constructor(
                     if (!handedOver) frame.close()
                 }
             }
+            return true
         } catch (_: EngineException) {
-            report(CaptureMessage.CaptureFailed)
+            val leftTooLong = exposingNs != null && !started
+            report(if (leftTooLong) CaptureMessage.PhotoGivenUp else CaptureMessage.CaptureFailed)
+            return false
+        } finally {
+            local.update { it.copy(exposingNs = null) }
         }
     }
 
     private fun photoJob(frame: CapturedFrame, settings: AppSettings, place: Location?) = PhotoJob(
-        source = when (val data = requireNotNull(frame.photo)) {
-            is ImageData.Jpeg -> PhotoSource.Jpeg(data.bytes).also { frame.close() }
+        source = when (val data = frame.photo) {
+            null -> null
+            is ImageData.Jpeg -> PhotoSource.Jpeg(data.bytes)
             is ImageData.Yuv -> {
                 val (y, u, v) = data.image.planes.map { YuvPlane(it.buffer, it.rowStride, it.pixelStride) }
-                PhotoSource.Yuv(data.image.width, data.image.height, y, u, v, onClose = frame::close)
+                PhotoSource.Yuv(data.image.width, data.image.height, y, u, v, onClose = data::close)
             }
         },
+        raw = frame.raw?.let { CameraRaw(it.image, it.characteristics, it.result, onClose = it::close) },
         rotation = frame.rotationDegrees,
         mirrored = frame.mirrored,
         metadata = metadataOf(frame.result, place),
@@ -515,7 +630,13 @@ class CaptureViewModel @Inject constructor(
     private fun show(result: SaveResult) {
         when (result) {
             is SaveResult.Saved -> local.update {
-                val message = if (result.usedFallbackFolder) CaptureMessage.UsedDefaultFolder else it.message
+                val message = when {
+                    result.missing == SaveResult.Part.PHOTO -> CaptureMessage.PhotoMissing
+                    result.missing == SaveResult.Part.RAW -> CaptureMessage.RawMissing
+                    result.usedFallbackFolder -> CaptureMessage.UsedDefaultFolder
+                    result.leftTilted -> CaptureMessage.NotStraightened
+                    else -> it.message
+                }
                 it.copy(shots = it.shots + result.uri, message = message)
             }
 
@@ -562,7 +683,7 @@ class CaptureViewModel @Inject constructor(
     private fun control(change: CaptureControls.(LensCapabilities) -> CaptureControls) {
         val lens = local.value.choice?.lens ?: return
         local.update { it.copy(controls = it.controls.change(lens)) }
-        engine.update(local.value.controls)
+        sendControls()
     }
 
     override fun onLens(choice: LensChoice) {
@@ -573,10 +694,11 @@ class CaptureViewModel @Inject constructor(
         switchTo(if (local.value.facing == Facing.FRONT) Facing.BACK else Facing.FRONT, choice = null)
 
     private fun switchTo(facing: Facing, choice: LensChoice?) {
-        if (isClipOpen) return
+        if (isBusy) return
         cancelCountdown()
         local.update {
-            val controls = CaptureControls(zoom = choice?.zoom ?: 1f, flash = it.controls.flash)
+            // The new lens limits the manual values once it is known.
+            val controls = CaptureControls(choice?.zoom ?: 1f, it.controls.flash, manual = it.controls.manual)
             it.copy(facing = facing, choice = choice, controls = controls)
         }
         reopen()
@@ -592,8 +714,37 @@ class CaptureViewModel @Inject constructor(
 
     override fun onRetry() = reopen()
 
+    /** What the parts of the screen get to use. */
+    private inner class Context(override val encoder: ImageEncoder, override val host: SeriesHost) : ShotContext {
+        override val scope get() = viewModelScope
+        override val engine get() = this@CaptureViewModel.engine
+        override val settings get() = this@CaptureViewModel.settings
+        override val camera get() = local.value.setup
+        override val cameras = local.map { it.setup }.distinctUntilChanged()
+
+        override fun setControls(change: CaptureControls.() -> CaptureControls) = control { lens ->
+            change().let { it.copy(manual = it.manual.limitedTo(lens)) }
+        }
+
+        override suspend fun shoot(manual: ManualControls?, name: String?): Boolean {
+            saver.busy.first { !it }
+            return takePhoto(settings.settings.first(), manual, name)
+        }
+
+        override suspend fun jobFor(frame: CapturedFrame, name: String?): PhotoJob {
+            val current = settings.settings.first()
+            val place = if (current.wantsLocation) location.current() else null
+            return photoJob(frame, current, place).copy(name = name)
+        }
+
+        override suspend fun save(job: PhotoJob) = saver.save(job).also(::show)
+
+        override fun report(message: CaptureMessage) = this@CaptureViewModel.report(message)
+    }
+
     private companion object {
-        // Focusing, measuring the flash, a long exposure and the location together stay well below this.
-        const val PHOTO_TIMEOUT_MS = 5_000L
+        // Focusing, measuring the flash and the location stay well below this. An exposure may not.
+        const val PHOTO_TIMEOUT_MS = 10_000L
+        const val LONG_EXPOSURE_NS = 1_000_000_000L
     }
 }

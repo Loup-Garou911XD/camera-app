@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.feature.capture
+
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
+import io.github.loupgarou911xd.camera.core.camera.EngineState
+import io.github.loupgarou911xd.camera.core.camera.Facing
+import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
+import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.ManualControls
+import io.github.loupgarou911xd.camera.core.camera.ManualExposure
+import io.github.loupgarou911xd.camera.core.camera.testLens
+import io.github.loupgarou911xd.camera.core.media.SaveResult
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProModeTest {
+    private val back = testLens(id = "0")
+    private val front = testLens(id = "1", facing = Facing.FRONT).copy(isoMax = 1_600, shutterMaxNs = 200_000_000)
+    private val simple = testLens(id = "2", facing = Facing.FRONT).copy(manualSensor = false)
+    private val settings = FakeSettings()
+    private val saver = FakeSaver()
+
+    @Before
+    fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun newViewModel(engine: FakeCameraEngine) = CaptureViewModel(
+        engine, saver, FakeVideoSaver(), settings, FakeLocation(), { true }, FakeEncoder, FakeSeriesHost(),
+    )
+
+    private fun TestScope.started(engine: FakeCameraEngine, mode: CaptureMode = CaptureMode.PRO): CaptureViewModel {
+        val viewModel = newViewModel(engine)
+        backgroundScope.launch { viewModel.state.collect {} }
+        viewModel.startIn(mode)
+        viewModel.onStart()
+        runCurrent()
+        return viewModel
+    }
+
+    @Test
+    fun `pro needs manual control and a free choice of mode`() = runTest {
+        val viewModel = started(FakeCameraEngine(listOf(back, simple)))
+        assertTrue(viewModel.state.value.canUsePro)
+        assertEquals(CaptureMode.PRO, viewModel.state.value.mode)
+
+        viewModel.onFlipCamera()
+        runCurrent()
+        assertFalse(viewModel.state.value.canUsePro)
+        assertEquals(CaptureMode.PHOTO, viewModel.state.value.mode)
+
+        val external = newViewModel(FakeCameraEngine(listOf(back)))
+        backgroundScope.launch { external.state.collect {} }
+        external.useOnly(CaptureMode.PHOTO)
+        external.onStart()
+        runCurrent()
+        assertFalse(external.state.value.canUsePro)
+    }
+
+    @Test
+    fun `raw is asked for only in pro`() = runTest {
+        settings.settings.value = AppSettings(raw = RawChoice.WITH_PHOTO)
+        val engine = FakeCameraEngine(listOf(back))
+        val viewModel = started(engine)
+        assertEquals(CaptureMode.PRO to RawChoice.WITH_PHOTO, engine.config!!.mode to engine.config!!.raw)
+
+        viewModel.onMode(CaptureMode.PHOTO)
+        runCurrent()
+        assertEquals(CaptureMode.PHOTO to RawChoice.OFF, engine.config!!.mode to engine.config!!.raw)
+    }
+
+    @Test
+    fun `live frames are asked for only while an aid is on in a photo mode`() = runTest {
+        val engine = FakeCameraEngine(listOf(back))
+        val viewModel = started(engine, CaptureMode.PHOTO)
+        assertFalse(engine.config!!.liveFrames)
+        for (on in listOf(AppSettings(histogram = true), AppSettings(peaking = true), AppSettings(zebra = true))) {
+            settings.settings.value = on
+            runCurrent()
+            assertTrue("$on", engine.config!!.liveFrames)
+            settings.settings.value = AppSettings()
+            runCurrent()
+            assertFalse(engine.config!!.liveFrames)
+        }
+        settings.settings.value = AppSettings(zebra = true)
+        viewModel.onMode(CaptureMode.SCAN)
+        runCurrent()
+        assertFalse(engine.config!!.liveFrames)
+    }
+
+    @Test
+    fun `peaking alone needs no frames on a fixed focus lens`() = runTest {
+        settings.settings.value = AppSettings(peaking = true)
+        val engine = FakeCameraEngine(listOf(back.copy(closestFocusDioptres = 0f)))
+        started(engine)
+        assertFalse(engine.config!!.liveFrames)
+    }
+
+    @Test
+    fun `manual values follow the lens and work only in pro`() = runTest {
+        val engine = FakeCameraEngine(listOf(back, front))
+        val viewModel = started(engine)
+        viewModel.context.setControls { copy(manual = ManualControls(ManualExposure(3_200, 1_000_000_000))) }
+        assertEquals(ManualExposure(3_200, 1_000_000_000), engine.controls.manual.exposure)
+
+        viewModel.onMode(CaptureMode.PHOTO)
+        runCurrent()
+        assertEquals(ManualControls(), engine.controls.manual)
+
+        viewModel.onMode(CaptureMode.PRO)
+        viewModel.onFlipCamera()
+        runCurrent()
+        assertEquals(ManualExposure(1_600, 200_000_000), engine.controls.manual.exposure)
+        assertEquals(ManualExposure(1_600, 200_000_000), viewModel.state.value.controls.manual.exposure)
+        assertEquals(ManualControls(), newViewModel(engine).context.camera.controls.manual)
+    }
+
+    @Test
+    fun `flash choices survive between photo and pro`() = runTest {
+        val viewModel = started(FakeCameraEngine(listOf(back)), CaptureMode.PHOTO)
+        viewModel.onFlash(FlashMode.ON)
+        viewModel.onMode(CaptureMode.PRO)
+        runCurrent()
+        assertEquals(FlashMode.ON, viewModel.state.value.controls.flash)
+    }
+
+    @Test
+    fun `a long exposure shows how long it takes`() = runTest {
+        val engine = FakeCameraEngine(listOf(back))
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.context.setControls { copy(manual = ManualControls(ManualExposure(100, 4_000_000_000))) }
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(4_000_000_000, viewModel.state.value.exposingNs)
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+        assertNull(viewModel.state.value.exposingNs)
+
+        engine.exposure = CompletableDeferred()
+        viewModel.context.setControls { copy(manual = ManualControls(ManualExposure(100, 500_000_000))) }
+        viewModel.onShutter()
+        runCurrent()
+        assertNull(viewModel.state.value.exposingNs)
+    }
+
+    @Test
+    fun `leaving during a long exposure waits ten seconds and then says so`() = runTest {
+        val engine = FakeCameraEngine(listOf(back))
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.context.setControls { copy(manual = ManualControls(ManualExposure(100, 30_000_000_000))) }
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.onStop()
+        advanceTimeBy(9_900)
+        runCurrent()
+        assertEquals(EngineState.Previewing, engine.state.value)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(EngineState.Closed, engine.state.value)
+
+        engine.exposure!!.complete(Unit)
+        runCurrent()
+        assertEquals(CaptureMessage.PhotoGivenUp, viewModel.state.value.message)
+        engine.exposure = null
+        viewModel.onStart()
+        runCurrent()
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+    }
+
+    @Test
+    fun `a photo for a part of the screen has its own values and name, and waits for room`() = runTest {
+        val engine = FakeCameraEngine(listOf(back))
+        val viewModel = started(engine)
+        saver.busy.value = true
+        val manual = ManualControls(ManualExposure(200, 1_000_000))
+        val taken = CompletableDeferred<Boolean>()
+        launch { taken.complete(viewModel.context.shoot(manual, "base_1")) }
+        runCurrent()
+        assertEquals(0, engine.captures)
+        saver.busy.value = false
+        runCurrent()
+        assertTrue(taken.await())
+        assertEquals(manual, engine.requests.single().manual)
+        assertEquals("base_1", saver.jobs.single().name)
+        assertEquals("content://1", viewModel.state.value.lastShot)
+    }
+
+    @Test
+    fun `a missing half and a tilted photo are reported`() = runTest {
+        val viewModel = started(FakeCameraEngine(listOf(back)))
+        val saved = SaveResult.Saved("content://1", usedFallbackFolder = false)
+        for ((result, message) in listOf(
+            saved.copy(missing = SaveResult.Part.RAW) to CaptureMessage.RawMissing,
+            saved.copy(missing = SaveResult.Part.PHOTO) to CaptureMessage.PhotoMissing,
+            saved.copy(leftTilted = true) to CaptureMessage.NotStraightened,
+        )) {
+            saver.result = result
+            viewModel.onShutter()
+            runCurrent()
+            assertEquals(message, viewModel.state.value.message)
+            viewModel.onMessageShown()
+        }
+    }
+}

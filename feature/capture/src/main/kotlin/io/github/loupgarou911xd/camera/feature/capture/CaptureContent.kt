@@ -2,7 +2,6 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import android.text.format.DateUtils
-import android.view.KeyEvent as NativeKeyEvent
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
@@ -14,10 +13,12 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +31,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -54,6 +57,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -91,7 +95,6 @@ import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.FocusPoint
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
-import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import io.github.loupgarou911xd.camera.core.ui.R as UiR
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -109,10 +112,13 @@ internal fun CaptureContent(
 ) {
     val keyFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { keyFocus.requestFocus() }
+    val scope = rememberCoroutineScope()
+    val keys = remember(scope) { HardwareKeys(scope) }
 
     val view = LocalView.current
-    DisposableEffect(state.isRecording) {
-        view.keepScreenOn = state.isRecording
+    val staysOn = state.isRecording || state.series.isRunning || state.exposingNs != null
+    DisposableEffect(staysOn) {
+        view.keepScreenOn = staysOn
         onDispose { view.keepScreenOn = false }
     }
 
@@ -120,7 +126,7 @@ internal fun CaptureContent(
         Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onPreviewKeyEvent { onVolumeKey(it.nativeKeyEvent, state, actions) }
+            .onPreviewKeyEvent { keys.onKey(it.nativeKeyEvent, state, actions) }
             .focusRequester(keyFocus)
             .focusable(),
     ) {
@@ -130,6 +136,14 @@ internal fun CaptureContent(
 
         (state.engine as? EngineState.Failed)?.let {
             Failure(it.reason, actions::onRetry, Modifier.align(Alignment.Center))
+        }
+        exposureCountdown(state.exposingNs)?.let {
+            Text(
+                stringResource(R.string.exposing_seconds, it),
+                color = Color.White,
+                style = MaterialTheme.typography.displaySmall,
+                modifier = Modifier.align(Alignment.Center).background(SCRIM, CircleShape).padding(horizontal = 16.dp),
+            )
         }
         state.countdown?.let {
             Text(
@@ -152,6 +166,19 @@ internal fun CaptureContent(
                 wide -> AbsoluteAlignment.CenterRight
                 else -> Alignment.BottomCenter
             }
+            val showsPanels = state.mode == CaptureMode.PRO
+            if (showsPanels && wide) {
+                // Beside the controls and above or below the top row, which keeps its place on the phone.
+                Column(
+                    modifier = Modifier
+                        .align(if (halfTurn) AbsoluteAlignment.BottomRight else AbsoluteAlignment.TopLeft)
+                        .safeDrawingPadding()
+                        .padding(if (halfTurn) PaddingValues(bottom = 64.dp) else PaddingValues(top = 64.dp))
+                        .padding(horizontal = 16.dp)
+                        .width((maxWidth - 348.dp).coerceIn(240.dp, 480.dp)),
+                    verticalArrangement = turningColumn(Arrangement.spacedBy(8.dp)),
+                ) { Panels(state, actions) }
+            }
             Column(
                 modifier = Modifier
                     .align(end)
@@ -162,10 +189,11 @@ internal fun CaptureContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Messages(state.message, actions)
+                if (showsPanels && !wide) Panels(state, actions)
                 LensRow(state, actions)
                 if (state.modes.size > 1) {
                     // The space stays while recording so that the other controls do not move.
-                    Box(Modifier.height(48.dp)) { if (!state.isRecording) ModeRow(state, actions::onMode) }
+                    Box(Modifier.height(48.dp)) { if (!state.isRecording && !state.series.isRunning) ModeRow(state, actions::onMode) }
                 }
                 ShutterRow(state, actions, onOpenLastShot)
             }
@@ -174,22 +202,29 @@ internal fun CaptureContent(
 }
 
 @Composable
+private fun Panels(state: CaptureUiState, actions: CaptureActions) {
+    SeriesPanel(state, actions.series)
+    ProPanel(state, actions.pro)
+}
+
+/** The seconds that a long exposure still takes, or null if there is none. */
+@Composable
+private fun exposureCountdown(exposingNs: Long?): Int? {
+    var left by remember(exposingNs) { mutableStateOf(exposingNs?.let { ((it + 999_999_999) / 1_000_000_000).toInt() }) }
+    LaunchedEffect(exposingNs) {
+        while ((left ?: 0) > 0) {
+            delay(1_000)
+            left = left?.minus(1)
+        }
+    }
+    return left
+}
+
+@Composable
 private fun currentDisplayDegrees(): Int {
     // Reading the configuration makes this run again when the screen turns.
     LocalConfiguration.current
     return (LocalView.current.display?.rotation ?: 0) * 90
-}
-
-private fun onVolumeKey(event: NativeKeyEvent, state: CaptureUiState, actions: CaptureActions): Boolean {
-    val up = event.keyCode == NativeKeyEvent.KEYCODE_VOLUME_UP
-    if (!up && event.keyCode != NativeKeyEvent.KEYCODE_VOLUME_DOWN) return false
-    val pressed = event.action == NativeKeyEvent.ACTION_DOWN
-    when (state.settings.volumeKeys) {
-        VolumeKeyAction.SYSTEM -> return false
-        VolumeKeyAction.SHUTTER -> if (pressed && event.repeatCount == 0) actions.onShutter()
-        VolumeKeyAction.ZOOM -> if (pressed) actions.onZoom(state.controls.zoom * if (up) 1.1f else 1 / 1.1f)
-    }
-    return true
 }
 
 @Composable
@@ -258,6 +293,7 @@ private fun Viewfinder(
     ) {
         preview(Modifier.fillMaxSize())
         if (state.settings.grid) Grid(Modifier.fillMaxSize())
+        AidsOverlay(state, displayDegrees, Modifier.fillMaxSize())
         if (state.settings.level) Level(displayDegrees, Modifier.fillMaxSize())
         touched?.let { centre ->
             Box(
@@ -292,13 +328,20 @@ private class ModeSwipe {
 
 @Composable
 private fun ModeRow(state: CaptureUiState, onMode: (CaptureMode) -> Unit) {
-    Row(Modifier.background(SCRIM, CircleShape), horizontalArrangement = turningRow(Arrangement.Start)) {
+    Row(
+        // With large text or on a small screen, not every mode fits at once.
+        modifier = Modifier.clip(CircleShape).background(SCRIM).horizontalScroll(rememberScrollState()),
+        horizontalArrangement = turningRow(Arrangement.Start),
+    ) {
         for (option in state.modes) {
             val active = option == state.mode
+            val place = remember { BringIntoViewRequester() }
+            if (active) LaunchedEffect(state.modes) { place.bringIntoView() }
             Box(
                 modifier = Modifier
+                    .bringIntoViewRequester(place)
                     .heightIn(min = 48.dp)
-                    .widthIn(min = 80.dp)
+                    .widthIn(min = 72.dp)
                     .clip(CircleShape)
                     .background(if (active) Color.White else Color.Transparent)
                     .selectable(active, role = Role.Tab) { onMode(option) }
@@ -338,7 +381,14 @@ private fun TopRow(
             ChoiceMenu(
                 icon = flashIcon(state.controls.flash),
                 label = R.string.flash_label,
-                options = if (state.mode == CaptureMode.PHOTO) FlashMode.entries else STEADY_LIGHT,
+                options = when {
+                    !state.mode.takesPhotos -> STEADY_LIGHT
+                    // There is nothing to measure for an exposure that is set by hand.
+                    state.mode == CaptureMode.PRO && state.controls.manual.exposure != null ->
+                        FlashMode.entries - FlashMode.AUTO
+
+                    else -> FlashMode.entries
+                },
                 selected = state.controls.flash,
                 name = { stringResource(flashName(it)) },
                 onSelect = actions::onFlash,
@@ -358,6 +408,7 @@ private fun TopRow(
                 onSelect = actions::onTimer,
             )
         }
+        if (state.mode.takesPhotos) AidsButton(state, actions.aids)
         PrivacyButton(state.settings.privacy, actions::onPrivacy)
         if (onOpenSettings != null) {
             PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onOpenSettings)
@@ -534,7 +585,7 @@ private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLas
                     stringResource(if (paused) R.string.resume_recording else R.string.pause_recording),
                     actions::onPause,
                 )
-            } else if (state.canFlip) {
+            } else if (state.canFlip && !state.series.isRunning) {
                 PictureButton(R.drawable.ic_flip, stringResource(R.string.flip_camera), actions::onFlipCamera)
             }
         }
@@ -547,12 +598,14 @@ private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
     val label = stringResource(
         when {
             counting -> R.string.stop_timer
+            state.series.isRunning -> R.string.stop_series
             state.isRecording -> R.string.stop_recording
             state.mode == CaptureMode.VIDEO -> R.string.record_video
             else -> R.string.take_photo
         },
     )
-    val shape = if (state.isRecording) MaterialTheme.shapes.small else CircleShape
+    val showsStop = state.isRecording || state.series.isRunning
+    val shape = if (showsStop) MaterialTheme.shapes.small else CircleShape
     val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
     val enabled = state.shutterEnabled || counting
     Box(
@@ -563,7 +616,7 @@ private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = actions::onShutter)
             .semantics { contentDescription = label }
-            .padding(if (state.isRecording) 24.dp else 8.dp)
+            .padding(if (showsStop) 24.dp else 8.dp)
             .background(fill, shape),
     )
 }
@@ -603,7 +656,11 @@ private fun Messages(message: CaptureMessage?, actions: CaptureActions) {
         return
     }
     val host = remember { SnackbarHostState() }
-    val text = message?.let { stringResource(textFor(it)) }
+    val text = when (message) {
+        null -> null
+        is CaptureMessage.Note -> stringResource(message.text, *message.args.toTypedArray())
+        else -> stringResource(textFor(message))
+    }
     LaunchedEffect(text) {
         if (text == null) return@LaunchedEffect
         host.showSnackbar(text)
@@ -630,6 +687,11 @@ private fun textFor(message: CaptureMessage) = when (message) {
     CaptureMessage.StorageFull -> R.string.storage_full
     CaptureMessage.SaveFailed -> R.string.save_failed
     CaptureMessage.CaptureFailed -> R.string.capture_failed
+    CaptureMessage.PhotoGivenUp -> R.string.photo_given_up
+    CaptureMessage.PhotoMissing -> R.string.photo_missing
+    CaptureMessage.RawMissing -> R.string.raw_missing
+    CaptureMessage.NotStraightened -> R.string.not_straightened
+    is CaptureMessage.Note -> message.text
     CaptureMessage.UsedDefaultFolder -> R.string.used_default_folder
     CaptureMessage.RecordingWithoutSound -> R.string.recording_without_sound
     CaptureMessage.RecordingInterrupted -> R.string.recording_interrupted
@@ -655,7 +717,7 @@ private val CaptureUiState.modes
         when (it) {
             CaptureMode.SCAN -> canScan
             CaptureMode.PHOTO -> true
-            CaptureMode.PRO -> false
+            CaptureMode.PRO -> canUsePro
             CaptureMode.VIDEO -> canRecord
         }
     }

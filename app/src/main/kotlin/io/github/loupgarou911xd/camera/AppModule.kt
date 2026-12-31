@@ -17,6 +17,7 @@ import io.github.loupgarou911xd.camera.core.media.AndroidDngWriter
 import io.github.loupgarou911xd.camera.core.media.AndroidImageEncoder
 import io.github.loupgarou911xd.camera.core.media.AndroidMediaStorage
 import io.github.loupgarou911xd.camera.core.media.FileNamer
+import io.github.loupgarou911xd.camera.core.media.ImageEncoder
 import io.github.loupgarou911xd.camera.core.media.MediaStorage
 import io.github.loupgarou911xd.camera.core.media.PendingVideoSaver
 import io.github.loupgarou911xd.camera.core.media.PhotoSaver
@@ -25,8 +26,10 @@ import io.github.loupgarou911xd.camera.core.media.VideoSaver
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
 import io.github.loupgarou911xd.camera.feature.capture.AndroidLocationSource
+import io.github.loupgarou911xd.camera.feature.capture.AndroidSeriesHost
 import io.github.loupgarou911xd.camera.feature.capture.LocationSource
 import io.github.loupgarou911xd.camera.feature.capture.Microphone
+import io.github.loupgarou911xd.camera.feature.capture.SeriesHost
 import java.io.File
 import java.time.Clock
 import javax.inject.Singleton
@@ -55,6 +58,12 @@ object AppModule {
     @Provides
     @Singleton
     fun imageEncoder(@ApplicationContext context: Context) = AndroidImageEncoder(context)
+
+    @Provides
+    fun anyEncoder(encoder: AndroidImageEncoder): ImageEncoder = encoder
+
+    @Provides
+    fun seriesHost(@ApplicationContext context: Context): SeriesHost = AndroidSeriesHost(context)
 
     @Provides
     @Singleton

@@ -3,15 +3,28 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.location.Location
 import android.os.ParcelFileDescriptor
+import io.github.loupgarou911xd.camera.core.camera.CaptureControls
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
+import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
+import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
+import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.camera.ManualControls
+import io.github.loupgarou911xd.camera.core.camera.limitedTo
+import io.github.loupgarou911xd.camera.core.media.EncodedPhoto
+import io.github.loupgarou911xd.camera.core.media.ImageEncoder
 import io.github.loupgarou911xd.camera.core.media.PendingMedia
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.media.PhotoSaver
+import io.github.loupgarou911xd.camera.core.media.PhotoSource
 import io.github.loupgarou911xd.camera.core.media.SaveResult
 import io.github.loupgarou911xd.camera.core.media.VideoSaver
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
+import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -71,4 +84,73 @@ internal class FakeVideoSaver : VideoSaver {
     }
 
     override fun hasSpaceFor(bitRate: Int) = hasSpace
+}
+
+internal object FakeEncoder : ImageEncoder {
+    override suspend fun encode(job: PhotoJob) = EncodedPhoto(ByteArray(0))
+
+    override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean) = error("Set up your own encoder")
+}
+
+internal class FakeSeriesHost(override val folder: File = File("unused")) : SeriesHost {
+    override var batteryPercent: Int? = 80
+    override var isCharging = false
+    override var freeBytes = Long.MAX_VALUE
+    override val isTooHot = MutableStateFlow(false)
+}
+
+/** The rest of the capture screen, for testing one of its parts alone. */
+internal class FakeShotContext(
+    override val scope: CoroutineScope,
+    override val engine: FakeCameraEngine,
+    lens: LensCapabilities = engine.lenses.value.first(),
+    mode: CaptureMode = CaptureMode.PRO,
+    override val settings: FakeSettings = FakeSettings(),
+    override val encoder: ImageEncoder = FakeEncoder,
+    override val host: FakeSeriesHost = FakeSeriesHost(),
+) : ShotContext {
+    override val cameras = MutableStateFlow(CameraSetup(mode, lens, isOpen = true))
+    override val camera get() = cameras.value
+
+    /** Every photo that was asked for, with its own values and name. */
+    val shots = mutableListOf<Pair<ManualControls?, String?>>()
+    val saved = mutableListOf<PhotoJob>()
+    val messages = mutableListOf<CaptureMessage>()
+
+    /** What happens when a photo is taken. Its result tells whether that worked. */
+    var onShoot: suspend () -> Boolean = { true }
+
+    override fun setControls(change: CaptureControls.() -> CaptureControls) {
+        cameras.update { setup ->
+            val changed = setup.controls.change()
+            setup.copy(controls = changed.copy(manual = changed.manual.limitedTo(setup.lens!!)))
+        }
+        engine.update(camera.controls)
+    }
+
+    override suspend fun shoot(manual: ManualControls?, name: String?): Boolean {
+        shots += manual to name
+        return onShoot()
+    }
+
+    override suspend fun jobFor(frame: CapturedFrame, name: String?) = PhotoJob(
+        source = (frame.photo as? ImageData.Jpeg)?.let { PhotoSource.Jpeg(it.bytes) },
+        rotation = frame.rotationDegrees,
+        mirrored = frame.mirrored,
+        metadata = null,
+        format = settings.settings.value.format,
+        quality = settings.settings.value.quality,
+        privacy = settings.settings.value.privacy,
+        folderUri = settings.settings.value.folderUri,
+        name = name,
+    )
+
+    override suspend fun save(job: PhotoJob): SaveResult {
+        saved += job
+        return SaveResult.Saved("content://${saved.size}", usedFallbackFolder = false)
+    }
+
+    override fun report(message: CaptureMessage) {
+        messages += message
+    }
 }

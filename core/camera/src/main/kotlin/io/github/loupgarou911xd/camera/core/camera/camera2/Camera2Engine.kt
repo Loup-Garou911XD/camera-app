@@ -938,7 +938,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         const val SCENE_SETTLE_MS = 1_000L
         const val ANALYSIS_BUFFERS = 2
         const val CLOSE_TIMEOUT_MS = 2_000L
-        const val STILL_GRACE_MS = 5_000L
+        const val STILL_GRACE_MS = 10_000L
         const val MAX_ERRORS = 20
     }
 }

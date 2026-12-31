@@ -64,7 +64,7 @@ class VideoViewModelTest {
 
     /** Opens the camera in video mode and keeps the state up to date, as the screen would. */
     private fun TestScope.inVideoMode(): CaptureViewModel {
-        val viewModel = CaptureViewModel(engine, FakeSaver(), videos, settings, location, { microphoneAllowed })
+        val viewModel = CaptureViewModel(engine, FakeSaver(), videos, settings, location, { microphoneAllowed }, FakeEncoder, FakeSeriesHost())
         opened += viewModel
         viewModel.timeSource = testScheduler.timeSource
         backgroundScope.launch { viewModel.state.collect {} }

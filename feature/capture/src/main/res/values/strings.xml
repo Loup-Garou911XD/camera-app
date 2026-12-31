@@ -69,4 +69,10 @@
     <string name="recording_out_of_space">Your phone is almost out of space. The video up to that point is saved.</string>
     <string name="recording_failed">Recording could not start. Another app may be using the microphone or camera.</string>
     <string name="nothing_recorded">Nothing was recorded.</string>
+    <string name="stop_series">Stop</string>
+    <string name="exposing_seconds">%1$d s</string>
+    <string name="photo_given_up">You left during a long exposure, so that photo could not be finished.</string>
+    <string name="photo_missing">Only the RAW file was saved. The photo is missing.</string>
+    <string name="raw_missing">Only the photo was saved. The RAW file is missing.</string>
+    <string name="not_straightened">There was not enough memory to straighten the photo, so it was saved as it is.</string>
 </resources>

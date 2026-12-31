@@ -3,11 +3,9 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.view.KeyEvent as NativeKeyEvent
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
@@ -15,6 +13,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyPress
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
@@ -34,7 +35,9 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
@@ -44,6 +47,8 @@ import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.FocusPoint
 import io.github.loupgarou911xd.camera.core.camera.LensChoice
+import io.github.loupgarou911xd.camera.core.camera.ManualControls
+import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
@@ -82,17 +87,18 @@ class CaptureContentTest {
     @Before
     fun setUp() = compose.setContent {
         CameraTheme {
-            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
-                Box(if (landscape) Modifier.requiredSize(640.dp, 320.dp) else Modifier) {
-                    CaptureContent(
-                        state = state,
-                        actions = actions,
-                        onOpenSettings = { openedSettings++ },
-                        onOpenLastShot = {},
-                        displayDegrees = displayDegrees,
-                        preview = { modifier -> Box(modifier) },
-                    )
-                }
+            val text = DeviceConfigurationOverride.FontScale(fontScale)
+            // Drawn smaller where the screen is not wide enough, so that nothing lies outside it.
+            val size = DeviceConfigurationOverride.ForcedSize(DpSize(640.dp, 320.dp))
+            DeviceConfigurationOverride(if (landscape) size then text else text) {
+                CaptureContent(
+                    state = state,
+                    actions = actions,
+                    onOpenSettings = { openedSettings++ },
+                    onOpenLastShot = {},
+                    displayDegrees = displayDegrees,
+                    preview = { modifier -> Box(modifier) },
+                )
             }
         }
     }
@@ -354,6 +360,51 @@ class CaptureContentTest {
     }
 
     @Test
+    fun everyModeCanBeReachedOnASmallScreenWithTheLargestText() {
+        state = state.copy(canRecord = true, canScan = true, canUsePro = true)
+        fontScale = 2f
+        for (isLandscape in listOf(false, true)) {
+            landscape = isLandscape
+            for (mode in listOf("Scan", "Photo", "Pro", "Video")) {
+                compose.onNodeWithText(mode).performScrollTo().assertIsDisplayed().performClick()
+            }
+        }
+        assertEquals(CaptureMode.entries + CaptureMode.entries, actions.mode)
+    }
+
+    @Test
+    fun theModeInUseIsInView() {
+        fontScale = 2f
+        state = state.copy(canRecord = true, canScan = true, canUsePro = true, mode = CaptureMode.VIDEO)
+        compose.waitForIdle()
+        val name = compose.onNodeWithText("Video").fetchSemanticsNode()
+        val screen = compose.onRoot().fetchSemanticsNode().size.width
+        assertTrue("${name.boundsInRoot}", name.boundsInRoot.width >= name.size.width - 1 && name.boundsInRoot.right <= screen)
+    }
+
+    @Test
+    fun aLongExposureCountsDown() {
+        compose.mainClock.autoAdvance = false
+        state = state.copy(mode = CaptureMode.PRO, canUsePro = true, exposingNs = 3_200_000_000)
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("4 s").assertExists()
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("2 s").assertExists()
+        state = state.copy(exposingNs = null)
+        compose.mainClock.advanceTimeBy(100)
+        compose.onNodeWithText("2 s").assertDoesNotExist()
+    }
+
+    @Test
+    fun manualExposureOffersNoAutomaticFlash() {
+        val manual = ManualControls(ManualExposure(100, 1_000_000))
+        state = state.copy(mode = CaptureMode.PRO, canUsePro = true, controls = CaptureControls(manual = manual))
+        compose.onNodeWithContentDescription("Flash: off").performClick()
+        compose.onNodeWithText("On").assertExists()
+        compose.onNodeWithText("Auto").assertDoesNotExist()
+    }
+
+    @Test
     fun swipingFollowsTheTurnedModes() {
         state = state.copy(canRecord = true, canScan = true)
         landscape = true
@@ -369,6 +420,9 @@ class CaptureContentTest {
     }
 
     private class RecordedActions : CaptureActions {
+        override val pro = object : ProActions {}
+        override val aids = object : AidActions {}
+        override val series = object : SeriesActions {}
         var shutter = 0
         var pause = 0
         val mode = mutableListOf<CaptureMode>()

@@ -34,6 +34,7 @@ import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
+import io.github.loupgarou911xd.camera.feature.capture.AndroidSeriesHost
 import io.github.loupgarou911xd.camera.feature.capture.CaptureViewModel
 import io.github.loupgarou911xd.camera.feature.capture.LocationSource
 import io.github.loupgarou911xd.camera.feature.capture.Microphone
@@ -90,6 +91,8 @@ class ExternalCaptureActivity : ComponentActivity() {
             RequestSettings(settings),
             location,
             microphone,
+            encoder,
+            AndroidSeriesHost(applicationContext),
         ).also { it.useOnly(if (wantsVideo) CaptureMode.VIDEO else CaptureMode.PHOTO) }
     }
 
