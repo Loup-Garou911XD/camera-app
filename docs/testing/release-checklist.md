@@ -29,7 +29,7 @@ Delete the photos and videos you took when you are done.
 
 ## Night photos
 
-`NightModeTest` checks the moon, two photos in a row and the self-timer with made-up darkness on the emulator. The points below are for a real dark room.
+`MergedPhotoTest` checks the moon, two photos in a row and the self-timer with made-up darkness on the emulator. The points below are for a real dark room.
 
 - [ ] With Auto, the moon lights up about a second after it gets dark, once, and goes out in light.
 - [ ] A night photo from the hand and one lying still are clearly better than ordinary photos of the same dark scene.
@@ -38,7 +38,20 @@ Delete the photos and videos you took when you are done.
 - [ ] With the self-timer, switching the light off during the countdown still gives a photo.
 - [ ] A lamp in a dark room keeps its shape and colour.
 - [ ] Stopping early, leaving the app and turning the phone away each still save one photo.
-- [ ] TalkBack reads the moon with its state, and "Hold still".
+- [ ] TalkBack reads the button with its state, and "Hold still".
+
+## HDR photos
+
+`MergedPhotoTest` checks Auto, HDR and night in turn, and the self-timer with made-up contrast on the emulator. The points below need a real room with a sunny window.
+
+- [ ] With Auto, the letters HDR light up about a second after the window comes into view, and go out in even light.
+- [ ] Moving the phone around for a minute in daily scenes does not switch it back and forth, and the camera's restart hardly shows.
+- [ ] The photo shows the room as bright as an ordinary photo and what is outside the window. It looks natural.
+- [ ] There are no light or dark rims along the window frame, and no steps on smooth dark walls.
+- [ ] Someone walking past the window leaves one outline.
+- [ ] A scene with little contrast and HDR chosen by hand looks like an ordinary photo.
+- [ ] The next photo can be taken at once, and the last one is saved within 4 seconds.
+- [ ] TalkBack says whether the next photo will be a night or an HDR photo.
 
 ## Video
 

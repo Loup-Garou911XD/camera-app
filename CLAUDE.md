@@ -60,11 +60,12 @@ CI (`.github/workflows/ci.yml`) runs on every push and cancels an earlier run on
 - With `PrivacyLevel.PRIVATE`, `JpegSanitizer`, `Mp4Sanitizer` and `DngSanitizer` remove details, and names are random. If cleaning fails, nothing is saved silently: `SaveResult.StripFailed` makes the user decide.
 - RAW and photo are saved as two files with one name. `SaveResult.Saved.missing` names a half that was lost.
 
-**Merging (`core:imaging`).** Plain Kotlin without Android, so it is tested on the JVM with drawn scenes (`Scenes` in `testFixtures`). `Aligner` finds how each shot moved, `Merger` averages what fits the base shot and leaves out what moved, and `Brightness` undoes the camera's curve and brightens. Memory is tight: pictures have at most 16 megapixels, buffers are reused, and no more than four shots are open at once.
+**Merging (`core:imaging`).** Plain Kotlin without Android, so it is tested on the JVM with drawn scenes (`Scenes` and `Room` in `testFixtures`). `Aligner` finds how each shot moved, `Merger` averages what fits the base shot and leaves out what moved, and a `Finish` undoes the camera's curve and brightens: `Brightness` everything alike for night, `AreaBrightness` with a `LightMap` only the dark areas for HDR. Memory is tight: pictures have at most 16 megapixels, buffers are reused, and no more than four shots are open at once.
 
 **Capture screen (`feature:capture`).** `CaptureViewModel` exposes one immutable `CaptureUiState`, and `CaptureContent` draws any state without a camera, which is how the screen tests work.
-- Pro dial, live aids, series and night photos are separate parts, each with its own controller, actions, composables and strings file. They reach the rest only through `ShotContext`; test them alone with `FakeShotContext`.
-- `NightController` takes night photos in Photo mode. The session must be opened with `forMerging`, so the camera restarts when the moon lights up. The shots are merged while they arrive, and `PhotoSource.Made` finishes the picture only when the saver asks for it.
+- Pro dial, live aids, series and merged photos are separate parts, each with its own controller, actions, composables and strings file. They reach the rest only through `ShotContext`; test them alone with `FakeShotContext`.
+- `MergeController` takes night and HDR photos in Photo mode, planned by `NightPlanner` and `HdrPlanner`. Both need a session opened with `forMerging`, so the camera restarts when one of them begins or ends, but not between them. `ContrastWatch` decides when Auto takes HDR. The shots are merged while they arrive, and `PhotoSource.Made` finishes the picture only when the saver asks for it.
+- The engine has room for one analyzer. On this screen `LiveFrames` owns it and shares the frames. Frames wanted only by HDR are optional: they never cost the photo anything.
 - Once a photo is being taken it runs under `NonCancellable`. While `isOccupied` is true, nothing may restart the camera.
 - In reverse landscape, `LocalHalfTurn` mirrors the layout so that each control stays at the same place on the phone. Use `turningRow` and `turningColumn` for new rows and columns.
 
