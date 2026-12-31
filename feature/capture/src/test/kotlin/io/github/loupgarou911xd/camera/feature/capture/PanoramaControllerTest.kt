@@ -46,8 +46,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -177,10 +179,13 @@ class PanoramaControllerTest {
         }
     }
 
-    private inner class Alone(scope: TestScope, lens: LensCapabilities, shotJoin: ShotJoin) {
+    private inner class Alone(scope: TestScope, lens: LensCapabilities, shotJoin: ShotJoin, showsAll: Boolean = false) {
         val engine = scope.engineFor(lens)
-        val context = FakeShotContext(scope.backgroundScope, engine, mode = CaptureMode.PANORAMA, host = host)
+        /** With [showsAll], the state is brought up to date at once, so that nothing it says is skipped. */
+        private val shown = scope.backgroundScope.let { if (showsAll) it + UnconfinedTestDispatcher(scope.testScheduler) else it }
+        val context = FakeShotContext(shown, engine, mode = CaptureMode.PANORAMA, host = host)
         val panorama = PanoramaController(context, shotJoin)
+        val states = mutableListOf<PanoramaState>().also { all -> if (showsAll) shown.launch { panorama.state.collect(all::add) } }
         lateinit var job: Job
 
         val isRunning get() = job.isActive
@@ -188,9 +193,13 @@ class PanoramaControllerTest {
     }
 
     /** The controller alone, with the shutter pressed. */
-    private suspend fun TestScope.pressed(lens: LensCapabilities = this@PanoramaControllerTest.lens, shotJoin: ShotJoin = join): Alone {
+    private suspend fun TestScope.pressed(
+        lens: LensCapabilities = this@PanoramaControllerTest.lens,
+        shotJoin: ShotJoin = join,
+        showsAll: Boolean = false,
+    ): Alone {
         host.turning = turning
-        val alone = Alone(this, lens, shotJoin)
+        val alone = Alone(this, lens, shotJoin, showsAll)
         alone.context.metadata = PhotoMetadata(100, exposureNs, 1.8f, 5f, Instant.EPOCH, null)
         alone.engine.open(SessionConfig(lens.id, CaptureMode.PANORAMA, StillFormat.JPEG, null))
         alone.job = backgroundScope.launch { alone.panorama.run() }
@@ -528,6 +537,68 @@ class PanoramaControllerTest {
         alone.assertClean()
     }
 
+    /** It says so from the end of the turn until it is over, without a break, and at no other time. */
+    private fun Alone.assertSaidThatItEnds(name: String) {
+        val during = states.filter { it.isRunning }
+        assertFalse("$name: too early", during.first().isEnding)
+        assertTrue("$name: never said", during.last().isEnding)
+        assertTrue("$name: with a break", during.dropWhile { !it.isEnding }.all { it.isEnding })
+        assertFalse("$name: still said", states.last().isRunning || states.last().isEnding)
+    }
+
+    @Test
+    fun `the state says that the turn is ending, whatever ends it`() = runTest {
+        val more = listOf<Pair<String, suspend TestScope.(Alone) -> Unit>>(
+            "completing it" to { turn(120f) },
+            "turning back" to { turn(-25f) },
+            "turning too fast" to { turn(90f, speed = 900f) },
+            "a photo that does not fit" to { join.refusesAt = 2; turn(30f) },
+            "a failed photo" to { failsAt = asked.size; turn(30f) },
+            "a photo that never arrives" to { it.engine.exposure = CompletableDeferred(); turn(22f); turn(0f, ms = 8_000) },
+            "too little memory" to { join.lacksMemory = { true }; turn(30f) },
+        )
+        for ((name, end) in ends.map { it.first to it.third } + more) {
+            host.heat.value = Heat.FINE
+            asked.clear()
+            join.begun.clear()
+            join.refusesAt = -1
+            join.lacksMemory = { false }
+            failsAt = -1
+            val alone = pressed(showsAll = true)
+            turn(30f)
+            assertFalse(name, alone.states.any { it.isEnding })
+            end(alone)
+            turn(0f, ms = 1_000)
+            alone.assertSaidThatItEnds(name)
+            alone.assertClean()
+        }
+    }
+
+    @Test
+    fun `the state says so if the turn ends before its first photo`() = runTest {
+        val steep = pressed(showsAll = true)
+        move(Attitude.of(yaw, 60f, 0f))
+        turn(0f, ms = 500)
+        steep.assertSaidThatItEnds("too steep")
+
+        failsAt = 0
+        val failed = pressed(showsAll = true)
+        turn(5f)
+        failed.assertSaidThatItEnds("no first photo")
+
+        // While focus and exposure come to rest.
+        val early = Alone(this, lens, join, showsAll = true)
+        early.engine.open(SessionConfig(lens.id, CaptureMode.PANORAMA, StillFormat.JPEG, null))
+        val settling = CompletableDeferred<Unit>().also { early.engine.settling = it }
+        early.job = backgroundScope.launch { early.panorama.run() }
+        runCurrent()
+        early.panorama.stop()
+        assertTrue("At once", early.panorama.state.value.isEnding)
+        settling.complete(Unit)
+        turn(0f, ms = 500)
+        early.assertSaidThatItEnds("a press at once")
+    }
+
     private val notStarted = CaptureMessage.Note(R.string.panorama_not_started)
 
     @Test
@@ -765,9 +836,17 @@ class PanoramaControllerTest {
         viewModel.onShutter()
         turn(50f)
         assertTrue(viewModel.state.value.shutterEnabled)
+        // The fourth photo is still being joined.
+        join.joinMs = 300
+        turn(14f)
         viewModel.onShutter()
-        assertTrue(viewModel.state.value.isOccupied)
-        turn(0f, ms = 500)
+        runCurrent()
+        assertTrue(viewModel.state.value.isOccupied && viewModel.state.value.panorama.isEnding)
+        assertFalse("There is nothing more to stop", viewModel.state.value.shutterEnabled)
+        val photos = asked.size
+        viewModel.onShutter()
+        turn(0f, ms = 1_000)
+        assertEquals("A third press does nothing", photos, asked.size)
         assertTrue(saver.jobs.single().isPanorama())
         assertEquals(1, viewModel.state.value.shots.size)
         assertFalse(viewModel.state.value.isOccupied)

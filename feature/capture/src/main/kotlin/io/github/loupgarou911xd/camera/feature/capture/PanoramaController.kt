@@ -51,6 +51,8 @@ data class PanoramaState(
     val isOffered: Boolean = false,
     /** From the press until the camera may be restarted. */
     val isRunning: Boolean = false,
+    /** From the moment the turn is to end, for whatever reason, until it is over. */
+    val isEnding: Boolean = false,
     /** What to do now, or null as long as focus and exposure come to rest. */
     val advice: Advice? = null,
     /** What has been joined so far. */
@@ -67,14 +69,14 @@ class PanoramaController internal constructor(
     private val context: ShotContext,
     private val join: ShotJoin,
 ) : PanoramaActions {
-    private data class Shown(val isRunning: Boolean = false, val advice: Advice? = null, val strip: Strip? = null)
+    private data class Shown(val isRunning: Boolean = false, val isEnding: Boolean = false, val advice: Advice? = null, val strip: Strip? = null)
 
     private val shown = MutableStateFlow(Shown())
     private var turn: Turn? = null
 
     val state: StateFlow<PanoramaState> = combine(context.cameras, shown) { camera, shown ->
         val isOffered = camera.lens?.canTurn == true && !camera.isForOtherApp && context.host.turning != null
-        PanoramaState(isOffered, shown.isRunning, shown.advice, shown.strip)
+        PanoramaState(isOffered, shown.isRunning, shown.isEnding, shown.advice, shown.strip)
     }.stateIn(context.scope, SharingStarted.Eagerly, PanoramaState())
 
     /** Unlike [state], this is never behind. */
@@ -190,7 +192,9 @@ class PanoramaController internal constructor(
         val whyNone get() = if (note == R.string.panorama_interrupted) R.string.panorama_not_started else note
 
         fun end(@StringRes note: Int? = null) {
-            if (ending.complete(Unit)) this.note = note
+            if (!ending.complete(Unit)) return
+            this.note = note
+            shown.update { it.copy(isEnding = true) }
         }
 
         /** Returns false if there was not even one photo. */
@@ -241,6 +245,7 @@ class PanoramaController internal constructor(
             val readings = try {
                 context.engine.settle() ?: CameraReadings(null, null, null)
             } catch (_: EngineException) {
+                end()
                 return false
             }
             val fixed = fixed(readings, lens)

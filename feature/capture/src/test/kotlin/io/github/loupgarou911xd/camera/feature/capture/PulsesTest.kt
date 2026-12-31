@@ -7,13 +7,13 @@ import org.junit.Test
 class PulsesTest {
     private val pulses = Pulses()
 
-    private fun next(covered: Float?, end: End? = null, isRunning: Boolean = covered != null) = pulses.next(
-        PanoramaState(true, isRunning, covered?.let { Advice(false, null, it, null, end) }),
+    private fun next(covered: Float?, isEnding: Boolean = false, isRunning: Boolean = covered != null) = pulses.next(
+        PanoramaState(true, isRunning, isEnding, covered?.let { Advice(false, null, it, null, null) }),
     )
 
     @Test
     fun `every photo is felt once and the end instead of the last one`() {
-        val felt = listOf(next(null), next(null, isRunning = true), next(0f), next(50f), next(50f), next(65f), next(180f, End.COMPLETE), next(null))
+        val felt = listOf(next(null), next(null, isRunning = true), next(0f), next(50f), next(50f), next(65f), next(180f, isEnding = true), next(null))
         assertEquals(listOf(null, null, null, Pulse.PHOTO, null, Pulse.PHOTO, Pulse.END, null), felt)
     }
 

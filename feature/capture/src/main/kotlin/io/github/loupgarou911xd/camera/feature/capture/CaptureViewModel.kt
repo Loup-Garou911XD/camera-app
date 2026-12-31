@@ -309,8 +309,9 @@ class CaptureViewModel @Inject constructor(
                 panorama = panorama,
                 readings = readings,
                 liveFrames = liveFrames,
-                // The shutter stops what is running.
-                shutterEnabled = basic.shutterEnabled || series.isRunning || merge.isRunning || panorama.isRunning,
+                // The shutter stops what is running, except for a panorama that is ending already.
+                shutterEnabled = !panorama.isEnding &&
+                    (basic.shutterEnabled || series.isRunning || merge.isRunning || panorama.isRunning),
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
 

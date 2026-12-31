@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import io.github.loupgarou911xd.camera.core.imaging.Strip
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -74,7 +77,7 @@ internal fun PanoramaGuide(state: PanoramaState, displayDegrees: Int, phoneDegre
             textAlign = TextAlign.Center,
             modifier = Modifier.testTag("hint").semantics {
                 // What has to be put right cannot wait until the progress is spoken.
-                val isUrgent = advice?.hint != null && advice.hint != Hint.TURN
+                val isUrgent = advice?.hint != null && advice.hint != Hint.TURN && !state.isEnding
                 liveRegion = if (isUrgent) LiveRegionMode.Assertive else LiveRegionMode.Polite
             },
         )
@@ -96,7 +99,7 @@ internal fun PanoramaGuide(state: PanoramaState, displayDegrees: Int, phoneDegre
 private fun Growing(state: PanoramaState, modifier: Modifier) {
     val picture = rememberPicture(state.strip)
     val direction = state.advice?.direction
-    val isTurning = state.advice != null && state.advice.end == null
+    val isTurning = state.advice != null && !state.isEnding
     Row(
         modifier = modifier.fillMaxWidth().height(STRIP_HEIGHT),
         horizontalArrangement = when (direction) {
@@ -172,8 +175,8 @@ private fun wordsFor(state: PanoramaState): Int {
     val advice = state.advice
     return when {
         !state.isRunning -> R.string.panorama_begin
+        state.isEnding -> R.string.panorama_joining
         advice == null -> R.string.panorama_wait
-        advice.end != null -> R.string.panorama_joining
         else -> when (advice.hint) {
             Hint.TURN -> R.string.panorama_turn
             Hint.SLOWER -> R.string.panorama_slower
@@ -189,16 +192,26 @@ private fun wordsFor(state: PanoramaState): Int {
     }
 }
 
-/** Makes every photo felt, and the end for longer. Android leaves it out if touch feedback is off in the system. */
+/**
+ * Makes every photo felt as one light pulse, and the end as two strong ones. Android offers kinds of feedback and each
+ * phone decides how long they are, so the rhythm tells them apart. Lengths of our own would need another permission.
+ * Android leaves all of it out if touch feedback is off in the system.
+ */
 @Composable
 internal fun PanoramaFeel(state: PanoramaState) {
     val haptics = LocalHapticFeedback.current
     val pulses = remember { Pulses() }
+    // The second pulse must come even if the state has changed meanwhile.
+    val scope = rememberCoroutineScope()
     LifecycleStartEffect(pulses) { onStopOrDispose { pulses.forget() } }
-    LaunchedEffect(state.isRunning, state.advice?.covered, state.advice?.end) {
+    LaunchedEffect(state.isRunning, state.isEnding, state.advice?.covered) {
         when (pulses.next(state)) {
             Pulse.PHOTO -> haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
-            Pulse.END -> haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            Pulse.END -> scope.launch {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                delay(BETWEEN_PULSES_MS)
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
             null -> Unit
         }
     }
@@ -216,7 +229,7 @@ internal class Pulses {
         val before = covered
         val wasTurning = isTurning
         covered = now
-        isTurning = state.isRunning && state.advice != null && state.advice.end == null
+        isTurning = state.advice != null && !state.isEnding
         return when {
             before == null -> null
             wasTurning && !isTurning -> Pulse.END
@@ -235,3 +248,4 @@ internal class Pulses {
 private val STRIP_HEIGHT = 64.dp
 private val LONGEST_ON_END = 160.dp
 private const val SPOKEN_DEGREES = 30
+private const val BETWEEN_PULSES_MS = 150L

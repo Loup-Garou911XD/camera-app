@@ -132,11 +132,11 @@ class PanoramaViewTest {
         covered: Float = 60f,
         hint: Hint? = null,
         direction: Direction? = Direction.RIGHT,
-        end: End? = null,
+        isEnding: Boolean = false,
         strip: Strip? = strip(100),
     ) {
-        val advice = Advice(takesPhoto = false, hint, covered, direction, end)
-        state = state.copy(panorama = PanoramaState(isOffered = true, isRunning = true, advice, strip))
+        val advice = Advice(takesPhoto = false, hint, covered, direction, end = null)
+        state = state.copy(panorama = PanoramaState(isOffered = true, isRunning = true, isEnding, advice, strip))
         compose.waitForIdle()
     }
 
@@ -245,8 +245,10 @@ class PanoramaViewTest {
         check("Keep turning left")
         turning(direction = Direction.RIGHT)
         check("Keep turning right")
-        turning(end = End.COMPLETE)
+        // Also after a second press, whatever the last hint was.
+        turning(hint = Hint.HIGHER, isEnding = true)
         check("Joining the photos")
+        assertEquals(emptyList<String>(), arrows())
         idle()
         check(FIRST)
     }
@@ -361,7 +363,10 @@ class PanoramaViewTest {
         turning()
         compose.onNodeWithContentDescription("Stop panorama").performClick()
         assertEquals(2, actions.shutter)
-        state = state.copy(panorama = PanoramaState(isOffered = true), countdown = 2)
+        turning(isEnding = true)
+        state = state.copy(shutterEnabled = false)
+        compose.onNodeWithContentDescription("Stop panorama").assertIsNotEnabled()
+        state = state.copy(panorama = PanoramaState(isOffered = true), shutterEnabled = true, countdown = 2)
         compose.onNodeWithContentDescription("Stop timer").assertIsDisplayed()
     }
 
@@ -462,22 +467,34 @@ class PanoramaViewTest {
     }
 
     @Test
-    fun everyPhotoIsFeltAndTheEndForLonger() {
+    fun everyPhotoIsFeltOnceAndTheEndTwice() {
+        compose.mainClock.autoAdvance = false
+        fun show(change: () -> Unit) {
+            change()
+            compose.mainClock.advanceTimeBy(100)
+        }
+        show { turning(covered = 0f, direction = null, strip = null) }
+        show { turning(covered = 50f) }
+        val photo = felt.single()
+        show { turning(covered = 180f, isEnding = true) }
+        assertEquals("The first of two", 2, felt.size)
+        // The turn may be over before the second.
+        show { idle() }
+        assertEquals(listOf(HapticFeedbackType.LongPress, HapticFeedbackType.LongPress), felt.drop(1))
+        assertTrue("Told apart also by strength", photo != HapticFeedbackType.LongPress)
+        compose.mainClock.advanceTimeBy(1_000)
+        assertEquals(3, felt.size)
+    }
+
+    @Test
+    fun everyNewPhotoIsFelt() {
         turning(covered = 0f, hint = Hint.TURN, direction = null, strip = null)
         assertEquals(emptyList<HapticFeedbackType>(), felt)
         turning(covered = 50f, direction = null)
         turning(covered = 50f, hint = Hint.SLOWER)
-        assertEquals(listOf(HapticFeedbackType.ContextClick), felt)
+        assertEquals(1, felt.size)
         turning(covered = 65f)
         assertEquals(2, felt.size)
-        turning(covered = 180f, end = End.COMPLETE)
-        assertEquals(listOf(HapticFeedbackType.LongPress), felt.drop(2))
-        idle()
-        assertEquals("Only once", 3, felt.size)
-
-        turning(covered = 50f)
-        idle()
-        assertEquals(listOf(HapticFeedbackType.ContextClick, HapticFeedbackType.LongPress), felt.drop(3))
     }
 
     @Test
