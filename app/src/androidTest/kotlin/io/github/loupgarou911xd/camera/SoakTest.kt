@@ -124,6 +124,43 @@ class SoakTest {
         }
     }
 
+    /** Chooses when night photos are taken. The button also tells the current choice. */
+    private fun chooseNight(name: String) {
+        val moon = hasContentDescription("Night photos", substring = true) and isEnabled()
+        compose.waitUntil("The moon can be tapped", 10_000) { compose.onAllNodes(moon).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(moon).performClick()
+        tap(name)
+    }
+
+    @Test
+    fun twentyNightPhotosInARowAreAllReadable() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            val moon = hasContentDescription("Night photos", substring = true)
+            compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Take photo") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            assumeTrue("No night photos", compose.onAllNodes(moon).fetchSemanticsNodes().isNotEmpty())
+            chooseNight("On")
+            try {
+                val lit = hasContentDescription("The next photo will be one", substring = true)
+                compose.waitUntil(15_000) { compose.onAllNodes(lit).fetchSemanticsNodes().isNotEmpty() }
+                repeat(NIGHT_SHOTS) { taken ->
+                    takePhoto()
+                    compose.waitUntil(30_000) { photos().size > before.size + taken }
+                }
+                val new = photos() - before
+                assertEquals(NIGHT_SHOTS, new.size)
+                for (photo in new) {
+                    val picture = resolver.openInputStream(photo)!!.use {
+                        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 })
+                    }
+                    assertTrue("$photo", picture != null && picture.width > 0)
+                }
+            } finally {
+                // Other tests expect the settings as they were.
+                chooseNight("Auto")
+            }
+        }
+    }
+
     @Test
     fun cameraStillWorksAfterRapidSwitching() {
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -161,5 +198,6 @@ class SoakTest {
     private companion object {
         const val PHOTOS = 50
         const val RAW_SHOTS = 20
+        const val NIGHT_SHOTS = 20
     }
 }
