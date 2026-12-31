@@ -21,3 +21,10 @@ So manual exposure, long exposures, RAW and all outputs together can be tested h
 - That a phone maker's camera accepts all outputs together, and how it refuses them.
 - Colour and noise details in DNG files from a real sensor.
 - Peaking on real scenes, battery use and heat during star trails, and the headset button.
+
+## Feeding the cameras other pictures
+
+`-camera-back` and `-camera-front` also take `imagefile:<file>`, `videofile:<file>` and `image360:<file>`. These cameras have no manual control and no RAW, so Pro does not appear.
+
+- With a panorama (`image360`), the picture and the gravity sensor both follow the phone when its rotation is set through the emulator's control port (`setPhysicalModel`, `ROTATION`). Checked on 2026-12-31: auto-level turns 8 degrees of tilt into at most 0.4.
+- The front camera then shows exactly what the back camera shows. To act like a real one, turn the scene one way and set the acceleration sensor to the opposite tilt, and wait until the gravity sensor has settled.
