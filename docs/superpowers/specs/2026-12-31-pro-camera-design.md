@@ -79,12 +79,14 @@ A DNG cannot be opened properly without details about the sensor. The rules are:
 | Setup | Outputs | Guaranteed by Android |
 |---|---|---|
 | Photo, no aids | Preview, photo | Yes |
-| Photo with aids | Preview, live frames, photo | On most phones: level LIMITED and above |
+| Photo with aids | Preview, live frames, photo | Yes for JPEG; for other formats only on level FULL and above |
 | RAW only with aids | Preview, live frames, RAW | Yes, on lenses with RAW |
-| RAW and photo | Preview, photo, RAW | Yes, on lenses with RAW |
+| RAW and photo | Preview, photo, RAW | Yes for JPEG, on lenses with RAW; not for other formats |
 | RAW and photo with aids | All four | No: ask the camera |
 
-The engine tries the full set. If it is refused, it drops the live frames first, then uses the smaller preview, and only then reports a failure. It publishes whether live frames are running, so the screen can hide the aids and say why.
+HEIC, WebP and PNG normally come from uncompressed pictures. If the camera refuses those next to RAW or live frames, the engine takes a JPEG of the highest quality instead and the app converts it, as it already does on lenses without such pictures.
+
+The engine tries the full set. If it is refused, it changes one thing at a time: first JPEG as the source, then no live frames, then the smaller preview. Only then does it report a failure. It publishes whether live frames are running, so the screen can hide the aids and say why.
 
 ## Auto-level
 
