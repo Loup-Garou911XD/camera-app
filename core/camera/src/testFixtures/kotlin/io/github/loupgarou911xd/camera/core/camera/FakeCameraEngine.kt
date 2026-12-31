@@ -5,8 +5,11 @@ import android.media.Image
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.yield
 
 /** An in-memory engine that follows the same state rules as the real one. */
@@ -113,6 +116,33 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         )
     }
 
+    private var series: Channel<CapturedFrame>? = null
+
+    /** What the running series was asked to do, or null if there is none. */
+    var seriesRequest: StillRequest? = null
+        private set
+
+    override fun captureContinuously(request: StillRequest): Flow<CapturedFrame> = flow {
+        requirePreview()
+        val frames = Channel<CapturedFrame>(Channel.UNLIMITED)
+        series = frames
+        seriesRequest = request
+        try {
+            for (frame in frames) emit(frame)
+        } finally {
+            series = null
+            seriesRequest = null
+        }
+    }
+
+    fun emitFrame(frame: CapturedFrame = CapturedFrame(ImageData.Jpeg(ByteArray(0)), null, 0, mirrored = false, result = null)) {
+        checkNotNull(series) { "No series is running" }.trySend(frame)
+    }
+
+    fun interruptSeries(reason: FailureReason?) {
+        checkNotNull(series) { "No series is running" }.close(EngineException(reason))
+    }
+
     override suspend fun startRecording(target: RecordingTarget) {
         requirePreview()
         yield()
@@ -144,6 +174,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         if (owner != null && owner !== this.owner) return
         if (state.value is EngineState.Recording) interruptRecording()
         sessions++
+        series?.close(EngineException(reason = null))
         liveFrames.value = false
         state.value = EngineState.Closed
     }

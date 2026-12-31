@@ -78,11 +78,13 @@ import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -142,6 +144,9 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         /** The tapped point while it is held, or null during continuous focus. */
         var heldFocus: FocusPoint? = null
         var focusTimeout: Job? = null
+
+        /** While it runs, the preview must stay off: its frames would leave gaps in the series. */
+        var series: StillCapture.Series? = null
     }
 
     private var wanted: SessionConfig? = null
@@ -230,6 +235,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     /** Closing the session would lose a photo that is being taken. */
     private suspend fun finishStill() {
+        active?.series?.interrupt()
         withTimeoutOrNull(STILL_GRACE_MS) { oneStill.withLock {} }
     }
 
@@ -280,12 +286,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             val shot = still.take(current.session, stillRequest(current, still, manual), exposureMs)
             releaseFocusLock(current)
             val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
-            val raw = shot.raw?.let { image ->
-                val info = manager.getCameraCharacteristics(current.lens.id.cameraId)
-                RawPicture(image, info, shot.result) { still.release(image) }
-            }
-            val photo = shot.photo?.let { photoOf(it, still) }
-            return CapturedFrame(photo, raw, rotation, mirrored = false, shot.result)
+            return frameOf(shot, current, still, rotation)
         } catch (e: CameraAccessException) {
             throw EngineException(reasonFor(e))
         } catch (e: CancellationException) {
@@ -294,6 +295,79 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             // The session was replaced while the photo was being prepared.
             throw EngineException(reason = null)
         }
+    }
+
+    override fun captureContinuously(request: StillRequest): Flow<CapturedFrame> = flow {
+        oneStill.withLock {
+            // Cancelling halfway through would leave the preview off.
+            val (current, series) = withContext(NonCancellable + dispatcher) { startSeries(request) }
+            try {
+                val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
+                while (true) emit(nextFrame(current, series, rotation))
+            } finally {
+                withContext(NonCancellable + dispatcher) { endSeries(current, series) }
+            }
+        }
+    }
+
+    private suspend fun startSeries(request: StillRequest): Pair<ActiveSession, StillCapture.Series> {
+        val current = active
+        val still = current?.still
+        if (still == null || _state.value != EngineState.Previewing) throw EngineException(reason = null)
+        val manual = manualFor(current, request.manual ?: controls.manual)
+        try {
+            prepareStill(current, manual)
+            val exposureMs = (manual.exposure?.shutterNs ?: 0) / 1_000_000
+            val series = still.Series(current.session, stillRequest(current, still, manual), exposureMs)
+            current.session.stopRepeating()
+            current.series = series
+            return current to series
+        } catch (e: CameraAccessException) {
+            throw EngineException(reasonFor(e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: IllegalStateException) {
+            throw EngineException(reason = null)
+        }
+    }
+
+    private suspend fun nextFrame(current: ActiveSession, series: StillCapture.Series, rotation: Int): CapturedFrame {
+        var frame: CapturedFrame? = null
+        try {
+            return withContext(dispatcher) {
+                frameOf(series.next(), current, current.still!!, rotation).also { frame = it }
+            }
+        } catch (e: CameraAccessException) {
+            throw EngineException(reasonFor(e))
+        } catch (e: CancellationException) {
+            frame?.close()
+            throw e
+        } catch (_: IllegalStateException) {
+            throw EngineException(reason = null)
+        }
+    }
+
+    private suspend fun endSeries(current: ActiveSession, series: StillCapture.Series) {
+        series.stop()
+        current.series = null
+        if (active !== current) return
+        releaseFocusLock(current)
+        try {
+            startPreview(current)
+        } catch (_: CameraAccessException) {
+            // The device callback reports the loss.
+        } catch (_: IllegalStateException) {
+            // The session is being replaced.
+        }
+    }
+
+    private fun frameOf(shot: StillCapture.Shot, current: ActiveSession, still: StillCapture, rotation: Int): CapturedFrame {
+        val raw = shot.raw?.let { image ->
+            val info = manager.getCameraCharacteristics(current.lens.id.cameraId)
+            RawPicture(image, info, shot.result) { still.release(image) }
+        }
+        val photo = shot.photo?.let { photoOf(it, still) }
+        return CapturedFrame(photo, raw, rotation, mirrored = false, shot.result)
     }
 
     private fun photoOf(image: Image, still: StillCapture): ImageData {
@@ -366,6 +440,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     /** Triggers belong in a single frame, not in the repeating preview. */
     private fun trigger(current: ActiveSession, key: CaptureRequest.Key<Int>, value: Int) {
+        if (current.series != null) return
         val request = previewRequest(current) ?: return
         request.set(key, value)
         current.session.capture(request.build(), null, handler)
@@ -644,6 +719,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     private fun startPreview(session: ActiveSession) {
+        if (session.series != null) return
         val request = previewRequest(session) ?: return
         val callback = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(

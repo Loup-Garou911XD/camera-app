@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.core.camera
 
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.location.Location
 import android.media.Image
@@ -12,6 +13,7 @@ import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -58,6 +60,13 @@ interface CameraEngine {
     /** Takes one photo. The caller must close the result. */
     @Throws(EngineException::class)
     suspend fun capture(request: StillRequest): CapturedFrame
+
+    /**
+     * Takes one photo directly after the other until the collector stops, which gives up the exposure in
+     * progress. The preview pauses meanwhile. The collector must close every frame. Ends with an
+     * [EngineException] if the camera is closed or lost.
+     */
+    fun captureContinuously(request: StillRequest): Flow<CapturedFrame>
 
     @Throws(EngineException::class)
     suspend fun startRecording(target: RecordingTarget)
@@ -159,6 +168,9 @@ class CapturedFrame(
     val rotationDegrees: Int,
     val mirrored: Boolean,
     val result: TotalCaptureResult?,
+    /** When the exposure began, on a clock that only serves to compare frames. */
+    val startedNs: Long? = result?.get(CaptureResult.SENSOR_TIMESTAMP),
+    val exposureNs: Long? = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME),
 ) : AutoCloseable {
     override fun close() {
         photo?.close()

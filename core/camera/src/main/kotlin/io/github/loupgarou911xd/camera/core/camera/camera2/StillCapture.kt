@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.core.camera.camera2
 
 import android.graphics.ImageFormat
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
@@ -49,6 +50,7 @@ internal class StillCapture private constructor(
         var shot: Shot? = null
         try {
             if (closed) throw EngineException(reason = null)
+            startOutputs()
             val waiting = CompletableDeferred<TotalCaptureResult>()
             pending = waiting
             session.capture(request, Callback(waiting), handler)
@@ -58,6 +60,108 @@ internal class StillCapture private constructor(
         } finally {
             if (raw != null && shot?.raw == null) roomForRaw.release()
         }
+    }
+
+    /** Exposes without a break until [stop]. Use it only from the camera thread, like everything here. */
+    inner class Series(
+        private val session: CameraCaptureSession,
+        private val request: CaptureRequest,
+        private val exposureMs: Long,
+    ) {
+        private val results = Channel<TotalCaptureResult>(Channel.UNLIMITED)
+        private val idle = CompletableDeferred<Unit>()
+        private var inFlight = 0
+        private var stopped = false
+
+        /** Keeps the next exposure waiting in the camera, unless too many pictures are still in use. */
+        private fun queueMore() {
+            while (!stopped && inFlight < QUEUED && (photo?.openImages ?: 0) + inFlight < MAX_PHOTOS) {
+                if (raw != null && !roomForRaw.tryAcquire()) return
+                inFlight++
+                session.capture(request, callback, handler)
+            }
+        }
+
+        suspend fun next(): Shot {
+            if (closed) throw EngineException(reason = null)
+            startOutputs()
+            queueMore()
+            // One exposure may have only just begun when this one is asked for.
+            val result = withTimeoutOrNull(QUEUED * exposureMs + TIMEOUT_MS) { results.receive() }
+                ?: throw EngineException(FailureReason.DEVICE_ERROR)
+            var shot: Shot? = null
+            try {
+                return collect(result).also { shot = it }
+            } finally {
+                if (raw != null && shot?.raw == null) roomForRaw.release()
+            }
+        }
+
+        /** Gives up the exposure in progress, and everything that was not asked for with [next]. */
+        suspend fun stop() {
+            if (stopped) return
+            interrupt()
+            withTimeoutOrNull(ABORT_TIMEOUT_MS) { idle.await() }
+            while (results.tryReceive().isSuccess) if (raw != null) roomForRaw.release()
+            photo?.discard()
+            raw?.discard()
+        }
+
+        /** Like [stop], but does not wait. [next] fails from now on. */
+        fun interrupt() {
+            stopped = true
+            results.close(EngineException(reason = null))
+            if (inFlight == 0) idle.complete(Unit)
+            try {
+                session.abortCaptures()
+            } catch (_: CameraAccessException) {
+                // The device is gone, and its exposures with it.
+            } catch (_: IllegalStateException) {
+                // The session is closed already.
+            }
+        }
+
+        private fun ended() {
+            inFlight--
+            if (stopped && inFlight == 0) idle.complete(Unit)
+        }
+
+        private val callback = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(
+                session: CameraCaptureSession,
+                request: CaptureRequest,
+                result: TotalCaptureResult,
+            ) {
+                ended()
+                if (!results.trySend(result).isSuccess && raw != null) roomForRaw.release()
+                tryToQueueMore()
+            }
+
+            override fun onCaptureFailed(
+                session: CameraCaptureSession,
+                request: CaptureRequest,
+                failure: CaptureFailure,
+            ) {
+                ended()
+                if (raw != null) roomForRaw.release()
+                results.close(EngineException(FailureReason.DEVICE_ERROR))
+            }
+        }
+
+        private fun tryToQueueMore() {
+            try {
+                queueMore()
+            } catch (_: CameraAccessException) {
+                results.close(EngineException(FailureReason.DEVICE_ERROR))
+            } catch (_: IllegalStateException) {
+                results.close(EngineException(reason = null))
+            }
+        }
+    }
+
+    private fun startOutputs() {
+        photo?.isDiscarding = false
+        raw?.isDiscarding = false
     }
 
     /** If only one of two pictures arrives, that one is better than nothing. */
@@ -99,6 +203,10 @@ internal class StillCapture private constructor(
         private var next: Image? = null
         private var closed = false
 
+        /** While true, pictures are thrown away as they arrive, because nobody will ask for them. */
+        @Volatile
+        var isDiscarding = false
+
         @Volatile
         var openImages = 0
             private set
@@ -113,6 +221,7 @@ internal class StillCapture private constructor(
         private fun receive() {
             if (closed) return
             val image = reader.acquireNextImage() ?: return
+            if (isDiscarding) return image.close()
             openImages++
             arrived.trySend(image)
         }
@@ -145,11 +254,16 @@ internal class StillCapture private constructor(
             if (closed && openImages == 0) reader.close()
         }
 
-        fun close() {
-            arrived.close()
+        fun discard() {
+            isDiscarding = true
             next?.let(::release)
             next = null
             while (true) release(arrived.tryReceive().getOrNull() ?: break)
+        }
+
+        fun close() {
+            arrived.close()
+            discard()
             synchronized(this) {
                 if (closed) return
                 closed = true
@@ -181,7 +295,9 @@ internal class StillCapture private constructor(
         // Three photos may be saving while a fourth is taken.
         private const val MAX_PHOTOS = 4
         private const val MAX_RAW = 2
+        private const val QUEUED = 2
         private const val TIMEOUT_MS = 10_000L
+        private const val ABORT_TIMEOUT_MS = 2_000L
 
         /** Null if [plan] takes no pictures. */
         fun of(plan: StreamPlan, handler: Handler): StillCapture? {
