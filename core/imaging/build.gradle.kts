@@ -5,11 +5,16 @@ plugins {
 
 android {
     namespace = "io.github.loupgarou911xd.camera.core.imaging"
+
+    testFixtures {
+        enable = true
+    }
 }
 
 dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
+    testImplementation(testFixtures(project(":core:imaging")))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 
