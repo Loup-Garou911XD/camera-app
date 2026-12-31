@@ -1,6 +1,6 @@
 # Pro camera: design
 
-Covers step 3 of the overall plan, in three parts: manual controls and RAW (3a), live aids and auto-level (3b), bracketing and the headset shutter (3c). It builds on `2026-12-29-foundation-everyday-camera-design.md`, whose rules still apply unless this file changes them. Status: awaiting review.
+Covers step 3 of the overall plan, in three parts: manual controls and RAW (3a), live aids and auto-level (3b), bracketing, star trails and the headset shutter (3c). It builds on `2026-12-29-foundation-everyday-camera-design.md`, whose rules still apply unless this file changes them. Status: approved 2026-12-31.
 
 ## Outcome
 
@@ -13,7 +13,7 @@ Full control over a photo for people who want it, in a fourth mode called Pro. S
 
 ### Not in this spec
 
-Manual controls for video, merging bracketed photos (step 6), RAW bursts, colour profiles or LUTs, saved Pro presets, Bluetooth headset buttons, and Pro photos for other apps.
+Manual controls for video, merging bracketed photos and lining up star shots (step 6), RAW bursts, colour profiles or LUTs, saved Pro presets, Bluetooth headset buttons, and Pro photos for other apps.
 
 ## Two fixes first
 
@@ -32,7 +32,7 @@ Manual controls for video, merging bracketed photos (step 6), RAW bursts, colour
 | Control | Range | Behaviour |
 |---|---|---|
 | ISO | What the lens reports | Setting ISO or shutter makes both manual. The other starts at the value the camera last used. |
-| Shutter | What the lens reports, up to 30 s | Steps of 1/3 stop, shown as 1/125 or 2 s. |
+| Shutter | What the lens reports, with no limit of our own | Steps of 1/3 stop, shown as 1/125 or 2 s. |
 | Brightness | As in Photo | Available only while ISO and shutter are on Auto. |
 | Focus | From the closest distance to far away | Hidden on fixed-focus lenses. Shown as a scale from near to far, because most phones do not report exact distances. |
 | White balance | Auto, lock, presets, 2,000 to 10,000 K | The temperature slider needs `MANUAL_POST_PROCESSING`. Presets come from the lens. |
@@ -104,6 +104,19 @@ The engine tries the full set. If it is refused, it changes one thing at a time:
 - Photos are taken one after another, because full-size pictures would not fit in memory together. The screen shows progress and offers Stop. Photos already taken are kept.
 - Names share a base and end in `_1`, `_2` and so on. For Private photos the base is one random ID, so the files of a series can be recognised as belonging together.
 
+## Star trails
+
+One exposure cannot show long trails, because lenses stop at a fixed time: 32 s on the test phone's back camera. Star trails takes many long exposures directly after each other and keeps the brightest value of every pixel.
+
+- Offered in Pro next to the bracketing choices, on lenses that allow at least 4 s. The length of each shot is the shutter time on the dial. It starts at the longest the lens allows, but at most 30 s, and can be set up to the lens's limit.
+- Total time: 15 minutes, 30 minutes, 1 hour, or until Stop. Exposure, focus and white balance stay fixed. Focus starts at far away and can be changed first.
+- Each exposure is requested before the one before it ends, so that gaps stay too short to see. The live preview pauses, because its frames would cause gaps. The screen shows the picture so far, the time and the number of shots.
+- The result is one photo in the chosen format, saved under the usual privacy rules. Keeping the separate shots, with RAW if chosen, is an option and off by default. The app shows the space they need first.
+- The picture so far is written to the app's private storage every 10 shots. After a crash or an empty battery, the next start offers to save or discard it.
+- Stop, leaving the app, a lost camera, low space, a battery below 5 percent while not charging, and severe heat all end the series and save the picture so far. The message gives the reason.
+- Before the start, the app checks battery and free space and suggests a tripod and a charger. The screen dims while the series runs, and a touch brightens it again.
+- Bright specks from sensor noise can remain. Removing them belongs to step 6.
+
 ## Headset shutter
 
 The button on a wired headset takes a photo, or starts and stops a clip, while the camera is on screen. It is one more choice next to the volume keys setting, on by default. Double presses and other headset buttons are left to the system.
@@ -122,7 +135,7 @@ data class ManualExposure(val iso: Int, val shutterNs: Long)
 sealed interface WhiteBalance { Auto; Locked; Preset(mode); Temperature(kelvin) }
 ```
 
-- `SessionConfig` gains `raw: RawChoice` and `liveFrames: Boolean`. `CaptureControls` gains `manual: ManualControls`. `StillRequest` gains an optional `ManualControls` that applies to one photo, which is what bracketing uses.
+- `SessionConfig` gains `raw: RawChoice` and `liveFrames: Boolean`. `CaptureControls` gains `manual: ManualControls`. `StillRequest` gains an optional `ManualControls` that applies to one photo, which is what bracketing uses. A new `captureContinuously(request)` returns a flow of frames with the preview paused, and queues each exposure ahead of time. Star trails uses it.
 - `CapturedFrame` can carry a RAW picture, a photo, or both, each with the same capture result.
 - The engine publishes the ISO, shutter time and focus distance the camera is using, at most 5 times a second, and whether live frames are running.
 - `LensCapabilities` gains the ISO and shutter ranges, closest focus, white balance presets, temperature support and RAW size.
@@ -136,7 +149,7 @@ The shared base holds everything two parts would otherwise both change: the fixe
 |---|---|---|
 | A | Pro dial, RAW choice, DNG writing and cleaning | Engine, live aids, series |
 | B | Frame analysis, overlays, auto-level | Engine, dial, DNG |
-| C | Series planning and running, headset button | Engine, dial, analysis |
+| C | Series planning and running, star trails, headset button | Engine, dial, analysis |
 
 If a part needs a change outside what it owns, it reports that instead of making it. The parts are joined one at a time, with the complete check after each, followed by one review of everything. Device tests take turns on one emulator.
 
@@ -145,11 +158,12 @@ If a part needs a change outside what it owns, it reports that instead of making
 - **Unit:** value steps and limits, preview limits for long exposures, temperature conversion, series planning, output planning with every refusal, DNG cleaning, histogram, peaking and zebra on made-up pictures, straightening angles and crop.
 - **ViewModel and screen:** against the fake engine, including lens changes, refused live frames, a failed half of a pair, and stopping a series.
 - **Emulator:** whatever its virtual camera supports. The base checks first which manual, focus and RAW features it reports, and lists what only the phone can prove.
-- **Phone:** one session at the end, covering manual values against the saved details, a long exposure, focus near and far, DNG files opened in a RAW editor, all four outputs together, both kinds of series, and the headset button.
+- **Phone:** one session at the end, covering manual values against the saved details, a long exposure, focus near and far, DNG files opened in a RAW editor, all four outputs together, both kinds of bracketing, 15 minutes of star trails, and the headset button. The gap between long exposures is measured much earlier, at the end of the shared base.
 
 ## Done when
 
 - Every feature above works on the OnePlus 10R, and on the emulator where it can.
 - Photo, Video and Scan behave as before, and the 50 photo and 20 switch test still passes.
+- The gaps between star trail shots are at most 0.5 s on the OnePlus 10R, or the spec is changed with the project owner.
 - Private DNG files pass the tag test, and open in at least one RAW editor.
 - 20 RAW and photo shots in a row lose no file and cause no crash.
