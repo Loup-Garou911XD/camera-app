@@ -29,6 +29,8 @@ Delete the photos and videos you took when you are done.
 
 ## Night photos
 
+`NightModeTest` checks the moon, two photos in a row and the self-timer with made-up darkness on the emulator. The points below are for a real dark room.
+
 - [ ] With Auto, the moon lights up about a second after it gets dark, once, and goes out in light.
 - [ ] A night photo from the hand and one lying still are clearly better than ordinary photos of the same dark scene.
 - [ ] Someone walking through leaves no second outline.
