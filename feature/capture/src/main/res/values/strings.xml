@@ -25,6 +25,7 @@
     <string name="zoom_value">Zoom %1$.1fx</string>
     <string name="brightness_value">Brightness %1$+.1f</string>
     <string name="adjust">Adjust zoom and brightness</string>
+    <string name="adjust_brightness">Adjust brightness</string>
     <string name="flash_label">Flash: %1$s</string>
     <string name="flash_auto">Auto</string>
     <string name="flash_on">On</string>

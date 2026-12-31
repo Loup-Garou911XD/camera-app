@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -88,6 +91,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
@@ -101,7 +105,10 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
-/** The whole capture screen without the camera, so that it can be tested with any state. */
+/**
+ * The whole capture screen without the camera, so that it can be tested with any state. [phoneDegrees] is how the
+ * phone is held, clockwise, which the screen does not follow while its rotation is locked. Null means that it does.
+ */
 @Composable
 internal fun CaptureContent(
     state: CaptureUiState,
@@ -109,12 +116,15 @@ internal fun CaptureContent(
     onOpenSettings: (() -> Unit)?,
     onOpenLastShot: (String) -> Unit,
     displayDegrees: Int = currentDisplayDegrees(),
+    phoneDegrees: Int? = null,
     preview: @Composable (Modifier) -> Unit,
 ) {
     val keyFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { keyFocus.requestFocus() }
     val scope = rememberCoroutineScope()
     val keys = remember(scope) { HardwareKeys(scope) }
+
+    PanoramaFeel(state.panorama)
 
     val view = LocalView.current
     val staysOn = state.isOccupied
@@ -168,8 +178,24 @@ internal fun CaptureContent(
                 wide -> AbsoluteAlignment.CenterRight
                 else -> Alignment.BottomCenter
             }
-            val showsPanels = state.mode == CaptureMode.PRO
+            val showsPanels = state.mode == CaptureMode.PRO || state.mode == CaptureMode.PANORAMA
+            val panels = @Composable { modifier: Modifier ->
+                if (state.mode == CaptureMode.PANORAMA) {
+                    PanoramaGuide(state.panorama, displayDegrees, phoneDegrees, modifier)
+                } else {
+                    Panels(state, actions, modifier)
+                }
+            }
             if (showsPanels && wide) {
+                val bars = WindowInsets.safeDrawing.asPaddingValues().let {
+                    it.calculateLeftPadding(LayoutDirection.Ltr) + it.calculateRightPadding(LayoutDirection.Ltr)
+                }
+                val width = if (state.mode == CaptureMode.PANORAMA) {
+                    // All that the other controls and the system leave, since the text must fit on a small screen.
+                    (maxWidth - bars - 332.dp).coerceIn(200.dp, 480.dp)
+                } else {
+                    (maxWidth - 348.dp).coerceIn(240.dp, 480.dp)
+                }
                 // Beside the controls and above or below the top row, which keeps its place on the phone.
                 Column(
                     modifier = Modifier
@@ -177,9 +203,9 @@ internal fun CaptureContent(
                         .safeDrawingPadding()
                         .padding(if (halfTurn) PaddingValues(bottom = 64.dp) else PaddingValues(top = 64.dp))
                         .padding(horizontal = 16.dp)
-                        .width((maxWidth - 348.dp).coerceIn(240.dp, 480.dp)),
+                        .width(width),
                     verticalArrangement = turningColumn(Arrangement.spacedBy(8.dp)),
-                ) { Panels(state, actions) }
+                ) { panels(Modifier) }
             }
             Column(
                 modifier = Modifier
@@ -194,11 +220,11 @@ internal fun CaptureContent(
             ) {
                 Messages(state.message, actions)
                 // With a weight, the panels only get what the other controls leave over.
-                if (showsPanels && !wide) Panels(state, actions, Modifier.weight(1f, fill = false))
+                if (showsPanels && !wide) panels(Modifier.weight(1f, fill = false))
                 LensRow(state, actions)
                 if (state.modes.size > 1) {
                     // The space stays while recording so that the other controls do not move.
-                    Box(Modifier.height(48.dp)) { if (!state.isOccupied) ModeRow(state, actions::onMode) }
+                    Box(Modifier.height(48.dp).testTag("modes")) { if (!state.isOccupied) ModeRow(state, actions::onMode) }
                 }
                 ShutterRow(state, actions, onOpenLastShot)
             }
@@ -291,7 +317,7 @@ private fun Viewfinder(
                     }
                     val range = current.lens?.let { it.evMax - it.evMin } ?: 0
                     if (zoom != 1f) {
-                        actions.onZoom(current.controls.zoom * zoom)
+                        if (current.mode != CaptureMode.PANORAMA) actions.onZoom(current.controls.zoom * zoom)
                     } else if (range > 0 && abs(pan.y) > abs(pan.x)) {
                         // Dragging over the full height covers the full range.
                         val step = this.size.height.toFloat() / range
@@ -308,7 +334,8 @@ private fun Viewfinder(
         preview(Modifier.fillMaxSize())
         if (state.settings.grid) Grid(Modifier.fillMaxSize())
         AidsOverlay(state, displayDegrees, Modifier.fillMaxSize())
-        if (state.settings.level) Level(displayDegrees, Modifier.fillMaxSize())
+        // During a panorama, its guide has one, and could cover this one.
+        if (state.settings.level && !state.panorama.isRunning) Level(displayDegrees, Modifier.fillMaxSize())
         touched?.let { centre ->
             Box(
                 Modifier
@@ -387,11 +414,13 @@ private fun TopRow(
     onOpenSettings: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    // The camera uses neither flash nor merging for a panorama, whatever was chosen for photos.
+    val isPanorama = state.mode == CaptureMode.PANORAMA
     Row(
         modifier = modifier.fillMaxWidth().padding(8.dp),
         horizontalArrangement = turningRow(Arrangement.SpaceEvenly),
     ) {
-        if (state.lens?.hasFlash == true) {
+        if (state.lens?.hasFlash == true && !isPanorama) {
             ChoiceMenu(
                 icon = flashIcon(state.controls.flash),
                 label = R.string.flash_label,
@@ -420,11 +449,12 @@ private fun TopRow(
                 selected = state.settings.timerSeconds,
                 name = { if (it == 0) stringResource(R.string.off) else pluralStringResource(R.plurals.timer_seconds, it, it) },
                 onSelect = actions::onTimer,
+                enabled = !state.panorama.isRunning,
             )
         }
-        MergeButton(state, actions.merge)
+        if (!isPanorama) MergeButton(state, actions.merge)
         if (state.mode.takesPhotos) AidsButton(state, actions.aids)
-        PrivacyButton(state.settings.privacy, actions::onPrivacy)
+        PrivacyButton(state.settings.privacy, enabled = !state.panorama.isRunning, actions::onPrivacy)
         if (onOpenSettings != null) {
             PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onClick = onOpenSettings)
         }
@@ -489,14 +519,15 @@ internal fun <T> ChoiceMenu(
 }
 
 @Composable
-private fun PrivacyButton(level: PrivacyLevel, onSelect: (PrivacyLevel) -> Unit) {
+private fun PrivacyButton(level: PrivacyLevel, enabled: Boolean, onSelect: (PrivacyLevel) -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
     val isPrivate = level == PrivacyLevel.PRIVATE
     PictureButton(
         if (isPrivate) R.drawable.ic_lock else R.drawable.ic_lock_open,
         stringResource(if (isPrivate) R.string.privacy_is_private else R.string.privacy_is_standard),
+        enabled,
     ) { open = true }
-    if (!open) return
+    if (!open || !enabled) return
     AlertDialog(
         onDismissRequest = { open = false },
         title = { Text(stringResource(R.string.privacy_title)) },
@@ -539,10 +570,11 @@ private fun PrivacyButton(level: PrivacyLevel, onSelect: (PrivacyLevel) -> Unit)
 private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
     val lens = state.lens ?: return
     var adjusting by rememberSaveable { mutableStateOf(false) }
+    val isPanorama = state.mode == CaptureMode.PANORAMA
     if (adjusting) Sliders(state, lens, actions)
     Row(horizontalArrangement = turningRow(Arrangement.spacedBy(8.dp)), verticalAlignment = Alignment.CenterVertically) {
         // Another lens would end the clip.
-        for (choice in state.choices.filter { !state.isOccupied || it.lens == lens }) {
+        for (choice in state.choices.filter { !isPanorama && (!state.isOccupied || it.lens == lens) }) {
             val label = stringResource(R.string.zoom_to, choice.label)
             val active = choice.lens == lens && abs(choice.zoom - state.controls.zoom) < 0.05f
             Box(
@@ -557,16 +589,27 @@ private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
                 Text(choice.label, color = if (active) Color.Black else Color.White)
             }
         }
-        PictureButton(R.drawable.ic_adjust, stringResource(R.string.adjust)) { adjusting = !adjusting }
+        // Without zoom, there may be nothing left to adjust.
+        if (!isPanorama || lens.evMax > lens.evMin) {
+            PictureButton(
+                R.drawable.ic_adjust,
+                stringResource(if (isPanorama) R.string.adjust_brightness else R.string.adjust),
+                enabled = !state.panorama.isRunning,
+            ) { adjusting = !adjusting }
+        }
     }
 }
 
 @Composable
 private fun Sliders(state: CaptureUiState, lens: LensCapabilities, actions: CaptureActions) {
+    val hasZoom = lens.zoomMax > lens.zoomMin && state.mode != CaptureMode.PANORAMA
+    val isManual = state.mode == CaptureMode.PRO && state.controls.manual.exposure != null
+    val hasBrightness = lens.evMax > lens.evMin && !isManual
+    if (!hasZoom && !hasBrightness) return
     val zoom = stringResource(R.string.zoom_value, state.controls.zoom)
     val brightness = stringResource(R.string.brightness_value, state.controls.evIndex * lens.evStep)
     Column(Modifier.background(SCRIM, MaterialTheme.shapes.large).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        if (lens.zoomMax > lens.zoomMin) {
+        if (hasZoom) {
             Text(zoom, color = Color.White)
             Slider(
                 value = state.controls.zoom,
@@ -575,13 +618,13 @@ private fun Sliders(state: CaptureUiState, lens: LensCapabilities, actions: Capt
                 modifier = Modifier.semantics { contentDescription = zoom },
             )
         }
-        val isManual = state.mode == CaptureMode.PRO && state.controls.manual.exposure != null
-        if (lens.evMax > lens.evMin && !isManual) {
+        if (hasBrightness) {
             Text(brightness, color = Color.White)
             Slider(
                 value = state.controls.evIndex.toFloat(),
                 onValueChange = { actions.onExposure(it.roundToInt()) },
                 valueRange = lens.evMin.toFloat()..lens.evMax.toFloat(),
+                enabled = !state.panorama.isRunning,
                 modifier = Modifier.semantics { contentDescription = brightness },
             )
         }
@@ -633,12 +676,14 @@ private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
         when {
             counting -> R.string.stop_timer
             state.series.isRunning || state.merge.isRunning -> R.string.stop_series
+            state.panorama.isRunning -> R.string.panorama_stop
             state.isRecording -> R.string.stop_recording
             state.mode == CaptureMode.VIDEO -> R.string.record_video
+            state.mode == CaptureMode.PANORAMA -> R.string.panorama_start
             else -> R.string.take_photo
         },
     )
-    val showsStop = state.isRecording || state.series.isRunning || state.merge.isRunning
+    val showsStop = state.isRecording || state.series.isRunning || state.merge.isRunning || state.panorama.isRunning
     val shape = if (showsStop) MaterialTheme.shapes.small else CircleShape
     val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
     val enabled = state.shutterEnabled || counting
@@ -752,8 +797,7 @@ private val CaptureUiState.modes
             CaptureMode.SCAN -> canScan
             CaptureMode.PHOTO -> true
             CaptureMode.PRO -> canUsePro
-            // It has no screen yet.
-            CaptureMode.PANORAMA -> false
+            CaptureMode.PANORAMA -> panorama.isOffered
             CaptureMode.VIDEO -> canRecord
         }
     }

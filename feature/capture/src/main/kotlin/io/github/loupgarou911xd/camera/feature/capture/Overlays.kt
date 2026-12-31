@@ -34,9 +34,9 @@ internal fun Grid(modifier: Modifier = Modifier) = Canvas(modifier) {
     }
 }
 
-/** A line that stays on the horizon and changes colour when the phone is straight. */
+/** A line that stays on the horizon and changes colour when the phone is straight. [part] of the shorter side is its length. */
 @Composable
-internal fun Level(displayDegrees: Int, modifier: Modifier = Modifier) {
+internal fun Level(displayDegrees: Int, modifier: Modifier = Modifier, part: Float = 1 / 3f) {
     val context = LocalContext.current
     var gravity by remember { mutableStateOf<Offset?>(null) }
     DisposableEffect(context) {
@@ -56,7 +56,7 @@ internal fun Level(displayDegrees: Int, modifier: Modifier = Modifier) {
         val tilt = gravity?.let { horizonTilt(it.x, it.y, displayDegrees) } ?: return@Canvas
         val color = if (abs(tilt) < 1f) Color.Green else Color.White
         rotate(tilt) {
-            val half = size.minDimension / 6
+            val half = size.minDimension * part / 2
             drawLine(
                 color,
                 Offset(center.x - half, center.y),
