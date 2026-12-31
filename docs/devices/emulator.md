@@ -24,7 +24,32 @@ So manual exposure, long exposures, RAW and all outputs together can be tested h
 
 ## Feeding the cameras other pictures
 
-`-camera-back` and `-camera-front` also take `imagefile:<file>`, `videofile:<file>` and `image360:<file>`. These cameras have no manual control and no RAW, so Pro does not appear.
+`-camera-back` and `-camera-front` also take `imagefile:<file>`, `videofile:<file>` and `image360:<file>` instead of `emulated`. These cameras have no manual control and no RAW, so Pro does not appear with them.
 
-- With a panorama (`image360`), the picture and the gravity sensor both follow the phone when its rotation is set through the emulator's control port (`setPhysicalModel`, `ROTATION`). Checked on 2026-12-31: auto-level turns 8 degrees of tilt into at most 0.4.
-- The front camera then shows exactly what the back camera shows. To act like a real one, turn the scene one way and set the acceleration sensor to the opposite tilt, and wait until the gravity sensor has settled.
+With a panorama, the picture and the gravity sensor both follow the phone when it is turned. `scripts/emulator-scene.py` draws one with a level horizon, turns the phone, and measures photos:
+
+```sh
+scripts/emulator-scene.py panorama /tmp/scene.png
+# Start the emulator with the usual options, but with -camera-back and -camera-front image360:/tmp/scene.png
+scripts/emulator-scene.py turn 0 0 8        # tilts the phone by 8 degrees; 98 is landscape with the same tilt
+scripts/emulator-scene.py angle photo.jpg   # +7.9 degrees without auto-level, 0 with it
+```
+
+The emulated front camera shows exactly what the back camera shows, while a real one looks the other way and sees the opposite tilt. To act like a real one, turn the scene against the sensor, and wait until Android's gravity sensor has settled:
+
+```sh
+scripts/emulator-scene.py turn 0 0 -8; scripts/emulator-scene.py gravity 8; sleep 17
+```
+
+For Pro features, give pictures to the code directly. `StarTrailsPictureTest` stacks shots of a drawn, turning sky this way.
+
+## Faking the state of the phone
+
+| State | Command | Back to normal |
+|---|---|---|
+| Hot (3 is severe, 4 is critical) | `adb shell cmd thermalservice override-status 3` | `adb shell cmd thermalservice reset` |
+| Battery almost empty | `adb emu power ac off`, `adb emu power status discharging`, `adb emu power capacity 4` | `capacity 100`, `ac on`, `status charging` |
+| Headset button | `adb shell input keyevent 79` | |
+| App killed in the middle of something | `adb shell "run-as io.github.loupgarou911xd.camera.debug kill -9 <pid>"` | |
+
+`dumpsys battery set level` does not work for this app, which reads the battery's own value. After a kill during a long exposure, Android keeps the camera busy for up to 15 seconds.
