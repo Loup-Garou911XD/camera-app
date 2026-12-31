@@ -225,4 +225,46 @@ class ProModeTest {
             viewModel.onMessageShown()
         }
     }
+
+    @Test
+    fun `a half that the camera lost is reported`() = runTest {
+        // The fake camera never delivers a RAW picture.
+        settings.settings.value = AppSettings(raw = RawChoice.WITH_PHOTO)
+        val viewModel = started(FakeCameraEngine(listOf(back)))
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(CaptureMessage.RawMissing, viewModel.state.value.message)
+        assertEquals("content://1", viewModel.state.value.lastShot)
+
+        viewModel.onMessageShown()
+        viewModel.onMode(CaptureMode.PHOTO)
+        runCurrent()
+        viewModel.onShutter()
+        runCurrent()
+        assertNull(viewModel.state.value.message)
+    }
+
+    @Test
+    fun `a half that is safe already becomes the last shot whatever the answer`() = runTest {
+        val viewModel = started(FakeCameraEngine(listOf(back)))
+        val half = SaveResult.Saved("content://half", usedFallbackFolder = false)
+        saver.result = SaveResult.StripFailed(saved = half) { half }
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(listOf("content://half"), viewModel.state.value.shots)
+        viewModel.onSaveAsIs()
+        runCurrent()
+        assertEquals(listOf("content://half"), viewModel.state.value.shots)
+    }
+
+    @Test
+    fun `brightness does nothing while exposure is manual`() = runTest {
+        val viewModel = started(FakeCameraEngine(listOf(back)))
+        viewModel.context.setControls { copy(manual = ManualControls(ManualExposure(100, 1_000_000))) }
+        viewModel.onExposure(4)
+        assertEquals(0, viewModel.context.camera.controls.evIndex)
+        viewModel.context.setControls { copy(manual = ManualControls()) }
+        viewModel.onExposure(4)
+        assertEquals(4, viewModel.context.camera.controls.evIndex)
+    }
 }

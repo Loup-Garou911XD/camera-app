@@ -542,7 +542,8 @@ private fun Sliders(state: CaptureUiState, lens: LensCapabilities, actions: Capt
                 modifier = Modifier.semantics { contentDescription = zoom },
             )
         }
-        if (lens.evMax > lens.evMin) {
+        val isManual = state.mode == CaptureMode.PRO && state.controls.manual.exposure != null
+        if (lens.evMax > lens.evMin && !isManual) {
             Text(brightness, color = Color.White)
             Slider(
                 value = state.controls.evIndex.toFloat(),

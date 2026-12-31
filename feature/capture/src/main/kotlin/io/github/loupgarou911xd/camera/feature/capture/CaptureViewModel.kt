@@ -581,7 +581,7 @@ class CaptureViewModel @Inject constructor(
                     val job = photoJob(frame, settings, place?.await()).copy(tilt = tilt, name = name)
                     handedOver = true
                     // Started at once so that the saver owns the photo even if this screen goes away.
-                    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { show(saver.save(job)) }
+                    viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) { saveShot(job, settings.raw) }
                 } finally {
                     if (!handedOver) frame.close()
                 }
@@ -594,6 +594,20 @@ class CaptureViewModel @Inject constructor(
         } finally {
             local.update { it.copy(exposingNs = null) }
         }
+    }
+
+    /** The camera can lose one of two pictures, which the saver has no way of knowing. */
+    private suspend fun saveShot(job: PhotoJob, raw: RawChoice): SaveResult {
+        val setup = local.value.setup
+        val wantedBoth = raw == RawChoice.WITH_PHOTO && setup.mode == CaptureMode.PRO && setup.lens?.rawSize != null
+        val lost = when {
+            !wantedBoth || job.source is PhotoSource.Picture -> null
+            job.raw == null -> SaveResult.Part.RAW
+            job.source == null -> SaveResult.Part.PHOTO
+            else -> null
+        }
+        val result = saver.save(job)
+        return (if (result is SaveResult.Saved && lost != null) result.copy(missing = lost) else result).also(::show)
     }
 
     private fun photoJob(frame: CapturedFrame, settings: AppSettings, place: Location?) = PhotoJob(
@@ -637,10 +651,13 @@ class CaptureViewModel @Inject constructor(
                     result.leftTilted -> CaptureMessage.NotStraightened
                     else -> it.message
                 }
-                it.copy(shots = it.shots + result.uri, message = message)
+                // One half of a pair may have been shown already.
+                it.copy(shots = it.shots - result.uri + result.uri, message = message)
             }
 
-            is SaveResult.StripFailed -> local.update { it.copy(uncleaned = it.uncleaned + result) }
+            is SaveResult.StripFailed -> local.update {
+                it.copy(uncleaned = it.uncleaned + result, shots = it.shots + listOfNotNull(result.saved?.uri))
+            }
 
             is SaveResult.Failed -> local.update {
                 it.copy(message = if (result.outOfSpace) CaptureMessage.StorageFull else CaptureMessage.SaveFailed)
@@ -674,7 +691,11 @@ class CaptureViewModel @Inject constructor(
 
     override fun onZoom(zoom: Float) = control { lens -> copy(zoom = zoom.coerceIn(lens.zoomMin, lens.zoomMax)) }
 
-    override fun onExposure(evIndex: Int) = control { lens -> copy(evIndex = evIndex.coerceIn(lens.evMin, lens.evMax)) }
+    override fun onExposure(evIndex: Int) = control { lens ->
+        // An exposure that is set by hand has no brightness to correct.
+        val isManual = local.value.usedMode == CaptureMode.PRO && manual.exposure != null
+        if (isManual) this else copy(evIndex = evIndex.coerceIn(lens.evMin, lens.evMax))
+    }
 
     override fun onFocus(point: FocusPoint) = control { copy(focus = point) }
 
@@ -737,7 +758,7 @@ class CaptureViewModel @Inject constructor(
             return photoJob(frame, current, place).copy(name = name)
         }
 
-        override suspend fun save(job: PhotoJob) = saver.save(job).also(::show)
+        override suspend fun save(job: PhotoJob) = saveShot(job, settings.settings.first().raw)
 
         override fun report(message: CaptureMessage) = this@CaptureViewModel.report(message)
     }
