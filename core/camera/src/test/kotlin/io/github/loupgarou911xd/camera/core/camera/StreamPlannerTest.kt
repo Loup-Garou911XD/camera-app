@@ -69,6 +69,45 @@ class StreamPlannerTest {
         }
     }
 
+    private fun mergingPlans(lens: LensCapabilities, format: StillFormat = StillFormat.JPEG, liveFrames: Boolean = false) =
+        StreamPlanner.plans(
+            lens,
+            SessionConfig(lens.id, CaptureMode.PHOTO, format, video = null, liveFrames = liveFrames, forMerging = true),
+        )
+
+    @Test
+    fun `merging needs uncompressed photos, whatever the format`() {
+        for (format in StillFormat.entries) {
+            val plans = mergingPlans(testLens(), format)
+            assertEquals(StreamPlan(PixelSize(1440, 1080), PixelSize(4000, 3000), true, null, null, null), plans.first())
+            // An ordinary photo is better than no camera.
+            assertEquals(false, plans.last().stillIsYuv)
+            assertEquals(1, plans.count { !it.stillIsYuv })
+        }
+    }
+
+    @Test
+    fun `merging gives up live frames before uncompressed photos`() {
+        val plans = mergingPlans(testLens(), liveFrames = true)
+        assertEquals(PixelSize(640, 480), plans.first().analysis)
+        assertEquals(true to null, plans[1].stillIsYuv to plans[1].analysis)
+    }
+
+    @Test
+    fun `pictures for merging have at most 16 megapixels`() {
+        val lens = testLens(
+            yuvSizes = listOf(PixelSize(4000, 3000), PixelSize(1280, 720), PixelSize(640, 480)),
+            slowYuvSizes = listOf(PixelSize(8000, 6000)),
+        )
+        for (plan in mergingPlans(lens).filter { it.stillIsYuv }) assertEquals(PixelSize(4000, 3000), plan.still)
+        val huge = testLens(yuvSizes = listOf(PixelSize(8000, 6000)))
+        assertEquals(false, huge.canMerge)
+        assertEquals(true, lens.canMerge)
+        assertEquals(false, lens.copy(manualSensor = false).canMerge)
+        // Without anything to merge, an ordinary session is planned.
+        assertEquals(false, mergingPlans(huge).first().stillIsYuv)
+    }
+
     @Test
     fun `live frames are small and have the shape of the preview`() {
         val lens = testLens(

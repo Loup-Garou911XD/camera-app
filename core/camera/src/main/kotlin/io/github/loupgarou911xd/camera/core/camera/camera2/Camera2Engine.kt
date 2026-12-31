@@ -20,6 +20,7 @@ import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
+import android.hardware.camera2.params.TonemapCurve
 import android.media.Image
 import android.media.ImageReader
 import android.os.Build
@@ -67,6 +68,7 @@ import io.github.loupgarou911xd.camera.core.camera.previewExposure
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -112,6 +114,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private val errors = ArrayDeque<String>()
     private val previewTarget = MutableStateFlow<PreviewTarget?>(null)
     private val _liveFrames = MutableStateFlow(false)
+    private val _uncompressed = MutableStateFlow(false)
     private val _readings = MutableStateFlow<CameraReadings?>(null)
     private var nextReadingAt = 0L
 
@@ -120,6 +123,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     override val previewSize: StateFlow<PixelSize?> = _previewSize.asStateFlow()
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
     override val liveFrames = _liveFrames.asStateFlow()
+    override val uncompressed = _uncompressed.asStateFlow()
     override val readings = _readings.asStateFlow()
     override val recentErrors: List<String> get() = synchronized(errors) { errors.toList() }
 
@@ -292,7 +296,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         try {
             prepareStill(current, manual)
             val exposureMs = (manual.exposure?.shutterNs ?: 0) / 1_000_000
-            val shot = still.take(current.session, stillRequest(current, still, manual), exposureMs)
+            val shot = still.take(current.session, stillRequest(current, still, manual, request.plain), exposureMs)
             releaseFocusLock(current)
             val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
             return frameOf(shot, current, still, rotation)
@@ -333,7 +337,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             beforeStep(Step.START_SERIES)
             prepareStill(current, manual)
             val exposureMs = (manual.exposure?.shutterNs ?: 0) / 1_000_000
-            val series = still.Series(current.session, stillRequest(current, still, manual), exposureMs)
+            val series = still.Series(current.session, stillRequest(current, still, manual, request.plain), exposureMs)
             current.session.stopRepeating()
             current.series = series
             return current to series
@@ -434,17 +438,40 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private fun manualFor(current: ActiveSession, wanted: ManualControls) =
         if (current.mode.takesPhotos) wanted.limitedTo(current.lens) else ManualControls()
 
-    private fun stillRequest(current: ActiveSession, still: StillCapture, manual: ManualControls): CaptureRequest {
+    private fun stillRequest(
+        current: ActiveSession,
+        still: StillCapture,
+        manual: ManualControls,
+        plain: Boolean,
+    ): CaptureRequest {
         val device = open?.device ?: throw EngineException(reason = null)
         return device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             still.surfaces.forEach { addTarget(it) }
             applyControls(current, manual)
+            if (plain) applyPlain(current)
             // The app turns the picture itself; cameras disagree on how they apply this.
             set(CaptureRequest.JPEG_ORIENTATION, 0)
             set(CaptureRequest.JPEG_QUALITY, JPEG_QUALITY)
             // A thumbnail would survive in the metadata of files saved as they are.
             set(CaptureRequest.JPEG_THUMBNAIL_SIZE, Size(0, 0))
         }.build()
+    }
+
+    /** What the camera smooths or sharpens in one shot cannot be told from the scene when several are merged. */
+    private fun CaptureRequest.Builder.applyPlain(current: ActiveSession) {
+        val info = manager.getCameraCharacteristics(current.lens.id.cameraId)
+        val smoothing = info[CameraCharacteristics.NOISE_REDUCTION_AVAILABLE_NOISE_REDUCTION_MODES] ?: IntArray(0)
+        PLAIN_SMOOTHING.firstOrNull { it in smoothing }?.let { set(CaptureRequest.NOISE_REDUCTION_MODE, it) }
+        val sharpening = info[CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES] ?: IntArray(0)
+        if (CaptureRequest.EDGE_MODE_OFF in sharpening) set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_OFF)
+        if (!current.lens.plainCurve) return
+        val count = (info[CameraCharacteristics.TONEMAP_MAX_CURVE_POINTS] ?: 0).coerceIn(2, CURVE_POINTS)
+        val points = FloatArray(count * 2) { i ->
+            val brightness = i / 2 / (count - 1f)
+            if (i % 2 == 0) brightness.pow(PLAIN_GAMMA) else brightness
+        }
+        set(CaptureRequest.TONEMAP_MODE, CaptureRequest.TONEMAP_MODE_CONTRAST_CURVE)
+        set(CaptureRequest.TONEMAP_CURVE, TonemapCurve(points, points, points))
     }
 
     /** Continuous focus stays locked after a photo unless it is told to move on. */
@@ -689,6 +716,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             startPreview(started)
             active = started
             _liveFrames.value = analysis != null
+            _uncompressed.value = plan.stillIsYuv
             return true
         } catch (e: IllegalArgumentException) {
             // Thrown for unsupported sizes and for a surface that has just been destroyed.
@@ -908,6 +936,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         current.series?.interrupt()
         active = null
         _liveFrames.value = false
+        _uncompressed.value = false
         _readings.value = null
         nextReadingAt = 0
         current.focusTimeout?.cancel()
@@ -956,6 +985,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         const val FRAME_TIMEOUT_MS = 500L
         const val READING_INTERVAL_MS = 200L
         const val NO_BOOST = 100
+
+        /** From least to more. */
+        val PLAIN_SMOOTHING = listOf(
+            CaptureRequest.NOISE_REDUCTION_MODE_OFF,
+            CaptureRequest.NOISE_REDUCTION_MODE_MINIMAL,
+            CaptureRequest.NOISE_REDUCTION_MODE_FAST,
+        )
+        const val PLAIN_GAMMA = 2.2f
+        const val CURVE_POINTS = 64
         const val MATRIX_SCALE = 10_000
         const val FOCUS_HOLD_MS = 5_000L
 

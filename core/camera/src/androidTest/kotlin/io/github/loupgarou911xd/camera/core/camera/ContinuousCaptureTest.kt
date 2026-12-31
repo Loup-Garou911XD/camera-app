@@ -4,6 +4,7 @@ package io.github.loupgarou911xd.camera.core.camera
 import android.Manifest
 import android.content.Context
 import android.graphics.ImageFormat
+import android.hardware.camera2.CaptureResult
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
@@ -107,6 +108,58 @@ class ContinuousCaptureTest {
             }
             assertEquals(5, starts.size)
             assertEquals(starts.distinct().sorted(), starts)
+        }
+    }
+
+    private suspend fun openForMerging() {
+        assumeTrue("Cannot merge", lens.canMerge)
+        engine.open(SessionConfig(lens.id, CaptureMode.PHOTO, StillFormat.JPEG, video = null, forMerging = true))
+        assertTrue(engine.uncompressed.value)
+    }
+
+    @Test
+    fun shotsForMergingAreAlike() = runBlocking {
+        openForMerging()
+        val seen = mutableListOf<List<Any?>>()
+        val manual = ManualControls(ManualExposure(400, 40_000_000), whiteBalance = WhiteBalance.Locked)
+        withTimeout(20_000) {
+            engine.captureContinuously(StillRequest(0, manual, plain = true)).take(8).collect { frame ->
+                frame.use {
+                    val picture = (it.photo as ImageData.Yuv).image
+                    val result = it.result!!
+                    seen += listOf(
+                        picture.width,
+                        result[CaptureResult.SENSOR_SENSITIVITY],
+                        result[CaptureResult.SENSOR_EXPOSURE_TIME]!! / 1_000_000,
+                        result[CaptureResult.COLOR_CORRECTION_GAINS],
+                    )
+                }
+            }
+        }
+        assertEquals(8, seen.size)
+        assertEquals("$seen", 1, seen.distinct().size)
+        assertEquals(400, seen.first()[1])
+        assertEquals(40L, seen.first()[2])
+        withTimeout(3_000) { while (engine.openStillImages > 0) delay(20) }
+
+        open()
+        assertEquals(false, engine.uncompressed.value)
+    }
+
+    @Test
+    fun plainShotsUseTheRequestedCurve() = runBlocking {
+        assumeTrue("No curve of our own", lens.plainCurve)
+        openForMerging()
+        for (plain in listOf(true, false)) {
+            engine.capture(StillRequest(0, plain = plain)).use { frame ->
+                val points = frame.curve
+                assertEquals(plain, points != null)
+                if (points == null) return@use
+                // Half the brightness stands for about a fifth of the light.
+                val middle = (points.indices step 2).minBy { kotlin.math.abs(points[it + 1] - 0.5f) }
+                assertEquals(0.218f, points[middle], 0.03f)
+                assertEquals(CaptureResult.EDGE_MODE_OFF, frame.result!![CaptureResult.EDGE_MODE])
+            }
         }
     }
 

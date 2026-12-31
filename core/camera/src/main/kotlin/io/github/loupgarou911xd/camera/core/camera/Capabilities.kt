@@ -63,4 +63,22 @@ data class LensCapabilities(
     val raw: Boolean,
     /** The full sensor picture, or null without [raw]. */
     val rawSize: PixelSize?,
-)
+    /** Whether the app can tell the camera how to turn light into brightness. */
+    val plainCurve: Boolean,
+) {
+    /** The largest uncompressed photos that several can be merged of, or null if the lens has none. */
+    val mergeSize: PixelSize?
+        get() = (yuvSizes + slowYuvSizes).filter { it.width.toLong() * it.height in LEAST_TO_MERGE..MOST_TO_MERGE }
+            .maxByOrNull { it.width.toLong() * it.height }
+
+    /** Merging needs shots that are all exposed alike. */
+    val canMerge get() = manualSensor && mergeSize != null
+
+    private companion object {
+        /** Less is a picture for the screen, not a photo. */
+        const val LEAST_TO_MERGE = 2_000_000L
+
+        /** More would not fit into memory several times. */
+        const val MOST_TO_MERGE = 16_800_000L
+    }
+}

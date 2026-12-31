@@ -41,7 +41,25 @@ object StreamPlanner {
         }
     }
 
+    private fun mergingPlans(lens: LensCapabilities, config: SessionConfig, still: PixelSize): List<StreamPlan> {
+        fun plan(live: Boolean, limit: PixelSize): StreamPlan {
+            val preview = previewFor(lens, still, limit)
+            return StreamPlan(preview, still, true, null, if (live) liveSize(lens, preview) else null, video = null)
+        }
+        return listOfNotNull(
+            if (config.liveFrames) plan(live = true, FULL_HD) else null,
+            plan(live = false, FULL_HD),
+            plan(live = false, HD),
+            // Better an ordinary photo than no camera.
+            photoPlans(lens, config.copy(forMerging = false, liveFrames = false, format = StillFormat.JPEG)).last(),
+        )
+    }
+
     private fun photoPlans(lens: LensCapabilities, config: SessionConfig): List<StreamPlan> {
+        val mergeSize = lens.mergeSize
+        if (config.forMerging && config.mode == CaptureMode.PHOTO && lens.canMerge && mergeSize != null) {
+            return mergingPlans(lens, config, mergeSize)
+        }
         val raw = lens.rawSize.takeIf { config.mode == CaptureMode.PRO && config.raw != RawChoice.OFF }
         val takesPhoto = raw == null || config.raw != RawChoice.ONLY
 
