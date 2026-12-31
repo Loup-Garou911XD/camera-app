@@ -42,6 +42,22 @@ class Attitude(val matrix: FloatArray) {
         )
     }
 
+    /** The same view with [by] degrees added to its yaw, for counting the yaw from another direction. */
+    fun turned(by: Float): Attitude {
+        val c = cos(radians(by))
+        val s = sin(radians(by))
+        val m = matrix
+        return Attitude(
+            FloatArray(9) { i ->
+                when (i / 3) {
+                    0 -> m[i] * c + m[i + 6] * s
+                    1 -> m[i]
+                    else -> m[i] * c - m[i - 6] * s
+                }
+            },
+        )
+    }
+
     companion object {
         fun of(yaw: Float, pitch: Float, roll: Float): Attitude {
             val cy = cos(radians(yaw))

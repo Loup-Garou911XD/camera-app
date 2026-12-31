@@ -41,6 +41,14 @@ class PyramidTest {
     }
 
     @Test
+    fun `brightness alone gives the same pyramid`() = runBlocking {
+        val expected = Pyramid.of(picture(64, 48) { x, y -> x * 3 + y })
+        val actual = Pyramid.of(Luma(64, 48, ByteArray(64 * 48) { (it % 64 * 3 + it / 64).toByte() }))
+        assertEquals(expected.levels.size, actual.levels.size)
+        for ((e, a) in expected.levels.zip(actual.levels)) assertTrue(e.data.contentEquals(a.data))
+    }
+
+    @Test
     fun `all rows are handled exactly once`() = runBlocking {
         for (height in listOf(1, 7, 64, 1_001)) {
             val rows = Collections.synchronizedList(mutableListOf<Int>())

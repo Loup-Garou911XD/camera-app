@@ -90,7 +90,8 @@ class Turns(val width: Int = 640, val height: Int = 480, val viewDegrees: Double
         return YuvPicture(width, height, luma, stride, colour, v, stride, 2)
     }
 
-    private fun luma(yaw: Double, pitch: Double, walker: Double?, near: Double?): Double {
+    /** Like [trueLuma], with a walker at the yaw [walker] and a near object that appears at the yaw [near]. */
+    fun luma(yaw: Double, pitch: Double, walker: Double?, near: Double?): Double {
         if (near != null && pitch < NEAR_TOP) {
             val across = around(yaw - near)
             if (abs(across) < NEAR / 2) return 50 + 80 * noise(across, pitch + 1000, 1.0)

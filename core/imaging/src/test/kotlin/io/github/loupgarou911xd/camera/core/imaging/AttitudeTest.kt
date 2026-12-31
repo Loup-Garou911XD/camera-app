@@ -34,6 +34,16 @@ class AttitudeTest {
     }
 
     @Test
+    fun `turning changes the yaw only`() {
+        for (by in listOf(-170f, -20f, 0f, 90f)) {
+            val turned = Attitude.of(30f, 10f, 95f).turned(by)
+            assertEquals(0f, turnBetween(30 + by, turned.yaw), 0.01f)
+            assertEquals(10f, turned.pitch, 0.01f)
+            assertEquals(95f, turned.roll, 0.01f)
+        }
+    }
+
+    @Test
     fun `the shorter way between two directions`() {
         assertEquals(20f, turnBetween(170f, -170f), 0.001f)
         assertEquals(-20f, turnBetween(-170f, 170f), 0.001f)

@@ -31,7 +31,10 @@ class Cylinder(val pixelsPerRadian: Float, val height: Int, val pitch: Float) {
      * and [focalPixels] is the focal length in its pixels.
      *
      * The piece lies around the yaw of the [attitude], which jumps from 180 to -180 degrees. For a turn that passes
-     * there, count the yaw from another direction, such as that of the first photo.
+     * there, count the yaw from another direction, such as that of the first photo with [Attitude.turned].
+     *
+     * The photo should not look up or down by more than 45 degrees. Beyond that a piece gets ever wider, up to a full
+     * circle, and takes a lot of memory.
      */
     suspend fun project(picture: YuvPicture, focalPixels: Float, attitude: Attitude): Piece {
         val columns = columnsOf(picture, focalPixels, attitude)
