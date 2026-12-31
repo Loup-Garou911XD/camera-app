@@ -113,6 +113,7 @@ class SeriesPanelTest {
             state.settings,
         )
         compose.onNodeWithText("Focus bracketing").performScrollTo().performClick()
+        compose.onNodeWithText("0% is far away, 100% is as close", substring = true).assertExists()
         compose.onNodeWithText("9 photos").performScrollTo().performClick()
         assertEquals(SeriesKind.FOCUS to 9, state.settings.series to state.settings.focusShots)
         compose.onNodeWithText("Close").performClick()

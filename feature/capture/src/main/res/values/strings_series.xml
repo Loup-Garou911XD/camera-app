@@ -27,9 +27,52 @@
     <string name="series_step_one">1 stop</string>
     <string name="series_step_two">2 stops</string>
     <string name="series_fewer">This lens can take %1$d of these %2$d photos.</string>
-    <string name="series_points_hint">Turn the focus dial and set the near and the far point on the camera screen. 0%% is far away, 100%% is as close as this lens can focus.</string>
+    <string name="series_points_hint" formatted="false">Turn the focus dial and set the near and the far point on the camera screen. 0% is far away, 100% is as close as this lens can focus.</string>
     <string name="series_set_near">Set near point (%1$d%%)</string>
     <string name="series_set_far">Set far point (%1$d%%)</string>
     <string name="series_progress">Photo %1$d of %2$d</string>
     <string name="series_stopping">Finishing this photo</string>
+    <string name="trails_saved">Star trails saved. Shots: %1$d.</string>
+    <string name="trails_left">Star trails ended because you left the camera. The picture is saved. Shots: %1$d.</string>
+    <string name="trails_lost_camera">Star trails ended because the camera stopped. The picture is saved. Shots: %1$d.</string>
+    <string name="trails_space">Star trails ended because your phone is almost out of space. The picture is saved. Shots: %1$d.</string>
+    <string name="trails_battery">Star trails ended because the battery is almost empty. The picture is saved. Shots: %1$d.</string>
+    <string name="trails_hot">Star trails ended because your phone got too hot. The picture is saved. Shots: %1$d.</string>
+    <string name="trails_failed">Star trails ended because a shot could not be used. The picture is saved. Shots: %1$d.</string>
+    <string name="trails_nothing">Star trails ended before the first shot was finished, so nothing was saved.</string>
+    <string name="trails_need_photo">Star trails cannot be made from RAW files alone. Choose photo, or RAW and photo.</string>
+    <string name="trails">Star trails</string>
+    <string name="trails_summary">Many long exposures that become one photo of moving stars.</string>
+    <string name="trails_now">Star trails: %1$s</string>
+    <plurals name="trails_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <string name="trails_hour">1 hour</string>
+    <string name="trails_until_stopped">Until stopped</string>
+    <string name="trails_length">Each shot takes %1$s s. Change this with the shutter dial.</string>
+    <string name="trails_advice">Use a tripod, and plug in a charger for a long series.</string>
+    <string name="trails_keep_shots">Keep the separate shots</string>
+    <plurals name="trails_space_needed">
+        <item quantity="one">%1$d shot needs about %2$s.</item>
+        <item quantity="other">%1$d shots need about %2$s.</item>
+    </plurals>
+    <plurals name="trails_space_hourly">
+        <item quantity="one">%1$d shot needs about %2$s every hour.</item>
+        <item quantity="other">%1$d shots need about %2$s every hour.</item>
+    </plurals>
+    <string name="trails_question">Start anyway?</string>
+    <string name="trails_low_battery">The battery is low and may not last. Plug in a charger, or choose a shorter time.</string>
+    <string name="trails_low_space">Your phone may not have enough space for this series.</string>
+    <string name="trails_start_anyway">Start anyway</string>
+    <string name="trails_cancel">Cancel</string>
+    <string name="trails_picture">Star trails so far</string>
+    <string name="trails_time">%1$s of %2$s</string>
+    <string name="trails_shots">Shots: %1$d</string>
+    <string name="trails_saving">Saving the picture</string>
+    <string name="trails_brighten">Brighten the screen</string>
+    <string name="trails_leftover_title">Save your star trails?</string>
+    <string name="trails_leftover_text">The last series was cut short. The picture up to that point is still there.</string>
+    <string name="trails_leftover_save">Save</string>
+    <string name="trails_leftover_discard">Discard</string>
 </resources>
