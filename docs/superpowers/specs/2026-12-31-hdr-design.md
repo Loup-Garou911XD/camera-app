@@ -1,6 +1,6 @@
 # HDR: design
 
-Covers part 6b of the overall plan. Panorama (6c) follows later. It builds on `2026-12-31-night-mode-design.md`, whose rules still apply unless this file changes them. Status: waiting for the owner's approval.
+Covers part 6b of the overall plan. Panorama (6c) follows later. It builds on `2026-12-31-night-mode-design.md`, whose rules still apply unless this file changes them. Status: approved 2026-12-31.
 
 ## Outcome
 
