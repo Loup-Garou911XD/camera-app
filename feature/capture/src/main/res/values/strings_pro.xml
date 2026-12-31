@@ -1,3 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="pro_open">Manual controls</string>
+    <string name="pro_open_values">Manual controls, %1$s</string>
+    <string name="pro_close">Close manual controls</string>
+    <string name="pro_tab_brightness">Brightness</string>
+    <string name="pro_tab_iso">ISO</string>
+    <string name="pro_tab_shutter">Shutter</string>
+    <string name="pro_tab_focus">Focus</string>
+    <string name="pro_tab_white_balance">White balance</string>
+    <string name="pro_auto">Auto</string>
+    <string name="pro_iso">ISO %1$d</string>
+    <string name="pro_shutter">Shutter %1$s</string>
+    <string name="pro_exposure">ISO %1$d, %2$s</string>
+    <string name="pro_focus_near">Focus: closest</string>
+    <string name="pro_focus_far">Focus: far away</string>
+    <string name="pro_focus">Focus: %1$d%% of the way to far</string>
+    <!-- The value the camera has chosen, such as "ISO 100, auto" -->
+    <string name="pro_value_auto">%1$s, auto</string>
+    <!-- Spoken for the plus and minus buttons, with the present value -->
+    <string name="pro_less">Less, %1$s</string>
+    <string name="pro_more">More, %1$s</string>
+    <string name="pro_balance_lock">Lock</string>
+    <string name="pro_balance_incandescent">Light bulb</string>
+    <string name="pro_balance_fluorescent">Fluorescent</string>
+    <string name="pro_balance_warm_fluorescent">Warm fluorescent</string>
+    <string name="pro_balance_daylight">Daylight</string>
+    <string name="pro_balance_cloudy">Cloudy</string>
+    <string name="pro_balance_twilight">Twilight</string>
+    <string name="pro_balance_shade">Shade</string>
+    <string name="pro_kelvin">%1$d K</string>
+    <string name="pro_raw_off">Photo only</string>
+    <string name="pro_raw_with_photo">RAW and photo</string>
+    <string name="pro_raw_only">RAW only</string>
+    <string name="pro_raw_explained">RAW files hold no time or place, but their sensor data can reveal which phone model took them.</string>
+    <string name="pro_raw_zoom">RAW files show the whole picture, without zoom.</string>
 </resources>

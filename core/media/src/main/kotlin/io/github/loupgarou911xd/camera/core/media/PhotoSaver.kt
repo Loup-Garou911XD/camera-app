@@ -30,10 +30,15 @@ sealed interface SaveResult {
     ) : SaveResult
 
     /**
-     * Nothing was saved. [retryAsIs] saves the camera's file with whatever the camera put in it, and
-     * [discard] deletes it. Call one of them.
+     * Some of it was not saved. [retryAsIs] saves the camera's file with whatever the camera put in it, and
+     * [discard] deletes it. Call one of them. [saved] is the other half of a RAW and photo pair, if that
+     * one is safe already.
      */
-    class StripFailed(val discard: suspend () -> Unit = {}, val retryAsIs: suspend () -> SaveResult) : SaveResult
+    class StripFailed(
+        val discard: suspend () -> Unit = {},
+        val saved: Saved? = null,
+        val retryAsIs: suspend () -> SaveResult,
+    ) : SaveResult
 
     data class Failed(val outOfSpace: Boolean) : SaveResult
 }
@@ -61,14 +66,23 @@ class QueuedPhotoSaver(
 
     override suspend fun save(job: PhotoJob): SaveResult {
         val allowed = if (job.privacy == PrivacyLevel.PRIVATE) job.copy(metadata = null) else job
-        return enqueue(allowed, namePrivacy = job.privacy)
+        val name = job.name ?: namer.name(job.privacy, video = false)
+        return inTurn {
+            allowed.source.use {
+                // RAW comes first because the camera has room for only a few of its pictures.
+                val raw = allowed.raw?.use { attempt { saveRaw(it, allowed, name) } }
+                val photo = allowed.source?.let { attempt { savePhoto(allowed, name) } }
+                joined(photo, raw)
+            }
+        }
     }
 
-    private suspend fun enqueue(job: PhotoJob, namePrivacy: PrivacyLevel): SaveResult {
+    /** Counts as one waiting photo, whatever [work] saves. */
+    private suspend fun <T> inTurn(work: suspend () -> T): T {
         count(+1)
         return scope.async {
             try {
-                oneAtATime.withLock { job.raw.use { job.source.use { saveNow(job, namePrivacy) } } }
+                oneAtATime.withLock { work() }
             } finally {
                 count(-1)
             }
@@ -81,13 +95,8 @@ class QueuedPhotoSaver(
         _busy.value = unfinished.value >= MAX_UNFINISHED
     }
 
-    private suspend fun saveNow(job: PhotoJob, namePrivacy: PrivacyLevel): SaveResult = try {
-        write(job, namePrivacy, encoder.encode(job))
-    } catch (_: SanitizeException) {
-        SaveResult.StripFailed {
-            // The file name stays private even though the contents cannot be cleaned.
-            enqueue(job.copy(privacy = PrivacyLevel.STANDARD), namePrivacy)
-        }
+    private suspend fun attempt(work: suspend () -> SaveResult): SaveResult = try {
+        work()
     } catch (e: CancellationException) {
         throw e
     } catch (e: IOException) {
@@ -99,19 +108,64 @@ class QueuedPhotoSaver(
         failure(e)
     }
 
-    private suspend fun write(job: PhotoJob, namePrivacy: PrivacyLevel, photo: EncodedPhoto): SaveResult {
-        val name = "${job.name ?: namer.name(namePrivacy, video = false)}.${job.format.extension}"
-        val media = storage.create(name, job.format.mime, job.folderUri)
+    private suspend fun savePhoto(job: PhotoJob, name: String): SaveResult {
+        val photo = try {
+            encoder.encode(job)
+        } catch (_: SanitizeException) {
+            return SaveResult.StripFailed {
+                // The file name stays private even though the contents cannot be cleaned.
+                inTurn { attempt { savePhoto(job.copy(privacy = PrivacyLevel.STANDARD), name) } }
+            }
+        }
+        return write("$name.${job.format.extension}", job.format.mime, job.folderUri, photo.bytes)
+            .copy(leftTilted = photo.leftTilted)
+    }
+
+    private suspend fun saveRaw(raw: RawSource, job: PhotoJob, name: String): SaveResult {
+        val file = try {
+            dng.write(raw, job.rotation, job.privacy, job.metadata)
+        } catch (_: SanitizeException) {
+            // The camera needs its picture back, so the file is made now in case the user wants it as it is.
+            val original = dng.write(raw, job.rotation, PrivacyLevel.STANDARD, job.metadata)
+            return SaveResult.StripFailed { inTurn { attempt { write("$name.dng", DNG_MIME, job.folderUri, original) } } }
+        }
+        return write("$name.dng", DNG_MIME, job.folderUri, file)
+    }
+
+    private suspend fun write(name: String, mime: String, folderUri: String?, bytes: ByteArray): SaveResult.Saved {
+        val media = storage.create(name, mime, folderUri)
         var published = false
         try {
-            media.write(photo.bytes)
+            media.write(bytes)
             val uri = media.publish()
             published = true
-            return SaveResult.Saved(uri, media.usedFallbackFolder, leftTilted = photo.leftTilted)
+            return SaveResult.Saved(uri, media.usedFallbackFolder)
         } finally {
             if (!published) withContext(NonCancellable) { media.discard() }
         }
     }
+
+    /** One result for both halves of a shot. A half that was not wanted is null. */
+    private fun joined(photo: SaveResult?, raw: SaveResult?): SaveResult {
+        if (photo == null || raw == null) return photo ?: raw ?: SaveResult.Failed(outOfSpace = false)
+        if (photo is SaveResult.StripFailed || raw is SaveResult.StripFailed) {
+            return SaveResult.StripFailed(
+                discard = { for (half in listOf(photo, raw)) (half as? SaveResult.StripFailed)?.discard?.invoke() },
+                saved = photo as? SaveResult.Saved ?: raw as? SaveResult.Saved,
+                retryAsIs = { joined(photo.settled(), raw.settled()) },
+            )
+        }
+        return when {
+            photo is SaveResult.Saved && raw is SaveResult.Saved ->
+                photo.copy(usedFallbackFolder = photo.usedFallbackFolder || raw.usedFallbackFolder)
+
+            photo is SaveResult.Saved -> photo.copy(missing = SaveResult.Part.RAW)
+            raw is SaveResult.Saved -> raw.copy(missing = SaveResult.Part.PHOTO)
+            else -> SaveResult.Failed(listOf(photo, raw).any { it is SaveResult.Failed && it.outOfSpace })
+        }
+    }
+
+    private suspend fun SaveResult.settled() = if (this is SaveResult.StripFailed) retryAsIs() else this
 
     private fun failure(error: Throwable): SaveResult.Failed {
         val causes = generateSequence(error) { it.cause }
@@ -122,6 +176,7 @@ class QueuedPhotoSaver(
 
     private companion object {
         const val MAX_UNFINISHED = 3
+        const val DNG_MIME = "image/x-adobe-dng"
     }
 }
 
