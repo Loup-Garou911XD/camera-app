@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.imaging
 
+import kotlin.math.abs
 import kotlin.math.log2
 import kotlin.math.pow
 
@@ -15,6 +16,7 @@ import kotlin.math.pow
 class LightMap private constructor(
     private val merged: MergedPicture,
     private val stops: FloatArray,
+    private val around: FloatArray,
     private val cell: Int,
     private val columns: Int,
     private val rows: Int,
@@ -40,12 +42,30 @@ class LightMap private constructor(
                 val below = values[bottom * columns + left] * (1 - fx) + values[bottom * columns + right] * fx
                 return above * (1 - fy) + below * fy
             }
-            val own = stops[(merged.y[y * merged.width + x].toInt() and 0xFFFF) shr 4]
+            val own = calm((merged.y[y * merged.width + x].toInt() and 0xFFFF) shr 4, between(around))
             into[x] = minOf(between(slope) * own + between(start), 0f)
         }
     }
 
+    /**
+     * The stops at a [brightness] in 4,096 steps. Cameras round to whole levels, and in the dark one level is a
+     * large step, so a difference from the surroundings that rounding explains does not count.
+     */
+    private fun calm(brightness: Int, around: Float): Float {
+        val own = stops[brightness]
+        val low = brightness.coerceAtMost(stops.size - 1 - LEVEL)
+        val apart = abs(own - around) / (stops[low + LEVEL] - stops[low])
+        return around + (own - around) * ((apart - ROUNDED) / (CLEAR - ROUNDED)).coerceIn(0f, 1f)
+    }
+
     companion object {
+        /** One of 256 levels, in 4,096 steps. */
+        private const val LEVEL = 16
+
+        /** In levels. Up to the first a difference is rounding, from the second on it is part of the picture. */
+        internal const val ROUNDED = 0.6f
+        internal const val CLEAR = 1.2f
+
         /** The small copy is about this wide. */
         private const val SMALL = 512
         private const val LEAST_CELL = 4
@@ -90,7 +110,7 @@ class LightMap private constructor(
             }
             val start = FloatArray(small.size) { mean[it] * (1 - slope[it]) }
             return LightMap(
-                merged, stops, cell, columns, rows, averaged(slope, columns, rows, reach), averaged(start, columns, rows, reach),
+                merged, stops, averaged(small, columns, rows, reach = 1), cell, columns, rows, averaged(slope, columns, rows, reach), averaged(start, columns, rows, reach),
             )
         }
 

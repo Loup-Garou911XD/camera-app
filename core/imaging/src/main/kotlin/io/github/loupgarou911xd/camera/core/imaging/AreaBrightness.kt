@@ -56,7 +56,7 @@ class AreaBrightness private constructor(
     private fun calm(luma: Float, area: Float): Float {
         val around = levelOf(area)
         val apart = abs(luma - around) / 256
-        val own = ((apart - ROUNDED) / (CLEAR - ROUNDED)).coerceIn(0f, 1f)
+        val own = ((apart - LightMap.ROUNDED) / (LightMap.CLEAR - LightMap.ROUNDED)).coerceIn(0f, 1f)
         return around + (luma - around) * own
     }
 
@@ -96,10 +96,6 @@ class AreaBrightness private constructor(
         private const val PER_STOP = 64
         private const val STEPS = 13 * PER_STOP
         private const val SMALLEST = 1e-6f
-
-        /** In levels. Up to the first a difference is rounding, from the second on it is part of the picture. */
-        private const val ROUNDED = 0.6f
-        private const val CLEAR = 1.2f
 
         /** How bright dark areas may become, so that room is left for the bright ones. */
         private const val CEILING = 0.35f

@@ -25,11 +25,12 @@ class LightMapTest {
 
     @Test
     fun `is smooth within an area`() {
-        val map = map(stops = 1)
-        // One level more is up to 20 percent more light here. Little of that may be left.
-        for (y in 80..200 step 40) for (x in 60..300) {
-            val change = map.at(x + 1, y) / map.at(x, y) - 1
-            assertTrue("$x: $change", abs(change) <= 0.05)
+        for (stops in 1..3) {
+            val map = map(stops)
+            val changes = (80..200 step 40).flatMap { y -> (60..300).map { x -> abs(map.at(x + 1, y) / map.at(x, y) - 1) } }
+            println("$stops stops: the map changes by up to %.4f".format(changes.max()))
+            // The wall itself gets brighter by up to 1.6 percent from one column to the next.
+            assertTrue("$stops stops: ${changes.max()}", changes.max() <= 0.026)
         }
     }
 }
