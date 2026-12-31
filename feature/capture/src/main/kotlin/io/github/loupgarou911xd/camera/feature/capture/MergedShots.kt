@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.imaging.AreaBrightness
 import io.github.loupgarou911xd.camera.core.imaging.Brightness
 import io.github.loupgarou911xd.camera.core.imaging.Merger
 import io.github.loupgarou911xd.camera.core.imaging.Pyramid
@@ -19,14 +20,23 @@ interface ShotMerge {
     fun begin(): ShotStack
 }
 
+/** How a merged picture is brightened. */
+sealed interface Look {
+    /** [gain] times as bright, or up to [mostGain] times if it is still very dark. */
+    data class Night(val gain: Float, val mostGain: Float) : Look
+
+    /** Dark areas get back the [stops] that the shots were darker. */
+    data class Hdr(val stops: Int) : Look
+}
+
 interface ShotStack {
     val shots: Int
 
     /** Takes over [frame] and closes it as soon as it is no longer needed. */
     suspend fun add(frame: CapturedFrame)
 
-    /** The merged photo, [gain] times as bright, or up to [mostGain] times if it is still very dark. The rest of the work is done when it is saved. */
-    fun picture(gain: Float, mostGain: Float): PhotoSource
+    /** The merged photo. The rest of the work is done when it is saved. */
+    fun picture(look: Look): PhotoSource
 
     /** Lets go of everything if there will be no photo. */
     fun discard()
@@ -77,20 +87,22 @@ class MergedShots : ShotMerge {
             return merger
         }
 
-        override fun picture(gain: Float, mostGain: Float) = PhotoSource.Made(
+        override fun picture(look: Look) = PhotoSource.Made(
             make = {
                 withContext(Dispatchers.Default) {
                     // The last step needs memory of its own.
                     spare = null
                     val merged = (merger ?: start()).finish()
                     merger = null
-                    val curve = ToneCurve.gamma(USUAL_GAMMA)
-                    val brightness = Brightness(merged, curve, suitableGain(merged, curve, gain, mostGain))
+                    val finish = when (look) {
+                        is Look.Night -> ToneCurve.gamma(NIGHT_GAMMA).let { Brightness(merged, it, suitableGain(merged, it, look.gain, look.mostGain)) }
+                        is Look.Hdr -> AreaBrightness.of(merged, ToneCurve.srgb(), look.stops)
+                    }
                     object : PhotoSource.Rows {
                         override val width = merged.width
                         override val height = merged.height
 
-                        override fun row(y: Int, argb: IntArray) = brightness.row(y, argb)
+                        override fun row(y: Int, argb: IntArray) = finish.row(y, argb)
                     }
                 }
             },
@@ -113,7 +125,7 @@ class MergedShots : ShotMerge {
         const val CHOICE = 3
 
         /** Cameras do not tell their curve reliably, but all of them are close to this one. */
-        const val USUAL_GAMMA = 2.2f
+        const val NIGHT_GAMMA = 2.2f
 
         fun ImageData.Yuv.picture(): YuvPicture {
             val (y, u, v) = image.planes

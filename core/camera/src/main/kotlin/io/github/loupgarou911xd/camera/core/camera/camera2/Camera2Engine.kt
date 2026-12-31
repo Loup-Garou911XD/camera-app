@@ -46,6 +46,7 @@ import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.FocusPoint
 import io.github.loupgarou911xd.camera.core.camera.ImageData
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.camera.LensId
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.PreviewTarget
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
@@ -147,6 +148,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
         /** The tapped point while it is held, or null during continuous focus. */
         var heldFocus: FocusPoint? = null
+        var heldUntil = 0L
         var focusTimeout: Job? = null
 
         /** While it runs, the preview must stay off: its frames would leave gaps in the series. */
@@ -310,6 +312,26 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         }
     }
 
+    override suspend fun settle(): CameraReadings? = withContext(dispatcher) {
+        oneStill.withLock {
+            val current = active
+            if (current?.still == null || _state.value != EngineState.Previewing) throw EngineException(reason = null)
+            try {
+                prepareStill(current, manualFor(current, controls.manual), FlashMode.OFF)
+                val result = withTimeoutOrNull(EXPOSURE_TIMEOUT_MS) {
+                    current.latest.first { it != null && it[CaptureResult.CONTROL_AE_STATE] != CaptureResult.CONTROL_AE_STATE_SEARCHING }
+                } ?: current.latest.value
+                result?.let(::readingsOf)
+            } catch (e: CameraAccessException) {
+                throw EngineException(reasonFor(e))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                throw EngineException(reason = null)
+            }
+        }
+    }
+
     override fun captureContinuously(request: StillRequest): Flow<CapturedFrame> = flow {
         oneStill.withLock {
             var started: Pair<ActiveSession, StillCapture.Series>? = null
@@ -399,8 +421,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     /** Focuses and measures the flash if needed, giving up on both after a short while. */
-    private suspend fun prepareStill(current: ActiveSession, manual: ManualControls) {
-        val flash = if (current.lens.hasFlash) controls.flash else FlashMode.OFF
+    private suspend fun prepareStill(
+        current: ActiveSession,
+        manual: ManualControls,
+        flash: FlashMode = if (current.lens.hasFlash) controls.flash else FlashMode.OFF,
+    ) {
         val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode), manual)
         val started = SystemClock.elapsedRealtime()
         var seen = -1L
@@ -493,17 +518,32 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         current.session.capture(request.build(), null, handler)
     }
 
-    /** Focuses on a tapped [point] until the scene changes or a few seconds pass. */
-    private fun holdFocus(current: ActiveSession, point: FocusPoint?) {
+    /** A tapped point whose session was closed before its time was up. */
+    private class HeldFocus(val point: FocusPoint, val lens: LensId, val until: Long)
+
+    private var interruptedFocus: HeldFocus? = null
+
+    /** The camera may restart shortly after a tap, for example for HDR. The tap still counts for the same lens. */
+    private fun resumeFocus(current: ActiveSession) {
+        val held = interruptedFocus ?: return
+        interruptedFocus = null
+        val left = held.until - SystemClock.elapsedRealtime()
+        if (held.lens != current.lens.id || held.point !== controls.focus || left <= 0) return
+        holdFocus(current, held.point, left)
+    }
+
+    /** Focuses on a tapped [point] until the scene changes or [forMs] pass. */
+    private fun holdFocus(current: ActiveSession, point: FocusPoint?, forMs: Long = FOCUS_HOLD_MS) {
         current.focusTimeout?.cancel()
         current.heldFocus = point
+        current.heldUntil = SystemClock.elapsedRealtime() + forMs
         startPreview(current)
         if (point == null) return
         if (current.lens.canMeterFocus && !current.isFocusManual) {
             trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
         }
         current.focusTimeout = scope.launch {
-            withTimeoutOrNull(FOCUS_HOLD_MS) {
+            withTimeoutOrNull(forMs) {
                 delay(SCENE_SETTLE_MS)
                 current.latest.first {
                     it?.get(CaptureResult.CONTROL_AF_SCENE_CHANGE) == CaptureResult.CONTROL_AF_SCENE_CHANGE_DETECTED
@@ -719,6 +759,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             active = started
             _liveFrames.value = analysis != null
             _uncompressed.value = plan.stillIsYuv
+            resumeFocus(started)
             return true
         } catch (e: IllegalArgumentException) {
             // Thrown for unsupported sizes and for a surface that has just been destroyed.
@@ -792,12 +833,14 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val now = SystemClock.elapsedRealtime()
         if (now < nextReadingAt) return
         nextReadingAt = now + READING_INTERVAL_MS
-        _readings.value = CameraReadings(
-            effectiveIso(result[CaptureResult.SENSOR_SENSITIVITY], result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]),
-            result[CaptureResult.SENSOR_EXPOSURE_TIME],
-            result[CaptureResult.LENS_FOCUS_DISTANCE],
-        )
+        _readings.value = readingsOf(result)
     }
+
+    private fun readingsOf(result: TotalCaptureResult) = CameraReadings(
+        effectiveIso(result[CaptureResult.SENSOR_SENSITIVITY], result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]),
+        result[CaptureResult.SENSOR_EXPOSURE_TIME],
+        result[CaptureResult.LENS_FOCUS_DISTANCE],
+    )
 
     private fun previewRequest(session: ActiveSession): CaptureRequest.Builder? {
         val device = open?.device ?: return null
@@ -937,6 +980,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         endRecording(current, StopCause.INTERRUPTED)
         // A lost camera may never say that its exposures have ended.
         current.series?.interrupt()
+        current.heldFocus?.let { interruptedFocus = HeldFocus(it, current.lens.id, current.heldUntil) }
         active = null
         _liveFrames.value = false
         _uncompressed.value = false
@@ -997,6 +1041,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         )
         const val MATRIX_SCALE = 10_000
         const val FOCUS_HOLD_MS = 5_000L
+        const val EXPOSURE_TIMEOUT_MS = 1_000L
 
         // Focusing itself changes the picture, which must not count as a new scene.
         const val SCENE_SETTLE_MS = 1_000L

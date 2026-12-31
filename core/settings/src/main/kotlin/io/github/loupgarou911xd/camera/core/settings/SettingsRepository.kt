@@ -69,7 +69,7 @@ internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : 
             trailMinutes = stored[TRAIL_MINUTES]?.takeIf { it in AppSettings.TRAIL_MINUTES } ?: defaults.trailMinutes,
             keepTrailShots = stored[KEEP_TRAIL_SHOTS] ?: defaults.keepTrailShots,
             headsetShutter = stored[HEADSET_SHUTTER] ?: defaults.headsetShutter,
-            night = stored[NIGHT].toEnum(defaults.night),
+            merge = if (stored[NIGHT] == NIGHT_ON) MergeChoice.NIGHT else stored[NIGHT].toEnum(defaults.merge),
         )
     }
 
@@ -98,7 +98,7 @@ internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : 
         stored[TRAIL_MINUTES] = settings.trailMinutes
         stored[KEEP_TRAIL_SHOTS] = settings.keepTrailShots
         stored[HEADSET_SHUTTER] = settings.headsetShutter
-        stored[NIGHT] = settings.night.name
+        stored[NIGHT] = settings.merge.name
     }
 
     private fun parseProfile(json: String): VideoProfile? = try {
@@ -140,5 +140,8 @@ internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : 
         val KEEP_TRAIL_SHOTS = booleanPreferencesKey("keep_trail_shots")
         val HEADSET_SHUTTER = booleanPreferencesKey("headset_shutter")
         val NIGHT = stringPreferencesKey("night")
+
+        /** What the choice was called before HDR shared it. */
+        const val NIGHT_ON = "ON"
     }
 }

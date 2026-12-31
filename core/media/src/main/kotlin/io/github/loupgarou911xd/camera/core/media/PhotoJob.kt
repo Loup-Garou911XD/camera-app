@@ -33,6 +33,7 @@ sealed interface PhotoSource : AutoCloseable {
         val width: Int
         val height: Int
 
+        /** Fills [argb] with row [y]. Several rows are asked for at the same time. */
         fun row(y: Int, argb: IntArray)
     }
 

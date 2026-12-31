@@ -24,4 +24,4 @@ enum class SeriesKind { OFF, EXPOSURE, FOCUS, STAR_TRAILS }
 enum class ExposureStep(val stops: Float) { THIRD(1 / 3f), HALF(0.5f), ONE(1f), TWO(2f) }
 
 /** Whether photos are merged from several shots: when it is dark, always or never. */
-enum class NightChoice { AUTO, ON, OFF }
+enum class MergeChoice { AUTO, NIGHT, HDR, OFF }

@@ -52,6 +52,19 @@ class StreamPlannerTest {
     }
 
     @Test
+    fun `optional live frames are given up before anything of the photo`() {
+        val lens = testLens()
+        for (format in StillFormat.entries) {
+            val config = SessionConfig(lens.id, CaptureMode.PHOTO, format, video = null)
+            val without = StreamPlanner.plans(lens, config)
+            val optional = StreamPlanner.plans(lens, config.copy(liveFrames = true, liveFramesOptional = true))
+            assertEquals("$format", without, optional.drop(1))
+            assertEquals("$format", without.first(), optional.first().copy(analysis = null))
+            assertEquals(PixelSize(640, 480), optional.first().analysis)
+        }
+    }
+
+    @Test
     fun `raw only takes no photo`() {
         val plans = plans(testLens(), CaptureMode.PRO, StillFormat.HEIC, raw = RawChoice.ONLY)
         assertEquals(listOf(null, null), plans.map { it.still })

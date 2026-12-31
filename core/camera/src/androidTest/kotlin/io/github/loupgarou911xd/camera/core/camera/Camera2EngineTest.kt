@@ -210,6 +210,33 @@ class Camera2EngineTest {
     }
 
     @Test
+    fun aTappedPointSurvivesARestartOfTheSameLens() = runBlocking {
+        val lens = lenses().firstOrNull { it.canMeterExposure }
+        assumeTrue("No metering", lens != null)
+        suspend fun metered() = engine.capture(StillRequest(0)).use { frame ->
+            frame.result!![CaptureResult.CONTROL_AE_REGIONS]?.map { it.rect to it.meteringWeight }
+        }
+        engine.open(photoOf(lens!!, StillFormat.JPEG))
+        val usual = metered()
+        engine.update(CaptureControls(focus = FocusPoint(0.2f, 0.3f)))
+        val tapped = metered()
+        assertTrue("$tapped", tapped != usual)
+        engine.open(photoOf(lens, StillFormat.JPEG).copy(liveFrames = true))
+        assertEquals(tapped, metered())
+        delay(5_500)
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        assertEquals("Not held for ever", usual, metered())
+    }
+
+    @Test
+    fun settlingTellsWhatTheCameraUses() = runBlocking {
+        engine.open(photoOf(manualLens(), StillFormat.JPEG))
+        val settled = engine.settle()!!
+        assertTrue("$settled", settled.iso!! > 0 && settled.shutterNs!! > 0)
+        engine.capture(StillRequest(0)).close()
+    }
+
+    @Test
     fun oneRequestCanReplaceTheControls() = runBlocking {
         engine.open(photoOf(manualLens(), StillFormat.JPEG))
         val usual = ManualControls(ManualExposure(100, 10_000_000))

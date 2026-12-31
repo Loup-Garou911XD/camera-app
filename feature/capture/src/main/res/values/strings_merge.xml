@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The choice, such as "Night and HDR: Auto" -->
+    <string name="merge_label">Night and HDR: %1$s</string>
+    <string name="merge_label_night">Night and HDR: %1$s. The next photo will be a night photo.</string>
+    <string name="merge_label_hdr">Night and HDR: %1$s. The next photo will be an HDR photo.</string>
+    <string name="merge_auto">Auto</string>
+    <string name="merge_night">Night</string>
+    <string name="merge_hdr">HDR</string>
+    <string name="merge_hold_still">Hold still</string>
+    <string name="merge_no_memory">There was not enough memory to merge the shots, so an ordinary photo was taken.</string>
+</resources>

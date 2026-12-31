@@ -26,6 +26,19 @@ class ToneCurve(private val points: FloatArray) {
 
     companion object {
         private const val STEPS = 64
+        private const val SRGB_STEPS = 256
+
+        /** What most cameras come close to. Unlike a plain power, it is straight near black. */
+        fun srgb() = ToneCurve(
+            FloatArray(SRGB_STEPS * 2) { i ->
+                val brightness = i / 2 / (SRGB_STEPS - 1f)
+                when {
+                    i % 2 == 1 -> brightness
+                    brightness <= 0.04045f -> brightness / 12.92f
+                    else -> ((brightness + 0.055f) / 1.055f).pow(2.4f)
+                }
+            },
+        )
 
         fun gamma(gamma: Float) = ToneCurve(
             FloatArray(STEPS * 2) { i ->
@@ -34,6 +47,12 @@ class ToneCurve(private val points: FloatArray) {
             },
         )
     }
+}
+
+/** Turns a merged picture into finished pixels. */
+interface Finish {
+    /** Fills [argb] with row [y]. */
+    fun row(y: Int, argb: IntArray)
 }
 
 /** The average brightness, from 0 to 255, that a dark picture is brought up to if it may be brightened enough. */
@@ -69,7 +88,7 @@ fun suitableGain(merged: MergedPicture, curve: ToneCurve, least: Float, most: Fl
  * Brightens a merged picture by [gain] as if it had been exposed longer. Lights are squeezed instead of cut
  * off, and all three colours change by the same factor, so that lamps keep their colour.
  */
-class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Float) {
+class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Float) : Finish {
     /** From brightness in 4,096 steps to light in 65,536 steps. */
     private val toLight = IntArray(FINE) { (curve.toLinear(it / 16f) * LIGHT).roundToInt() }
 
@@ -79,8 +98,7 @@ class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Floa
         brightened(light, gain) / light
     }
 
-    /** Fills [argb] with the finished pixels of row [y]. */
-    fun row(y: Int, argb: IntArray) {
+    override fun row(y: Int, argb: IntArray) {
         val half = merged.width / 2
         val start = y * merged.width
         val colour = minOf(y / 2, merged.height / 2 - 1) * half

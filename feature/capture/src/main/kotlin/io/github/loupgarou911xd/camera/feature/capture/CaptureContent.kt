@@ -71,8 +71,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -146,7 +146,7 @@ internal fun CaptureContent(
                 modifier = Modifier.align(Alignment.Center).background(SCRIM, CircleShape).padding(horizontal = 16.dp),
             )
         }
-        state.night.progress?.let { NightProgress(it, Modifier.align(Alignment.Center)) }
+        state.merge.progress?.let { MergeProgress(it, Modifier.align(Alignment.Center)) }
         state.countdown?.let {
             Text(
                 it.toString(),
@@ -422,7 +422,7 @@ private fun TopRow(
                 onSelect = actions::onTimer,
             )
         }
-        NightButton(state, actions.night)
+        MergeButton(state, actions.merge)
         if (state.mode.takesPhotos) AidsButton(state, actions.aids)
         PrivacyButton(state.settings.privacy, actions::onPrivacy)
         if (onOpenSettings != null) {
@@ -462,11 +462,13 @@ internal fun <T> ChoiceMenu(
     enabled: Boolean = true,
     /** Shows that it has an effect right now. */
     isLit: Boolean = false,
+    /** For names that are not ordinary words within the label. */
+    keepsCase: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     val locale = LocalConfiguration.current.locales[0]
     Box {
-        PictureButton(icon, stringResource(label, name(selected).lowercase(locale)), enabled, isLit) { open = true }
+        PictureButton(icon, stringResource(label, name(selected).let { if (keepsCase) it else it.lowercase(locale) }), enabled, isLit) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (option in options) {
                 DropdownMenuItem(
@@ -630,13 +632,13 @@ private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
     val label = stringResource(
         when {
             counting -> R.string.stop_timer
-            state.series.isRunning || state.night.isRunning -> R.string.stop_series
+            state.series.isRunning || state.merge.isRunning -> R.string.stop_series
             state.isRecording -> R.string.stop_recording
             state.mode == CaptureMode.VIDEO -> R.string.record_video
             else -> R.string.take_photo
         },
     )
-    val showsStop = state.isRecording || state.series.isRunning || state.night.isRunning
+    val showsStop = state.isRecording || state.series.isRunning || state.merge.isRunning
     val shape = if (showsStop) MaterialTheme.shapes.small else CircleShape
     val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
     val enabled = state.shutterEnabled || counting

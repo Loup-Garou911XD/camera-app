@@ -60,6 +60,10 @@ object StreamPlanner {
         if (config.forMerging && config.mode == CaptureMode.PHOTO && lens.canMerge && mergeSize != null) {
             return mergingPlans(lens, config, mergeSize)
         }
+        if (config.liveFrames && config.liveFramesOptional) {
+            return photoPlans(lens, config.copy(liveFramesOptional = false)).take(1) +
+                photoPlans(lens, config.copy(liveFrames = false))
+        }
         val raw = lens.rawSize.takeIf { config.mode == CaptureMode.PRO && config.raw != RawChoice.OFF }
         val takesPhoto = raw == null || config.raw != RawChoice.ONLY
 

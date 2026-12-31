@@ -6,7 +6,7 @@ import java.nio.ByteBuffer
 import kotlin.math.abs
 
 /** The brightness of a picture, one byte per pixel. Rows start [rowStride] bytes apart. */
-internal class LumaFrame(val width: Int, val height: Int, val rowStride: Int, val pixels: ByteBuffer) {
+class LumaFrame(val width: Int, val height: Int, val rowStride: Int, val pixels: ByteBuffer) {
     /** The last row may end without padding. */
     fun readRow(row: Int, into: ByteArray) {
         val view = pixels.duplicate()
@@ -75,7 +75,7 @@ internal fun edges(frame: LumaFrame, into: ByteArray) {
     }
 }
 
-private const val NEARLY_WHITE = 250
+internal const val NEARLY_WHITE = 250
 
 /** Sets [into] to 1 where the picture is so bright that details may be lost, and to 0 elsewhere. */
 internal fun bright(frame: LumaFrame, into: ByteArray) {

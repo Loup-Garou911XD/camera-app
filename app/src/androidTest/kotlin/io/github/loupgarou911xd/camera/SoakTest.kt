@@ -124,30 +124,35 @@ class SoakTest {
         }
     }
 
-    /** Chooses when night photos are taken. The button also tells the current choice. */
-    private fun chooseNight(name: String) {
-        val moon = hasContentDescription("Night photos", substring = true) and isEnabled()
-        compose.waitUntil("The moon can be tapped", 10_000) { compose.onAllNodes(moon).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNode(moon).performClick()
+    /** Chooses when shots are merged. The button also tells the current choice. */
+    private fun chooseMerging(name: String) {
+        val button = hasContentDescription("Night and HDR", substring = true) and isEnabled()
+        compose.waitUntil("The button can be tapped", 10_000) { compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(button).performClick()
         tap(name)
     }
 
     @Test
-    fun twentyNightPhotosInARowAreAllReadable() {
+    fun twentyNightPhotosInARowAreAllReadable() = twentyInARow("Night", "will be a night photo")
+
+    @Test
+    fun twentyHdrPhotosInARowAreAllReadable() = twentyInARow("HDR", "will be an HDR photo")
+
+    private fun twentyInARow(choice: String, announced: String) {
         ActivityScenario.launch(MainActivity::class.java).use {
-            val moon = hasContentDescription("Night photos", substring = true)
+            val button = hasContentDescription("Night and HDR", substring = true)
             compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Take photo") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
-            assumeTrue("No night photos", compose.onAllNodes(moon).fetchSemanticsNodes().isNotEmpty())
-            chooseNight("On")
+            assumeTrue("Nothing can be merged", compose.onAllNodes(button).fetchSemanticsNodes().isNotEmpty())
+            chooseMerging(choice)
             try {
-                val lit = hasContentDescription("The next photo will be one", substring = true)
+                val lit = hasContentDescription(announced, substring = true)
                 compose.waitUntil(15_000) { compose.onAllNodes(lit).fetchSemanticsNodes().isNotEmpty() }
-                repeat(NIGHT_SHOTS) { taken ->
+                repeat(MERGED_PHOTOS) { taken ->
                     takePhoto()
                     compose.waitUntil(30_000) { photos().size > before.size + taken }
                 }
                 val new = photos() - before
-                assertEquals(NIGHT_SHOTS, new.size)
+                assertEquals(MERGED_PHOTOS, new.size)
                 for (photo in new) {
                     val picture = resolver.openInputStream(photo)!!.use {
                         BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 })
@@ -156,7 +161,7 @@ class SoakTest {
                 }
             } finally {
                 // Other tests expect the settings as they were.
-                chooseNight("Auto")
+                chooseMerging("Auto")
             }
         }
     }
@@ -198,6 +203,6 @@ class SoakTest {
     private companion object {
         const val PHOTOS = 50
         const val RAW_SHOTS = 20
-        const val NIGHT_SHOTS = 20
+        const val MERGED_PHOTOS = 20
     }
 }

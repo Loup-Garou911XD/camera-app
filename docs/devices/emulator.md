@@ -27,8 +27,8 @@ So manual exposure, long exposures, RAW and all outputs together can be tested h
 
 | Start with | Shows | Has | Lacks |
 |---|---|---|---|
-| `-camera-back emulated` | A house of 20x20 tiles, with a shaking hand | ISO, shutter, RAW, Pro, night photos | Noise, focus, white balance, flash light, exposure that follows the scene |
-| `-camera-back environment` | Our own film, picture, panorama or colour, changed while it runs | Preview, photo, video, scan, histogram | ISO, shutter, RAW, Pro, night photos |
+| `-camera-back emulated` | A house of 20x20 tiles, with a shaking hand | ISO, shutter, RAW, Pro, night and HDR photos | Noise, focus, white balance, flash light, exposure that follows the scene |
+| `-camera-back environment` | Our own film, picture, panorama or colour, changed while it runs | Preview, photo, video, scan, histogram | ISO, shutter, RAW, Pro, night and HDR photos |
 
 ## Our own films and pictures
 
@@ -83,7 +83,7 @@ scripts/emulator-light.py restore        # also shows what the app does when the
 ```
 
 The automatic exposure of this camera ignores the picture and stays at ISO 100, so the moon never lights up by itself.
-Set night photos to On. Colours of `tiles` are only roughly right.
+Choose Night by hand. Colours of `tiles` are only roughly right.
 
 ## Panoramas and tilting the phone
 

@@ -65,6 +65,13 @@ interface CameraEngine {
     suspend fun capture(request: StillRequest): CapturedFrame
 
     /**
+     * Lets automatic focus and exposure come to rest, as before a photo, or gives up after a short while. Tells
+     * what they arrived at, for shots that must all be alike. Focus then stays there until those are taken.
+     */
+    @Throws(EngineException::class)
+    suspend fun settle(): CameraReadings?
+
+    /**
      * Takes one photo directly after the other until the collector stops, which gives up the exposure in
      * progress. The preview pauses meanwhile. The collector must close every frame. Ends with an
      * [EngineException] if the camera is closed or lost.
@@ -112,6 +119,8 @@ data class SessionConfig(
     /** Only used in Pro mode, on lenses that have it. */
     val raw: RawChoice = RawChoice.OFF,
     val liveFrames: Boolean = false,
+    /** Live frames are given up before anything else of the photo is. */
+    val liveFramesOptional: Boolean = false,
     /** Photos then come uncompressed, whatever the format. Only used in Photo mode, on lenses that can do it. */
     val forMerging: Boolean = false,
 )

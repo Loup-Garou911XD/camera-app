@@ -24,6 +24,7 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import java.io.File
 import java.io.IOException
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,7 +116,9 @@ internal class FakeShotContext(
     override val settings: FakeSettings = FakeSettings(),
     override val encoder: ImageEncoder = FakeEncoder,
     override val host: FakeSeriesHost = FakeSeriesHost(),
+    time: TimeSource = TimeSource.Monotonic,
 ) : ShotContext {
+    override val liveFrames = LiveFrames(engine, time)
     override val cameras = MutableStateFlow(CameraSetup(mode, lens, isOpen = true))
     override val camera get() = cameras.value
     override val deviceRotation = 0

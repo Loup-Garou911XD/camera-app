@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
-import io.github.loupgarou911xd.camera.core.camera.CaptureMode
+import io.github.loupgarou911xd.camera.core.camera.CameraReadings
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.EngineException
-import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
+import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
-import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import java.time.Instant
 import kotlin.math.sqrt
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -39,29 +41,35 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-data class NightState(
+/** What a photo merged of several shots is made for. */
+enum class MergeKind { NIGHT, HDR }
+
+data class MergeState(
     /** Whether this camera can do it in this mode. */
     val isOffered: Boolean = false,
-    /** Whether the next photo will be a night photo. */
-    val isActive: Boolean = false,
+    /** What the next photo will be, or null for an ordinary one. */
+    val next: MergeKind? = null,
     /** From 0 to 1 while the shots are taken, or null. */
     val progress: Float? = null,
 ) {
+    val isActive get() = next != null
     val isRunning get() = progress != null
 }
 
-interface NightActions {
-    fun onNight(choice: NightChoice) = Unit
+interface MergeActions {
+    fun onMerge(choice: MergeChoice) = Unit
 
     /** Turning speeds in radians per second. */
     fun onGyroscope(x: Float, y: Float, z: Float, timeNs: Long) = Unit
 }
 
-class NightController internal constructor(
+class MergeController internal constructor(
     private val context: ShotContext,
     private val merge: ShotMerge,
     private val time: TimeSource,
-) : NightActions {
+) : MergeActions {
+    internal val contrast = ContrastWatch(context, time)
+
     /** The light has been low for a while. */
     private val isDark = MutableStateFlow(false)
     private val progress = MutableStateFlow<Float?>(null)
@@ -71,10 +79,10 @@ class NightController internal constructor(
     private var ending: CompletableDeferred<Unit>? = null
     private var hasShots = false
 
-    val state: StateFlow<NightState> =
-        combine(context.cameras, context.settings.settings, isDark, progress) { camera, settings, dark, progress ->
-            NightState(isOffered(camera), isActive(camera, settings, dark), progress)
-        }.stateIn(context.scope, SharingStarted.Eagerly, NightState())
+    val state: StateFlow<MergeState> =
+        combine(context.cameras, context.settings.settings, isDark, contrast.isStrong, progress) { camera, settings, dark, strong, progress ->
+            MergeState(camera.canMerge, next(camera, settings, dark, strong), progress)
+        }.stateIn(context.scope, SharingStarted.Eagerly, MergeState())
 
     init {
         context.scope.launch {
@@ -88,27 +96,26 @@ class NightController internal constructor(
         }
     }
 
-    private fun isOffered(camera: CameraSetup) =
-        camera.mode == CaptureMode.PHOTO && camera.lens?.canMerge == true && !camera.isForOtherApp
-
-    private fun isActive(camera: CameraSetup, settings: AppSettings, dark: Boolean): Boolean {
-        val flash = camera.controls.flash
-        if (!isOffered(camera) || flash == FlashMode.ON || flash == FlashMode.TORCH) return false
-        return when (settings.night) {
-            NightChoice.AUTO -> dark
-            NightChoice.ON -> true
-            NightChoice.OFF -> false
+    private fun next(camera: CameraSetup, settings: AppSettings, dark: Boolean, strong: Boolean): MergeKind? {
+        if (!camera.canMerge || camera.hasOwnLight) return null
+        return when (settings.merge) {
+            MergeChoice.AUTO -> if (dark) MergeKind.NIGHT else MergeKind.HDR.takeIf { strong }
+            MergeChoice.NIGHT -> MergeKind.NIGHT
+            MergeChoice.HDR -> MergeKind.HDR
+            MergeChoice.OFF -> null
         }
     }
 
     /** Whether the camera should deliver photos for merging. Unlike [state], this is never behind. */
-    fun wantsMerging(settings: AppSettings) = isActive(context.camera, settings, isDark.value)
+    fun wantsMerging(settings: AppSettings) = next(settings) != null
 
-    /** Whether the shutter takes a night photo. Not if the camera could not be set up for it. */
-    fun takesOver(settings: AppSettings) = wantsMerging(settings) && context.engine.uncompressed.value
+    private fun next(settings: AppSettings) = next(context.camera, settings, isDark.value, contrast.isStrong.value)
 
-    override fun onNight(choice: NightChoice) {
-        context.scope.launch { context.settings.update { it.copy(night = choice) } }
+    /** What the shutter takes now, or null for an ordinary photo, also if the camera could not be set up for merging. */
+    fun kindNow(settings: AppSettings): MergeKind? = next(settings).takeIf { context.engine.uncompressed.value }
+
+    override fun onMerge(choice: MergeChoice) {
+        context.scope.launch { context.settings.update { it.copy(merge = choice) } }
     }
 
     override fun onGyroscope(x: Float, y: Float, z: Float, timeNs: Long) {
@@ -126,10 +133,10 @@ class NightController internal constructor(
     }
 
     /** Takes one photo, whatever happens. It is never cancelled: [stop] ends it early. */
-    suspend fun run() {
+    suspend fun run(kind: MergeKind) {
         progress.value = 0f
         try {
-            if (!takeShots()) context.shoot()
+            if (!takeShots(kind)) context.shoot()
         } finally {
             hasShots = false
             ending = null
@@ -137,18 +144,38 @@ class NightController internal constructor(
         }
     }
 
+    /** The [shots] are all alike and end after [limit] at the latest. */
+    private class Shots(val exposure: ManualExposure, val shots: Int, val limit: Duration, val look: Look)
+
+    private fun nightShots(readings: CameraReadings, lens: LensCapabilities): Shots? {
+        val isStill = isStill
+        val plan = NightPlanner.plan(readings, isStill, lens) ?: return null
+        return Shots(plan.exposure, plan.shots, if (isStill) STILL_LIMIT else HELD_LIMIT, Look.Night(plan.gain, plan.mostGain))
+    }
+
+    private fun hdrShots(readings: CameraReadings, lens: LensCapabilities): Shots? {
+        val plan = HdrPlanner.plan(readings, contrast.newest?.blown, lens) ?: return null
+        return Shots(plan.exposure, plan.shots, HDR_LIMIT, Look.Hdr(plan.stops))
+    }
+
     /** Returns false if an ordinary photo has to do. */
-    private suspend fun takeShots(): Boolean {
+    private suspend fun takeShots(kind: MergeKind): Boolean {
         val pressed = Instant.now()
         val lens = context.camera.lens ?: return false
-        val readings = context.engine.readings.value ?: return false
-        val isStill = isStill
-        val plan = NightPlanner.plan(readings, isStill, lens) ?: return false
+        // From here on, it can be stopped.
+        val ending = CompletableDeferred<Unit>().also { ending = it }
+        val readings = try {
+            context.engine.settle()
+        } catch (_: EngineException) {
+            null
+        } ?: return false
+        val plan = when (kind) {
+            MergeKind.NIGHT -> nightShots(readings, lens)
+            MergeKind.HDR -> hdrShots(readings, lens)
+        } ?: return false
         val fixed = ManualControls(plan.exposure, readings.focusDioptres, WhiteBalance.Locked)
         val request = StillRequest(context.deviceRotation, fixed, plain = true)
-        val limit = if (isStill) STILL_LIMIT else HELD_LIMIT
         val tilt = context.tiltForPhoto()
-        val ending = CompletableDeferred<Unit>().also { ending = it }
         val stack = merge.begin()
         val adding = Mutex()
         val firstShot = CompletableDeferred<Unit>()
@@ -168,7 +195,7 @@ class NightController internal constructor(
         coroutineScope {
             launch {
                 // Getting ready takes time too, but nothing is seen while it does.
-                if (withTimeoutOrNull(limit + PREPARING) { firstShot.await() } != null) delay(limit)
+                if (withTimeoutOrNull(plan.limit + PREPARING) { firstShot.await() } != null) delay(plan.limit)
                 ending.complete(Unit)
             }
             launch {
@@ -199,13 +226,13 @@ class NightController internal constructor(
                     stack.discard()
                 } else {
                     val metadata = job.metadata?.copy(exposureNs = exposureNs, takenAt = pressed)
-                    save(job.copy(source = stack.picture(plan.gain, plan.mostGain), metadata = metadata, tilt = tilt))
+                    save(job.copy(source = stack.picture(plan.look), metadata = metadata, tilt = tilt))
                 }
             }
             coroutineContext.cancelChildren()
         }
         if (lacksMemory) {
-            if (context.shoot()) context.report(CaptureMessage.Note(R.string.night_not_merged))
+            if (context.shoot()) context.report(CaptureMessage.Note(R.string.merge_no_memory))
             return true
         }
         return hasShots
@@ -222,6 +249,7 @@ class NightController internal constructor(
         const val STEADY_MS = 1_000L
         val HELD_LIMIT = 3.seconds
         val STILL_LIMIT = 10.seconds
+        val HDR_LIMIT = 2.seconds
         val PREPARING = 2.seconds
         val SILENCE = 200.milliseconds
 
