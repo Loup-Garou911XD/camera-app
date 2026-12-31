@@ -100,7 +100,7 @@ class MergeViewTest {
     @Test
     fun theMoonTellsTheChoiceAndWhetherItIsLit() {
         compose.onNodeWithContentDescription("Night photos: auto").assertIsDisplayed()
-        state = state.copy(merge = MergeState(isOffered = true, isActive = true))
+        state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
         compose.onNodeWithContentDescription("Night photos: auto. The next photo will be one.").assertIsDisplayed()
     }
 
@@ -141,18 +141,18 @@ class MergeViewTest {
 
     @Test
     fun whileShotsAreTakenItSaysHoldStillAndNothingMoves() {
-        state = state.copy(merge = MergeState(isOffered = true, isActive = true))
+        state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
         compose.waitForIdle()
         val shutter = boundsOf("Take photo")
         val settings = boundsOf("Settings")
-        state = state.copy(merge = MergeState(isOffered = true, isActive = true, progress = 0.4f))
+        state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT, progress = 0.4f))
         val message = compose.onNodeWithText("Hold still").assertIsDisplayed().fetchSemanticsNode()
         assertEquals(LiveRegionMode.Assertive, message.config[SemanticsProperties.LiveRegion])
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.4f, 0f..1f))).assertIsDisplayed()
         assertEquals(shutter, boundsOf("Stop"))
         assertEquals(settings, boundsOf("Settings"))
         moon().assertIsNotEnabled()
-        state = state.copy(merge = MergeState(isOffered = true, isActive = true))
+        state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
         compose.onNodeWithText("Hold still").assertDoesNotExist()
     }
 }

@@ -31,7 +31,10 @@ internal val CameraSetup.canMerge
 internal val CameraSetup.hasOwnLight
     get() = controls.flash == FlashMode.ON || controls.flash == FlashMode.TORCH
 
-/** Tells from the live picture, for Auto only, whether the scene has strong contrast. */
+/** Whether the next photo could be an HDR photo, so that the contrast matters. */
+internal val MergeChoice.mayBeHdr get() = this == MergeChoice.AUTO || this == MergeChoice.HDR
+
+/** Tells from the live picture whether the scene has strong contrast. */
 internal class ContrastWatch(private val context: ShotContext, private val time: TimeSource) {
     private data class Watched(val lens: LensId, val isOpen: Boolean)
 
@@ -55,7 +58,7 @@ internal class ContrastWatch(private val context: ShotContext, private val time:
     init {
         context.scope.launch {
             combine(context.cameras, context.settings.settings) { camera, settings ->
-                val applies = settings.merge == MergeChoice.AUTO && camera.canMerge && !camera.hasOwnLight
+                val applies = settings.merge.mayBeHdr && camera.canMerge && !camera.hasOwnLight
                 camera.lens?.takeIf { applies }?.let { Watched(it.id, camera.isOpen) }
             }.distinctUntilChanged().collectLatest { follow(it) }
         }
@@ -65,6 +68,7 @@ internal class ContrastWatch(private val context: ShotContext, private val time:
         if (watched?.lens != seenThrough) newest = null
         seenThrough = watched?.lens
         if (watched == null || watched.lens in blind) {
+            newest = null
             _isStrong.value = false
             return
         }
@@ -95,6 +99,7 @@ internal class ContrastWatch(private val context: ShotContext, private val time:
             // While the camera restarts, this can be so for a moment.
             delay(SETTLED)
             blind += lens
+            newest = null
             _isStrong.value = false
         }
     }

@@ -13,6 +13,7 @@ import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.media.SaveResult
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.SeriesKind
@@ -95,14 +96,17 @@ class ProModeTest {
 
     @Test
     fun `live frames are asked for only while an aid is on in a photo mode`() = runTest {
+        // HDR looks at them too, see MergeControllerTest.
+        val off = AppSettings(merge = MergeChoice.OFF)
+        settings.settings.value = off
         val engine = FakeCameraEngine(listOf(back))
         val viewModel = started(engine, CaptureMode.PHOTO)
         assertFalse(engine.config!!.liveFrames)
-        for (on in listOf(AppSettings(histogram = true), AppSettings(peaking = true), AppSettings(zebra = true))) {
+        for (on in listOf(off.copy(histogram = true), off.copy(peaking = true), off.copy(zebra = true))) {
             settings.settings.value = on
             runCurrent()
             assertTrue("$on", engine.config!!.liveFrames)
-            settings.settings.value = AppSettings()
+            settings.settings.value = off
             runCurrent()
             assertFalse(engine.config!!.liveFrames)
         }

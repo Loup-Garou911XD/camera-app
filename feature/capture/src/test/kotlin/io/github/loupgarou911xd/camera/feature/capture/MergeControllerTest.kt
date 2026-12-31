@@ -18,6 +18,7 @@ import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
+import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -36,6 +37,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -57,6 +59,7 @@ class MergeControllerTest {
         var discarded = 0
         var fails = false
         var adding: CompletableDeferred<Unit>? = null
+        val looks = mutableListOf<Look>()
 
         override fun begin() = object : ShotStack {
             init {
@@ -73,7 +76,10 @@ class MergeControllerTest {
                 shots++
             }
 
-            override fun picture(gain: Float, mostGain: Float) = PhotoSource.Jpeg(byteArrayOf(shots.toByte()))
+            override fun picture(look: Look): PhotoSource {
+                looks += look
+                return PhotoSource.Jpeg(byteArrayOf(shots.toByte()))
+            }
 
             override fun discard() {
                 discarded++
@@ -398,5 +404,177 @@ class MergeControllerTest {
         viewModel.onShutter()
         runCurrent()
         assertEquals(NightPlanner.plan(dark, isStill = true, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+    }
+
+    private val usual = CameraReadings(iso = 800, shutterNs = 20_000_000, focusDioptres = 1.5f)
+
+    /** Shows the live picture for a while: a share of white in black, or grey. */
+    private fun TestScope.show(viewModel: CaptureViewModel, whitePercent: Int?, ms: Int = 1_100) {
+        viewModel.merge.contrast.background = StandardTestDispatcher(testScheduler)
+        repeat(ms / 100) {
+            viewModel.context.liveFrames.offer {
+                LumaFrame(10, 10, 10, ByteBuffer.wrap(ByteArray(100) { if (whitePercent == null) 120 else if (it < whitePercent) -1 else 5 }))
+            }
+            runCurrent()
+            advanceTimeBy(100)
+        }
+        runCurrent()
+    }
+
+    private val CaptureViewModel.next get() = state.value.merge.next
+
+    @Test
+    fun `auto chooses by the scene and night wins`() = runTest {
+        val viewModel = started()
+        see(usual)
+        assertNull(viewModel.next)
+        show(viewModel, whitePercent = 10)
+        assertEquals(MergeKind.HDR, viewModel.next)
+        val forMerging = engine.config!!
+        assertTrue(forMerging.forMerging && forMerging.liveFrames)
+        see(dark)
+        assertEquals(MergeKind.NIGHT, viewModel.next)
+        see(usual)
+        assertEquals(MergeKind.HDR, viewModel.next)
+        assertSame("Both need the same pictures", forMerging, engine.config)
+        advanceTimeBy(5_000)
+        show(viewModel, whitePercent = null, ms = 1_600)
+        assertNull(viewModel.next)
+        assertFalse(engine.config!!.forMerging)
+    }
+
+    @Test
+    fun `light by hand switches HDR off and automatic flash gives way`() = runTest {
+        for (choice in listOf(MergeChoice.AUTO, MergeChoice.HDR)) {
+            settings.settings.value = AppSettings(merge = choice)
+            val viewModel = started()
+            see(usual)
+            show(viewModel, whitePercent = 10)
+            for ((flash, kind) in listOf(FlashMode.AUTO to MergeKind.HDR, FlashMode.ON to null, FlashMode.TORCH to null)) {
+                viewModel.onFlash(flash)
+                runCurrent()
+                if (kind != null || choice == MergeChoice.HDR) assertEquals("$choice $flash", kind, viewModel.next)
+                if (kind == null) assertNull("$choice $flash", viewModel.next)
+            }
+            viewModel.onStop()
+            runCurrent()
+        }
+    }
+
+    private fun TestScope.hdrPhoto(readings: CameraReadings = usual, whitePercent: Int? = null): CaptureViewModel {
+        settings.settings.value = settings.settings.value.copy(merge = MergeChoice.HDR)
+        val viewModel = started()
+        see(readings)
+        if (whitePercent != null) show(viewModel, whitePercent)
+        viewModel.onShutter()
+        runCurrent()
+        return viewModel
+    }
+
+    @Test
+    fun `an HDR photo is made of equally dark shots`() = runTest {
+        for ((white, stops) in listOf(3 to 1, 8 to 2, 20 to 3)) {
+            saver.jobs.clear()
+            val viewModel = hdrPhoto(whitePercent = white)
+            val plan = HdrPlanner.plan(usual, white / 100f, lens)!!
+            assertEquals(stops, plan.stops)
+            val request = engine.seriesRequest!!
+            assertEquals(plan.exposure, request.manual!!.exposure)
+            assertEquals(1.5f, request.manual!!.focusDioptres)
+            assertEquals(WhiteBalance.Locked, request.manual!!.whiteBalance)
+            assertTrue(request.plain)
+            shots(plan.shots - 1)
+            assertTrue(viewModel.state.value.merge.isRunning)
+            shots(1)
+            assertFalse(viewModel.state.value.merge.isRunning)
+            assertEquals(plan.shots, saver.jobs.single().source.mergedShots)
+            assertEquals(Look.Hdr(stops), merge.looks.last())
+            viewModel.onStop()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `HDR by hand works without live pictures and in the dark`() = runTest {
+        engine.refusesLiveFrames = true
+        for (readings in listOf(usual, dark, bright.copy(iso = 200))) {
+            saver.jobs.clear()
+            val viewModel = hdrPhoto(readings)
+            assertEquals(MergeKind.HDR, viewModel.next)
+            shots(8)
+            assertEquals(4, saver.jobs.single().source.mergedShots)
+            assertEquals(Look.Hdr(1), merge.looks.last())
+            viewModel.onStop()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `HDR ends two seconds after the first shot`() = runTest {
+        hdrPhoto(whitePercent = 8)
+        shots(6, everyMs = 700)
+        assertEquals(3, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `an ordinary photo is taken if the camera cannot expose any less`() = runTest {
+        hdrPhoto(CameraReadings(lens.isoMin, lens.shutterMinNs, 1.5f))
+        assertNull(engine.seriesRequest)
+        assertEquals(1, saver.jobs.size)
+        assertEquals(1, engine.captures)
+    }
+
+    @Test
+    fun `the kind of a photo is fixed when it starts`() = runTest {
+        settings.settings.value = AppSettings(timerSeconds = 3)
+        val viewModel = started()
+        see(usual)
+        viewModel.onShutter()
+        // The contrast begins during the timer.
+        show(viewModel, whitePercent = 8, ms = 2_000)
+        assertEquals(MergeKind.HDR, viewModel.next)
+        advanceTimeBy(1_100)
+        runCurrent()
+        // And darkness while the shots are taken.
+        engine.readings.value = dark
+        shots(6, everyMs = 250)
+        assertEquals(6, saver.jobs.single().source.mergedShots)
+        assertEquals(listOf<Look>(Look.Hdr(2)), merge.looks)
+        assertEquals(0, engine.captures)
+        assertNull(viewModel.state.value.message)
+    }
+
+    @Test
+    fun `live pictures are asked for only when needed and never cost the photo anything`() = runTest {
+        val viewModel = started()
+        assertTrue(engine.config!!.liveFrames && engine.config!!.liveFramesOptional)
+        val before = engine.config
+        for (on in listOf(true, false)) {
+            viewModel.aids.onHistogram(on)
+            runCurrent()
+            assertSame("Live pictures are there already", before, engine.config)
+        }
+        viewModel.merge.onMerge(MergeChoice.OFF)
+        runCurrent()
+        assertFalse(engine.config!!.liveFrames)
+        viewModel.aids.onHistogram(true)
+        runCurrent()
+        assertTrue(engine.config!!.liveFrames && !engine.config!!.liveFramesOptional)
+        viewModel.aids.onHistogram(false)
+        viewModel.merge.onMerge(MergeChoice.AUTO)
+        runCurrent()
+        assertTrue(engine.config!!.liveFrames)
+        viewModel.onMode(CaptureMode.PRO)
+        runCurrent()
+        assertFalse(engine.config!!.liveFrames)
+    }
+
+    @Test
+    fun `an aid that is switched on gets its live pictures even if they cost something`() = runTest {
+        engine.refusesLiveFrames = true
+        val viewModel = started()
+        viewModel.aids.onHistogram(true)
+        runCurrent()
+        assertFalse(engine.config!!.liveFramesOptional)
     }
 }

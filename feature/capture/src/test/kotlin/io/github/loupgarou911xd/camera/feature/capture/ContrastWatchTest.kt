@@ -95,7 +95,7 @@ class ContrastWatchTest {
     }
 
     @Test
-    fun `it looks only while Auto could choose HDR`() = runTest {
+    fun `it looks only while HDR could be chosen`() = runTest {
         val watch = watch()
         assertNotNull(engine.analyzer)
         for (choice in listOf(MergeChoice.NIGHT, MergeChoice.OFF)) {
@@ -103,6 +103,10 @@ class ContrastWatchTest {
             runCurrent()
             assertNull("$choice", engine.analyzer)
         }
+        // By hand it still has to know how dark the shots should be.
+        settings.settings.value = AppSettings(merge = MergeChoice.HDR)
+        runCurrent()
+        assertNotNull(engine.analyzer)
         settings.settings.value = AppSettings()
         val usual = context.cameras.value
         val others = listOf(

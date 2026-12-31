@@ -88,6 +88,19 @@ class SettingsRepositoryTest {
         assertEquals(AppSettings(grid = true), withStore { it.settings.first() })
     }
 
+    /** Before HDR shared the button, night photos could only be on, off or automatic. */
+    @Test
+    fun `the old choice for night photos is kept`() {
+        for ((old, new) in listOf("ON" to MergeChoice.NIGHT, "AUTO" to MergeChoice.AUTO, "OFF" to MergeChoice.OFF)) {
+            withStore { repository -> repository.store.edit { it[stringPreferencesKey("night")] = old } }
+            assertEquals(old, new, withStore { it.settings.first() }.merge)
+        }
+        for (choice in MergeChoice.entries) {
+            withStore { repository -> repository.update { it.copy(merge = choice) } }
+            assertEquals(choice, withStore { it.settings.first() }.merge)
+        }
+    }
+
     @Test
     fun `impossible series settings become the defaults`() {
         val odd = AppSettings(exposureShots = 4, focusShots = 40, trailMinutes = 7)

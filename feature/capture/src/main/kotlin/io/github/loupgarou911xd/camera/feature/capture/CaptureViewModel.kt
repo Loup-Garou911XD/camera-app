@@ -232,6 +232,9 @@ class CaptureViewModel @Inject constructor(
 
     /** Whether the camera was opened to deliver shots for merging. */
     private var isForMerging = false
+
+    /** What the camera was opened with. */
+    private var frames = Frames.NONE
     private var clip: Clip? = null
     private var isStartingClip = false
     private var seriesTilt: Float? = null
@@ -297,16 +300,21 @@ class CaptureViewModel @Inject constructor(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
 
     init {
+        val isExposing = combine(local, series.state, merge.state) { local, series, merge ->
+            local.exposingNs != null || series.isRunning || merge.isRunning
+        }
         viewModelScope.launch {
             // The camera must deliver different data for each of these.
-            val wanted = settings.settings.map { listOf(it.format, it.video, it.stabilize, it.raw, it.liveAids) }
-            val isExposing = combine(local, series.state, merge.state) { local, series, merge ->
-                local.exposingNs != null || series.isRunning || merge.isRunning
-            }
+            val wanted = settings.settings.map { listOf(it.format, it.video, it.stabilize, it.raw) }
             // A change in the middle of an exposure waits until it is over.
             combine(wanted, isExposing) { wanted, exposing -> wanted.takeIf { !exposing } }
                 .filterNotNull().distinctUntilChanged().drop(1)
                 .collect { if (started && !isClipOpen) reopen() }
+        }
+        viewModelScope.launch {
+            combine(settings.settings.map { it.liveAids to it.merge }, isExposing) { wanted, exposing -> wanted.takeIf { !exposing } }
+                .filterNotNull().distinctUntilChanged().drop(1)
+                .collect { if (started && !isClipOpen && lacksFrames(settings.settings.first())) reopen() }
         }
         viewModelScope.launch {
             merge.state.map { it.isActive to it.isRunning }.distinctUntilChanged().collect { (isActive, isRunning) ->
@@ -393,6 +401,7 @@ class CaptureViewModel @Inject constructor(
             readPlace(profile != null && current.wantsLocation)
             isScanning = mode == CaptureMode.SCAN
             isForMerging = merge.wantsMerging(current)
+            frames = framesFor(current)
             engine.open(
                 SessionConfig(
                     choice.lens.id,
@@ -401,13 +410,34 @@ class CaptureViewModel @Inject constructor(
                     profile,
                     current.stabilize,
                     raw = if (mode == CaptureMode.PRO) current.raw else RawChoice.OFF,
-                    liveFrames = mode.takesPhotos && current.needsFrames(choice.lens),
+                    liveFrames = frames != Frames.NONE,
+                    liveFramesOptional = frames == Frames.OPTIONAL,
                     forMerging = isForMerging,
                 ),
                 owner = this@CaptureViewModel,
             )
             local.update { it.copy(isOpen = true) }
         }
+    }
+
+    private enum class Frames { NONE, OPTIONAL, NEEDED }
+
+    /** An aid that is on needs live frames. To notice strong contrast, no photo may get any worse. */
+    private fun framesFor(settings: AppSettings): Frames {
+        val setup = local.value.setup
+        val lens = setup.lens
+        return when {
+            lens == null || !setup.mode.takesPhotos -> Frames.NONE
+            settings.needsFrames(lens) -> Frames.NEEDED
+            settings.merge.mayBeHdr && setup.canMerge -> Frames.OPTIONAL
+            else -> Frames.NONE
+        }
+    }
+
+    private fun lacksFrames(settings: AppSettings): Boolean {
+        val wanted = framesFor(settings)
+        val hasThem = wanted != Frames.NONE && frames != Frames.NONE && engine.liveFrames.value
+        return wanted != frames && !hasThem
     }
 
     private val AppSettings.liveAids get() = listOf(histogram, peaking, zebra)
@@ -479,8 +509,10 @@ class CaptureViewModel @Inject constructor(
                 local.value.usedMode == CaptureMode.PRO && series.takesOver(current) ->
                     withContext(NonCancellable) { runSeries(current) }
 
-                merge.takesOver(current) -> withContext(NonCancellable) { merge.run() }
-                else -> withContext(NonCancellable) { takePhoto(current) }
+                else -> withContext(NonCancellable) {
+                    val kind = merge.kindNow(current)
+                    if (kind != null) merge.run(kind) else takePhoto(current)
+                }
             }
         }
     }

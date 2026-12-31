@@ -112,6 +112,8 @@ data class SessionConfig(
     /** Only used in Pro mode, on lenses that have it. */
     val raw: RawChoice = RawChoice.OFF,
     val liveFrames: Boolean = false,
+    /** Live frames are given up before anything else of the photo is. */
+    val liveFramesOptional: Boolean = false,
     /** Photos then come uncompressed, whatever the format. Only used in Photo mode, on lenses that can do it. */
     val forMerging: Boolean = false,
 )

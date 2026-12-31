@@ -4,7 +4,8 @@
     <string name="night_label">Night photos: %1$s</string>
     <string name="night_label_active">Night photos: %1$s. The next photo will be one.</string>
     <string name="night_auto">Auto</string>
-    <string name="night_on">On</string>
+    <string name="night_on">Night</string>
+    <string name="merge_hdr">HDR</string>
     <string name="night_hold_still">Hold still</string>
     <string name="night_not_merged">There was not enough memory for a night photo, so an ordinary one was taken.</string>
 </resources>

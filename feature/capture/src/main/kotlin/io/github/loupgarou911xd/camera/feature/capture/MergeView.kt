@@ -86,5 +86,6 @@ internal fun MergeEffects(state: CaptureUiState, actions: MergeActions) {
 private fun nightName(choice: MergeChoice) = when (choice) {
     MergeChoice.AUTO -> R.string.night_auto
     MergeChoice.NIGHT -> R.string.night_on
+    MergeChoice.HDR -> R.string.merge_hdr
     MergeChoice.OFF -> R.string.off
 }
