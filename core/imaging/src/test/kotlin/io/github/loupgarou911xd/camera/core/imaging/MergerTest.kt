@@ -99,6 +99,24 @@ class MergerTest {
     }
 
     @Test
+    fun `something that differs only in colour leaves no colour behind`() {
+        fun red(number: Int) = disc(number).copy(brightness = null, tint = 45.0)
+        val shots = List(8) { scenes.shot(seed = 60L + it, disc = red(it)) }
+        val merged = merge(shots[0], shots.drop(1))
+        val truth = scenes.shot(noise = 0.0, disc = red(0))
+        var worst = 0.0
+        for (cy in 140..190 step 4) for (cx in 70..280 step 4) {
+            var sum = 0.0
+            for (y in cy until cy + 4) for (x in cx until cx + 4) {
+                sum += (merged.v[y * (merged.width / 2) + x].toInt() and 0xFFFF) / 256.0 -
+                    (truth.v.get(y * truth.uvStride + x * truth.uvPixelStride).toInt() and 0xFF)
+            }
+            worst = maxOf(worst, abs(sum / 16))
+        }
+        assertTrue("The colour is off by $worst", worst <= 6)
+    }
+
+    @Test
     fun `the edge of what moves is as clean as in the base`() {
         val shots = List(8) { scenes.shot(seed = 60L + it, disc = disc(it)) }
         val merged = merge(shots[0], shots.drop(1))

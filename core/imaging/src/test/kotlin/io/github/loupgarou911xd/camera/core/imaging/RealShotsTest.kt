@@ -23,8 +23,7 @@ class RealShotsTest {
         val width = about.getProperty("width").toInt()
         val height = about.getProperty("height").toInt()
         val gain = about.getProperty("gain").toFloat()
-        val points = about.getProperty("curve").split(" ").filter { it.isNotBlank() }.map { it.toFloat() }.toFloatArray()
-        val curve = if (points.isEmpty()) ToneCurve.gamma(2.2f) else ToneCurve(points)
+        val curve = ToneCurve.gamma(2.2f)
         val files = folder!!.listFiles { file -> file.extension == "yuv" }!!.sorted()
 
         fun picture(file: File): YuvPicture {

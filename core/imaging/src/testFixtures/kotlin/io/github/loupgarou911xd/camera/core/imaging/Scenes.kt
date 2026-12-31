@@ -12,8 +12,16 @@ import kotlin.math.sqrt
 /** How the phone was held for one shot, compared with the first: moved in pixels and turned in degrees. */
 data class Pose(val dx: Double = 0.0, val dy: Double = 0.0, val degrees: Double = 0.0)
 
-/** A disc that is brighter than what is behind it. */
-data class Disc(val x: Double, val y: Double, val radius: Double, val brightness: Double = 170.0)
+/** A disc that is brighter than what is behind it, or as bright if [brightness] is null, and redder by [tint]. */
+data class Disc(
+    val x: Double,
+    val y: Double,
+    val radius: Double,
+    val brightness: Double? = 170.0,
+    val tint: Double = 0.0,
+) {
+    fun covers(x: Double, y: Double) = hypot(x - this.x, y - this.y) < radius
+}
 
 /**
  * A drawn night scene whose true content is known everywhere: soft texture with some hard edges, a dark sky
@@ -26,7 +34,7 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
 
     /** Brightness at a place in the scene, which goes on beyond the picture. */
     fun luma(x: Double, y: Double, disc: Disc? = null): Double {
-        if (disc != null && hypot(x - disc.x, y - disc.y) < disc.radius) return disc.brightness * brightness
+        if (disc?.brightness != null && disc.covers(x, y)) return disc.brightness * brightness
         if (x < skyWidth && y < skyHeight) return SKY * brightness
         val soft = 45 * noise(x / 60, y / 60) + 30 * noise(x / 17 + 100, y / 17) + 18 * noise(x / 6, y / 6 + 50)
         val edge = if (floor(x / 83).toInt() + floor(y / 71).toInt() and 1 == 0) 25.0 else 0.0
@@ -35,7 +43,8 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
 
     fun u(x: Double, y: Double) = 128 + 30 * (noise(x / 90 + 7, y / 90) - 0.5)
 
-    fun v(x: Double, y: Double) = 128 + 40 * (noise(x / 80, y / 80 + 31) - 0.5)
+    fun v(x: Double, y: Double, disc: Disc? = null) =
+        128 + 40 * (noise(x / 80, y / 80 + 31) - 0.5) + if (disc?.covers(x, y) == true) disc.tint else 0.0
 
     /** Where the content at ([x], [y]) of the first shot is in a shot with this pose. */
     fun moved(x: Double, y: Double, pose: Pose): Pair<Double, Double> {
@@ -81,7 +90,7 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
         for (y in 0 until height / 2) for (x in 0 until width / 2) {
             val (sx, sy) = original(x * 2 + 0.5, y * 2 + 0.5, pose)
             colour.put(y * stride + x * 2, u(sx, sy).withNoise(noise * 0.6, random))
-            colour.put(y * stride + x * 2 + 1, v(sx, sy).withNoise(noise * 0.6, random))
+            colour.put(y * stride + x * 2 + 1, v(sx, sy, disc).withNoise(noise * 0.6, random))
         }
         val v = colour.duplicate().apply { position(1) }.slice()
         return YuvPicture(width, height, luma, stride, colour, v, stride, 2)
