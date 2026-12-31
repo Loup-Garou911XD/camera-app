@@ -4,6 +4,7 @@ package io.github.loupgarou911xd.camera.feature.capture
 import android.hardware.camera2.CameraMetadata
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,30 +18,35 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -55,6 +61,9 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import kotlin.math.roundToInt
 
 /** The Pro dial. Shown only in Pro mode. */
@@ -63,7 +72,18 @@ internal fun ProPanel(state: CaptureUiState, actions: ProActions, modifier: Modi
     // The values must not change in the middle of a series.
     if (state.series.isRunning) return
     val lens = state.lens ?: return
-    if (!state.pro.open) return OpenButton(state, actions, modifier)
+    if (lens.rawSize != null) RawExplanation(state.settings, actions)
+    if (!state.pro.open) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = turningColumn(Arrangement.spacedBy(8.dp)),
+            horizontalAlignment = if (LocalHalfTurn.current) Alignment.End else Alignment.Start,
+        ) {
+            OpenButton(state, actions)
+            if (state.zoomsWithRaw) ZoomNote(Modifier.background(SCRIM, MaterialTheme.shapes.large).padding(8.dp))
+        }
+        return
+    }
     BoxWithConstraints(modifier) {
         Column(
             modifier = Modifier
@@ -84,6 +104,8 @@ internal fun ProPanel(state: CaptureUiState, actions: ProActions, modifier: Modi
                 ValueRow(valueText(state), isAutomatic(state), actions)
             }
             DialRow(state, lens, actions)
+            if (lens.rawSize != null) RawRow(state, actions)
+            if (state.zoomsWithRaw) ZoomNote(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
         }
     }
 }
@@ -97,14 +119,14 @@ private fun panelHeight(available: Dp): Dp {
 }
 
 @Composable
-private fun OpenButton(state: CaptureUiState, actions: ProActions, modifier: Modifier) {
+private fun OpenButton(state: CaptureUiState, actions: ProActions) {
     val values = state.controls.manual.exposure?.let {
         stringResource(R.string.pro_exposure, it.iso, shutterText(it.shutterNs))
     }
     val name = stringResource(R.string.pro_open)
     val label = if (values == null) name else stringResource(R.string.pro_open_values, values)
     Row(
-        modifier = modifier
+        modifier = Modifier
             .heightIn(min = 48.dp)
             .clip(CircleShape)
             .background(SCRIM)
@@ -147,12 +169,9 @@ private fun rememberCloseOnDrag(onClose: () -> Unit): NestedScrollConnection {
 @Composable
 private fun Header(pro: ProState, actions: ProActions) {
     Row(horizontalArrangement = turningRow(Arrangement.Start), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = turningRow(Arrangement.Start),
-        ) {
+        ChoiceRow(Modifier.weight(1f)) { scroll ->
             for (tab in pro.tabs) {
-                Choice(stringResource(tabName(tab)), tab == pro.tab, Role.Tab) { actions.onTab(tab) }
+                Choice(stringResource(tabName(tab)), tab == pro.tab, scroll, Role.Tab) { actions.onTab(tab) }
             }
         }
         RoundButton(R.drawable.ic_pro_close, stringResource(R.string.pro_close)) { actions.onOpen(false) }
@@ -169,18 +188,18 @@ private fun ValueRow(value: String, isAutomatic: Boolean, actions: ProActions) {
 
 @Composable
 private fun BalanceRow(balance: WhiteBalance, lens: LensCapabilities, actions: ProActions) {
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        Choice(stringResource(R.string.pro_auto), balance == WhiteBalance.Auto) { actions.onAuto() }
-        Choice(stringResource(R.string.pro_balance_lock), balance == WhiteBalance.Locked) {
+    ChoiceRow { scroll ->
+        Choice(stringResource(R.string.pro_auto), balance == WhiteBalance.Auto, scroll) { actions.onAuto() }
+        Choice(stringResource(R.string.pro_balance_lock), balance == WhiteBalance.Locked, scroll) {
             actions.onWhiteBalance(WhiteBalance.Locked)
         }
         for (mode in lens.awbModes) {
             val name = balanceName(mode) ?: continue
             val preset = WhiteBalance.Preset(mode)
-            Choice(stringResource(name), balance == preset) { actions.onWhiteBalance(preset) }
+            Choice(stringResource(name), balance == preset, scroll) { actions.onWhiteBalance(preset) }
         }
         if (lens.canSetTemperature) {
-            Choice(stringResource(R.string.pro_kelvin, balance.kelvin), balance is WhiteBalance.Temperature) {
+            Choice(stringResource(R.string.pro_kelvin, balance.kelvin), balance is WhiteBalance.Temperature, scroll) {
                 actions.onWhiteBalance(WhiteBalance.Temperature(balance.kelvin))
             }
         }
@@ -203,25 +222,75 @@ private fun DialRow(state: CaptureUiState, lens: LensCapabilities, actions: ProA
 }
 
 @Composable
+private fun RawRow(state: CaptureUiState, actions: ProActions) {
+    ChoiceRow { scroll ->
+        for (choice in RawChoice.entries) {
+            // Another choice restarts the camera, which would end a long exposure.
+            Choice(stringResource(rawName(choice)), choice == state.settings.raw, scroll, enabled = state.exposingNs == null) {
+                actions.onRaw(choice)
+            }
+        }
+    }
+}
+
+private val CaptureUiState.zoomsWithRaw
+    get() = lens?.rawSize != null && settings.raw != RawChoice.OFF && controls.zoom > 1f
+
+@Composable
+private fun ZoomNote(modifier: Modifier) =
+    Text(stringResource(R.string.pro_raw_zoom), modifier, Color.White, style = MaterialTheme.typography.bodySmall)
+
+/** Shown once. Files that keep their details have a time and place, so it would not be true for them. */
+@Composable
+private fun RawExplanation(settings: AppSettings, actions: ProActions) {
+    if (settings.raw == RawChoice.OFF || settings.rawExplained || settings.privacy != PrivacyLevel.PRIVATE) return
+    AlertDialog(
+        onDismissRequest = actions::onRawExplained,
+        text = { Text(stringResource(R.string.pro_raw_explained)) },
+        confirmButton = { TextButton(onClick = actions::onRawExplained) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+@Composable
 private fun RoundButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
         Icon(painterResource(icon), contentDescription = label, tint = Color.White)
     }
 }
 
-/** One of several options, of which one is in use. Scrolls into view when it is chosen. */
+/** Options beside each other, as many as fit. */
 @Composable
-private fun Choice(name: String, selected: Boolean, role: Role = Role.RadioButton, onSelect: () -> Unit) {
-    val place = remember { BringIntoViewRequester() }
-    if (selected) LaunchedEffect(Unit) { place.bringIntoView() }
+private fun ChoiceRow(modifier: Modifier = Modifier, choices: @Composable (ScrollState) -> Unit) {
+    val scroll = rememberScrollState()
+    Row(modifier.horizontalScroll(scroll), horizontalArrangement = turningRow(Arrangement.Start)) { choices(scroll) }
+}
+
+/** One of several options, of which one is in use. [scroll] moves so that the one in use can be seen. */
+@Composable
+private fun Choice(
+    name: String,
+    selected: Boolean,
+    scroll: ScrollState? = null,
+    role: Role = Role.RadioButton,
+    enabled: Boolean = true,
+    onSelect: () -> Unit,
+) {
+    var left by remember { mutableStateOf<Int?>(null) }
+    val before = with(LocalDensity.current) { 48.dp.roundToPx() }
+    // Asking to be brought into view would also move the panel up or down.
+    LaunchedEffect(selected, left) {
+        val place = left ?: return@LaunchedEffect
+        if (selected) scroll?.animateScrollTo(place - before)
+    }
     Box(
         modifier = Modifier
-            .bringIntoViewRequester(place)
+            .onPlaced { left = it.positionInParent().x.roundToInt() }
             .heightIn(min = 48.dp)
             .widthIn(min = 48.dp)
             .clip(CircleShape)
             .background(if (selected) Color.White else Color.Transparent)
-            .selectable(selected, role = role, onClick = onSelect)
+            .selectable(selected, enabled = enabled, role = role, onClick = onSelect)
+            .alpha(if (enabled) 1f else 0.4f)
             .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -277,6 +346,13 @@ private fun tabName(tab: ProTab) = when (tab) {
     ProTab.SHUTTER -> R.string.pro_tab_shutter
     ProTab.FOCUS -> R.string.pro_tab_focus
     ProTab.WHITE_BALANCE -> R.string.pro_tab_white_balance
+}
+
+@StringRes
+private fun rawName(choice: RawChoice) = when (choice) {
+    RawChoice.OFF -> R.string.pro_raw_off
+    RawChoice.WITH_PHOTO -> R.string.pro_raw_with_photo
+    RawChoice.ONLY -> R.string.pro_raw_only
 }
 
 /** Null for a preset that Android does not describe. */

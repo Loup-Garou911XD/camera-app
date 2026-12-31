@@ -29,4 +29,9 @@
     <string name="pro_balance_twilight">Twilight</string>
     <string name="pro_balance_shade">Shade</string>
     <string name="pro_kelvin">%1$d K</string>
+    <string name="pro_raw_off">Photo only</string>
+    <string name="pro_raw_with_photo">RAW and photo</string>
+    <string name="pro_raw_only">RAW only</string>
+    <string name="pro_raw_explained">RAW files hold no time or place, but their sensor data can reveal which phone model took them.</string>
+    <string name="pro_raw_zoom">RAW files show the whole picture, without zoom.</string>
 </resources>

@@ -27,6 +27,10 @@ import org.junit.Test
 class PhotoSaverTest {
     private class FakeStorage : MediaStorage {
         val published = mutableMapOf<String, ByteArray>()
+        val types = mutableListOf<String>()
+
+        /** Which file cannot be written, by the end of its name. */
+        var unwritable: String? = null
         var discarded = 0
         var writeError: IOException? = null
 
@@ -37,11 +41,13 @@ class PhotoSaverTest {
 
             override suspend fun write(bytes: ByteArray) {
                 writeError?.let { throw it }
+                if (unwritable != null && name.endsWith(unwritable!!)) throw IOException("disk")
                 content = bytes
             }
 
             override suspend fun publish(): String {
                 published[name] = content
+                types += mime
                 return "content://$name"
             }
 
@@ -69,17 +75,42 @@ class PhotoSaverTest {
     private val storage = FakeStorage()
     private val picture = byteArrayOf(1, 2, 3)
 
-    private val noDng = object : DngWriter {
-        override suspend fun write(raw: RawSource, rotation: Int, privacy: PrivacyLevel, metadata: PhotoMetadata?) =
-            throw IOException("Not used")
+    private val order = mutableListOf<String>()
+
+    private inner class FakeRaw : RawSource {
+        var closed = 0
+
+        override fun close() {
+            closed++
+            order += "raw closed"
+        }
     }
+
+    private inner class FakeDng(private val write: (PrivacyLevel) -> ByteArray = { sensorData }) : DngWriter {
+        var metadata: PhotoMetadata? = null
+
+        override suspend fun write(
+            raw: RawSource,
+            rotation: Int,
+            privacy: PrivacyLevel,
+            metadata: PhotoMetadata?,
+        ): ByteArray {
+            check((raw as FakeRaw).closed == 0) { "The picture is gone" }
+            order += "raw read"
+            this.metadata = metadata
+            return write(privacy)
+        }
+    }
+
+    private val sensorData = byteArrayOf(4, 5, 6)
+    private var dng: DngWriter = FakeDng()
 
     private fun TestScope.saver(encoder: ImageEncoder) = QueuedPhotoSaver(
         backgroundScope,
         encoder,
         storage,
         FileNamer(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)) { "random" },
-        noDng,
+        dng,
     )
 
     private fun job(
@@ -192,5 +223,138 @@ class PhotoSaverTest {
         saver(FakeEncoder { throw IOException("broken") }).save(job(source = bad))
 
         assertEquals(2, closed)
+    }
+
+    private val raw = FakeRaw()
+
+    private fun pair(privacy: PrivacyLevel = PrivacyLevel.PRIVATE) = job(privacy).copy(raw = raw)
+
+    @Test
+    fun `a pair becomes two files with one name`() = runTest {
+        val encoder = FakeEncoder { order += "photo encoded"; picture }
+        assertEquals(SaveResult.Saved("content://random.jpg", false), saver(encoder).save(pair()))
+
+        assertEquals(setOf("random.dng", "random.jpg"), storage.published.keys)
+        assertArrayEquals(sensorData, storage.published["random.dng"])
+        assertArrayEquals(picture, storage.published["random.jpg"])
+        assertEquals(listOf("image/x-adobe-dng", "image/jpeg"), storage.types)
+        // The camera gets its picture back before the slower half of the work.
+        assertEquals(listOf("raw read", "raw closed", "photo encoded"), order)
+    }
+
+    @Test
+    fun `a pair keeps the name it is given`() = runTest {
+        saver(FakeEncoder { picture }).save(pair().copy(name = "series_2"))
+        assertEquals(setOf("series_2.dng", "series_2.jpg"), storage.published.keys)
+    }
+
+    @Test
+    fun `RAW alone is one file`() = runTest {
+        val result = saver(FakeEncoder { error("There is no photo") }).save(pair().copy(source = null))
+        assertEquals(SaveResult.Saved("content://random.dng", false), result)
+        assertEquals(setOf("random.dng"), storage.published.keys)
+    }
+
+    @Test
+    fun `RAW gets metadata only if the photo would`() = runTest {
+        val writer = FakeDng().also { dng = it }
+        saver(FakeEncoder { picture }).save(pair())
+        assertNull(writer.metadata)
+        saver(FakeEncoder { picture }).save(pair(PrivacyLevel.STANDARD).copy(raw = FakeRaw()))
+        assertEquals(100, writer.metadata?.iso)
+    }
+
+    @Test
+    fun `a photo is kept when RAW fails, and the other way round`() = runTest {
+        storage.unwritable = "dng"
+        assertEquals(
+            SaveResult.Saved("content://random.jpg", false, missing = SaveResult.Part.RAW),
+            saver(FakeEncoder { picture }).save(pair()),
+        )
+        storage.unwritable = "jpg"
+        assertEquals(
+            SaveResult.Saved("content://random.dng", false, missing = SaveResult.Part.PHOTO),
+            saver(FakeEncoder { picture }).save(pair().copy(raw = FakeRaw())),
+        )
+        assertEquals(2, storage.discarded)
+    }
+
+    @Test
+    fun `too little memory for RAW keeps the photo`() = runTest {
+        dng = FakeDng { throw OutOfMemoryError() }
+        val result = saver(FakeEncoder { picture }).save(pair()) as SaveResult.Saved
+        assertEquals(SaveResult.Part.RAW, result.missing)
+    }
+
+    @Test
+    fun `a pair fails only if both halves do`() = runTest {
+        storage.writeError = IOException("disk")
+        assertEquals(SaveResult.Failed(outOfSpace = false), saver(FakeEncoder { picture }).save(pair()))
+    }
+
+    @Test
+    fun `a pair counts once`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val saver = saver(FakeEncoder { gate.await(); picture })
+        repeat(2) { launch { saver.save(pair().copy(raw = FakeRaw())) } }
+        runCurrent()
+        assertFalse(saver.busy.value)
+        launch { saver.save(pair()) }
+        runCurrent()
+        assertTrue(saver.busy.value)
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(saver.busy.value)
+    }
+
+    @Test
+    fun `both sources are closed once on every path`() = runTest {
+        val plane = YuvPlane(ByteBuffer.allocate(0), 0, 1)
+        val good = FakeDng()
+        val writers = listOf(good, FakeDng { throw IOException("broken") }, FakeDng { throw SanitizeException("odd") })
+        val encoders = listOf(FakeEncoder { picture }, FakeEncoder { throw IOException("broken") }, FakeEncoder { throw SanitizeException("odd") })
+        for (writer in writers) for (encoder in encoders) {
+            dng = writer
+            var closed = 0
+            val sensor = FakeRaw()
+            val photo = PhotoSource.Yuv(0, 0, plane, plane, plane) { closed++ }
+            saver(encoder).save(pair().copy(source = photo, raw = sensor))
+            assertEquals(1 to 1, closed to sensor.closed)
+        }
+    }
+
+    @Test
+    fun `RAW that cannot be cleaned is asked about alone`() = runTest {
+        dng = FakeDng { if (it == PrivacyLevel.PRIVATE) throw SanitizeException("odd") else sensorData }
+        val result = saver(FakeEncoder { picture }).save(pair()) as SaveResult.StripFailed
+        assertEquals(setOf("random.jpg"), storage.published.keys)
+        assertEquals("content://random.jpg", result.saved?.uri)
+
+        assertEquals(SaveResult.Saved("content://random.jpg", false), result.retryAsIs())
+        assertArrayEquals(sensorData, storage.published["random.dng"])
+        assertEquals(2, storage.published.size)
+        assertEquals(1, raw.closed)
+    }
+
+    @Test
+    fun `a photo that cannot be cleaned is asked about alone`() = runTest {
+        val encoder = FakeEncoder { if (it.privacy == PrivacyLevel.PRIVATE) throw SanitizeException("odd") else picture }
+        val result = saver(encoder).save(pair()) as SaveResult.StripFailed
+        assertEquals(setOf("random.dng"), storage.published.keys)
+
+        assertEquals(SaveResult.Saved("content://random.jpg", false), result.retryAsIs())
+        assertEquals(setOf("random.dng", "random.jpg"), storage.published.keys)
+    }
+
+    @Test
+    fun `one question covers both halves`() = runTest {
+        dng = FakeDng { if (it == PrivacyLevel.PRIVATE) throw SanitizeException("odd") else sensorData }
+        val encoder = FakeEncoder { if (it.privacy == PrivacyLevel.PRIVATE) throw SanitizeException("odd") else picture }
+        val result = saver(encoder).save(pair()) as SaveResult.StripFailed
+        assertTrue(storage.published.isEmpty())
+        assertNull(result.saved)
+
+        assertTrue(result.retryAsIs() is SaveResult.Saved)
+        assertEquals(setOf("random.dng", "random.jpg"), storage.published.keys)
     }
 }

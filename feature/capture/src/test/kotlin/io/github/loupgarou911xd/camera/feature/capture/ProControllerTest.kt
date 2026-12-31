@@ -11,6 +11,8 @@ import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.testLens
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.update
@@ -206,6 +208,17 @@ class ProControllerTest {
         val controls = CaptureControls()
         assertTrue(dialFor(ProTab.WHITE_BALANCE, testLens(), controls, null) != null)
         assertNull(dialFor(ProTab.WHITE_BALANCE, testLens().copy(canSetTemperature = false), controls, null))
+    }
+
+    @Test
+    fun `the RAW choice and its explanation are remembered`() = runTest {
+        start()
+        pro.onRaw(RawChoice.WITH_PHOTO)
+        runCurrent()
+        assertEquals(AppSettings(raw = RawChoice.WITH_PHOTO), context.settings.settings.value)
+        pro.onRawExplained()
+        runCurrent()
+        assertTrue(context.settings.settings.value.rawExplained)
     }
 
     @Test

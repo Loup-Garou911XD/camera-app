@@ -13,6 +13,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -43,8 +45,10 @@ import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.testLens
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -204,7 +208,7 @@ class ProPanelTest {
         for (tab in ProTab.entries) {
             show(tab)
             val nodes = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasTestTag("pro panel"))).fetchSemanticsNodes()
-            assertTrue("$tab has only ${nodes.size}", nodes.size >= 9)
+            assertTrue("$tab has only ${nodes.size}", nodes.size >= 12)
             for (node in nodes) {
                 val labels = node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() +
                     node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
@@ -217,12 +221,13 @@ class ProPanelTest {
     @Test
     fun thePanelCoversNeitherTheShutterNorTheModes() {
         fontScale = 2f
+        state = state.copy(settings = explained)
         val setups = listOf(null to 0, DpSize(320.dp, 520.dp) to 0, DpSize(640.dp, 320.dp) to 90, DpSize(640.dp, 320.dp) to 270)
         for ((size, degrees) in setups) {
             forced = size
             displayDegrees = degrees
             for (tab in ProTab.entries) {
-                show(tab)
+                show(tab, CaptureControls(zoom = 2f))
                 val where = "$tab at $size, $degrees"
                 val panel = compose.onNodeWithTag("pro panel").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 val shutter = compose.onNodeWithContentDescription("Take photo").assertIsDisplayed().fetchSemanticsNode()
@@ -243,13 +248,75 @@ class ProPanelTest {
     @Test
     fun everyValueCanBeReachedWithTheLargestText() {
         fontScale = 2f
+        state = state.copy(settings = AppSettings(raw = RawChoice.ONLY, rawExplained = true))
         for (size in listOf(DpSize(320.dp, 520.dp), DpSize(640.dp, 320.dp))) {
             forced = size
             show(ProTab.ISO, manual(ManualControls(ManualExposure(200, 1_000_000))))
-            compose.onNodeWithContentDescription("More, ISO 200").performScrollTo().assertIsDisplayed().performClick()
+            // The panel opens at its top, whatever is chosen further down.
+            compose.onNodeWithContentDescription("Close manual controls").assertIsDisplayed()
             compose.onNodeWithText("White balance").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("More, ISO 200").performScrollTo().assertIsDisplayed().performClick()
+            // Scrolling to a choice moves only its own row.
+            compose.onNodeWithTag("pro panel").performTouchInput { swipeUp() }
+            compose.onNodeWithText("RAW only").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithContentDescription("Close manual controls").performScrollTo()
         }
         assertEquals(listOf(1, 1), pro.steps)
+    }
+
+    private val explained = AppSettings(raw = RawChoice.WITH_PHOTO, rawExplained = true)
+
+    @Test
+    fun rawIsChosenInThePanel() {
+        compose.onNodeWithText("Photo only").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("RAW and photo").performScrollTo().performClick()
+        compose.onNodeWithText("RAW only").performScrollTo().performClick()
+        assertEquals(listOf(RawChoice.WITH_PHOTO, RawChoice.ONLY), pro.raws)
+    }
+
+    @Test
+    fun rawIsHiddenWithoutIt() {
+        state = state.copy(lens = lens.copy(rawSize = null), settings = AppSettings(raw = RawChoice.ONLY))
+        compose.onNodeWithText("RAW only").assertDoesNotExist()
+        compose.onNodeWithText("can reveal", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun rawCannotChangeDuringALongExposure() {
+        state = state.copy(exposingNs = 30_000_000_000, settings = explained)
+        compose.onNodeWithText("RAW only").assertIsNotEnabled()
+    }
+
+    @Test
+    fun theFirstRawExplainsWhatItGivesAway() {
+        compose.onNodeWithText("can reveal", substring = true).assertDoesNotExist()
+        state = state.copy(settings = AppSettings(raw = RawChoice.WITH_PHOTO))
+        compose.onNodeWithText("can reveal", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        assertEquals(1, pro.explained)
+        state = state.copy(settings = explained)
+        compose.onNodeWithText("can reveal", substring = true).assertDoesNotExist()
+        // It would not be true for files that keep their details.
+        state = state.copy(settings = AppSettings(raw = RawChoice.WITH_PHOTO, privacy = PrivacyLevel.STANDARD))
+        compose.onNodeWithText("can reveal", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun zoomingSaysThatRawIsNotCropped() {
+        for (open in listOf(true, false)) {
+            state = state.copy(pro = ProState(open), settings = explained, controls = CaptureControls(zoom = 1f))
+            compose.onNodeWithText("without zoom", substring = true).assertDoesNotExist()
+            state = state.copy(controls = CaptureControls(zoom = 2f))
+            compose.onNodeWithText("without zoom", substring = true).assertExists()
+            state = state.copy(settings = AppSettings())
+            compose.onNodeWithText("without zoom", substring = true).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun aMissingHalfIsNamed() {
+        state = state.copy(message = CaptureMessage.RawMissing)
+        compose.onNodeWithText("Only the photo was saved. The RAW file is missing.").assertExists()
     }
 
     @Test
@@ -265,6 +332,8 @@ class ProPanelTest {
         val steps = mutableListOf<Int>()
         val slides = mutableListOf<Float>()
         val balances = mutableListOf<WhiteBalance>()
+        val raws = mutableListOf<RawChoice>()
+        var explained = 0
         var auto = 0
 
         override fun onOpen(open: Boolean) { this.open += open }
@@ -273,6 +342,8 @@ class ProPanelTest {
         override fun onSlide(position: Float) { slides += position }
         override fun onWhiteBalance(balance: WhiteBalance) { balances += balance }
         override fun onAuto() { auto++ }
+        override fun onRaw(choice: RawChoice) { raws += choice }
+        override fun onRawExplained() { explained++ }
     }
 
     private class Actions(override val pro: ProActions) : CaptureActions {

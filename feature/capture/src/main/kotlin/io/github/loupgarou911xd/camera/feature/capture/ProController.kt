@@ -11,6 +11,8 @@ import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.TEMPERATURES
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
@@ -48,6 +50,10 @@ interface ProActions {
     /** Hands the value back to the camera. */
     fun onAuto() = Unit
     fun onWhiteBalance(balance: WhiteBalance) = Unit
+    fun onRaw(choice: RawChoice) = Unit
+
+    /** The user has read what a RAW file gives away. */
+    fun onRawExplained() = Unit
 }
 
 class ProController(private val context: ShotContext) : ProActions {
@@ -111,6 +117,14 @@ class ProController(private val context: ShotContext) : ProActions {
 
     override fun onWhiteBalance(balance: WhiteBalance) =
         context.setControls { withManual { copy(whiteBalance = balance) } }
+
+    override fun onRaw(choice: RawChoice) = change { it.copy(raw = choice) }
+
+    override fun onRawExplained() = change { it.copy(rawExplained = true) }
+
+    private fun change(edit: (AppSettings) -> AppSettings) {
+        context.scope.launch { context.settings.update(edit) }
+    }
 }
 
 private fun tabsFor(lens: LensCapabilities, controls: CaptureControls) = ProTab.entries.filter {
