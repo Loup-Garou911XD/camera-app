@@ -24,3 +24,8 @@ Primary test phone. Read over adb with `dumpsys media.camera` on 2026-12-29.
 - Checked on 2026-12-30: flash on, automatic, off and always lit; focus near and far; a photo taken just before locking the phone or switching cameras is kept; photos are upright in every rotation.
 - Checked on 2026-12-31: the controls stay at the same end of the phone in reverse landscape, TalkBack announces and works every control, and the device report holds nothing personal.
 - Gaps between long exposures measured on 2026-12-31 with the back camera, 6 exposures of 10 s each: at most 0.07 s, with and without RAW. That is short enough for unbroken star trails.
+- Pro checked on 2026-12-31 with the back camera: ISO 400 at 1/64 s and ISO 100 at 32 s match the saved details; near and far focus; white balance both ways; RAW and photo pairs with the histogram on; Standard and Private DNGs open in LibRaw, and the Private one names no maker, model or time.
+- Exposure and focus bracketing, and auto-level on the back camera, checked on 2026-12-31.
+- Star trails on 2026-12-31: 15 shots of 4 s, photo saved 0.4 s after Stop, camera ready after 5.7 s, about 160 to 180 MB of memory. Leaving the app keeps the picture so far.
+- After half an hour of camera use while charging, Android reported "severe" heat (45 C at the back).
+- Not checked on this phone: a wired headset, TalkBack in Pro, live peaking while focusing, exposures at night.
