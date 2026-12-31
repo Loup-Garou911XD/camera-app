@@ -239,7 +239,7 @@ class CaptureViewModel @Inject constructor(
     private var place: Location? = null
     private var locating: Job? = null
 
-    internal val context: ShotContext = Context(encoder, host)
+    internal val context: ShotContext = Context(encoder, host, LiveFrames(engine, time))
     override val pro = ProController(context)
     override val aids = AidsController(context)
     override val series = SeriesController(context)
@@ -788,7 +788,11 @@ class CaptureViewModel @Inject constructor(
     override fun onRetry() = reopen()
 
     /** What the parts of the screen get to use. */
-    private inner class Context(override val encoder: ImageEncoder, override val host: SeriesHost) : ShotContext {
+    private inner class Context(
+        override val encoder: ImageEncoder,
+        override val host: SeriesHost,
+        override val liveFrames: LiveFrames,
+    ) : ShotContext {
         override val scope get() = viewModelScope
         override val engine get() = this@CaptureViewModel.engine
         override val settings get() = this@CaptureViewModel.settings

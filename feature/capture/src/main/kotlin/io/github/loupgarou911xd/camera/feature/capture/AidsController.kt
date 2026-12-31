@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
-import android.media.Image
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.media.canStraighten
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeMark
-import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,26 +52,17 @@ interface AidActions {
 /** Without focus to adjust, there is nothing for peaking to show. */
 internal val LensCapabilities.canPeak get() = closestFocusDioptres > 0
 
-/** Looks at live frames while an aid is on. The analyzer belongs to the scanner in scan mode. */
+/** Looks at live frames while an aid is on. In scan mode they belong to the scanner. */
 class AidsController(private val context: ShotContext) : AidActions {
     private data class Aids(val histogram: Boolean, val peaking: Boolean, val zebra: Boolean)
 
     internal var background: CoroutineDispatcher = Dispatchers.Default
-    internal var timeSource: TimeSource = TimeSource.Monotonic
 
     private val _state = MutableStateFlow(AidState())
     val state: StateFlow<AidState> = _state.asStateFlow()
 
-    private val frames = Channel<LumaFrame>(capacity = 1)
-    private val isIdle = AtomicBoolean()
-
-    /** Used only on the camera's thread. */
-    private var nextDue: TimeMark? = null
-
     private var autoLevel = false
     private var gravity: Gravity? = null
-
-    private val onImage: (Image) -> Unit = { image -> offer { LumaFrame.copyOf(image) } }
 
     init {
         context.scope.launch { wantedAids().collectLatest { if (it != null) run(it) } }
@@ -92,15 +78,15 @@ class AidsController(private val context: ShotContext) : AidActions {
     }.distinctUntilChanged()
 
     private suspend fun run(aids: Aids) {
-        context.engine.setAnalyzer(onImage)
         try {
             coroutineScope {
                 launch { watchLiveFrames() }
-                analyse(aids)
+                context.liveFrames.watch(INTERVAL) { frame ->
+                    val seen = withContext(background) { look(frame, aids) }
+                    _state.update { it.copy(histogram = seen.histogram, marks = seen.marks) }
+                }
             }
         } finally {
-            isIdle.set(false)
-            context.engine.removeAnalyzer(onImage)
             _state.value = AidState()
         }
     }
@@ -110,28 +96,6 @@ class AidsController(private val context: ShotContext) : AidActions {
             engine == EngineState.Previewing && !live
         }
         refused.collect { missing -> _state.update { it.copy(unavailable = missing) } }
-    }
-
-    private suspend fun analyse(aids: Aids) {
-        // One may be left from before the camera was last reopened.
-        frames.tryReceive()
-        while (true) {
-            isIdle.set(true)
-            val frame = frames.receive()
-            val seen = withContext(background) { look(frame, aids) }
-            _state.update { it.copy(histogram = seen.histogram, marks = seen.marks) }
-        }
-    }
-
-    /** Called on the camera's thread, so it only copies the picture. Skips it while busy or if it comes too soon. */
-    internal fun offer(picture: () -> LumaFrame) {
-        val due = nextDue
-        if (due != null && !due.hasPassedNow()) return
-        if (!isIdle.compareAndSet(true, false)) return
-        // Counting from when the frame was due keeps up the pace although frames never arrive exactly then.
-        val onTime = due?.takeIf { it.elapsedNow() < INTERVAL }
-        nextDue = (onTime ?: timeSource.markNow()) + INTERVAL
-        frames.trySend(picture())
     }
 
     override fun onHistogram(on: Boolean) = change { it.copy(histogram = on) }

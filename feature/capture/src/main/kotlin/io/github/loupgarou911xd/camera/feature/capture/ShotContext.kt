@@ -35,6 +35,7 @@ interface ShotContext {
     val settings: SettingsRepository
     val encoder: ImageEncoder
     val host: SeriesHost
+    val liveFrames: LiveFrames
 
     val camera: CameraSetup
 

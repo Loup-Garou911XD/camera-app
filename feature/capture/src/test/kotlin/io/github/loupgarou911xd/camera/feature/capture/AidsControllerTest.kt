@@ -43,10 +43,9 @@ class AidsControllerTest {
     ): AidsController {
         settings.settings.value = on
         openCamera()
-        context = FakeShotContext(backgroundScope, engine, lens, mode, settings)
+        context = FakeShotContext(backgroundScope, engine, lens, mode, settings, time = time)
         return AidsController(context).also {
             it.background = worker
-            it.timeSource = time
             runCurrent()
         }
     }
@@ -63,7 +62,7 @@ class AidsControllerTest {
         var looked = 0
         // A camera with 30 frames a second that is not perfectly regular.
         repeat(300) { number ->
-            aids.offer { looked++; halves() }
+            context.liveFrames.offer { looked++; halves() }
             runCurrent()
             time += (if (number % 2 == 0) 32 else 34).milliseconds
         }
@@ -79,7 +78,7 @@ class AidsControllerTest {
         val aids = controller(AppSettings(histogram = true), worker = slow)
         var copied = 0
         repeat(5) {
-            aids.offer { copied++; halves() }
+            context.liveFrames.offer { copied++; halves() }
             runCurrent()
             time += 100.milliseconds
         }
@@ -89,7 +88,7 @@ class AidsControllerTest {
         work.removeFirst().run()
         runCurrent()
         assertNotNull(aids.state.value.histogram)
-        aids.offer { copied++; halves() }
+        context.liveFrames.offer { copied++; halves() }
         assertEquals(2, copied)
     }
 
@@ -98,7 +97,7 @@ class AidsControllerTest {
         val aids = controller(AppSettings(histogram = true))
         fun look(): AidState {
             time += 100.milliseconds
-            aids.offer(::halves)
+            context.liveFrames.offer(::halves)
             runCurrent()
             return aids.state.value
         }
@@ -168,13 +167,13 @@ class AidsControllerTest {
     @Test
     fun `old pictures disappear with the camera`() = runTest {
         val aids = controller(AppSettings(histogram = true, zebra = true))
-        aids.offer(::halves)
+        context.liveFrames.offer(::halves)
         runCurrent()
         assertNotNull(aids.state.value.marks)
         context.cameras.update { it.copy(isOpen = false) }
         runCurrent()
         assertEquals(AidState(), aids.state.value)
-        aids.offer { error("Nobody needs this") }
+        context.liveFrames.offer { error("Nobody needs this") }
     }
 
     @Test
