@@ -116,6 +116,13 @@ class MergerTest {
         assertTrue("The colour is off by $worst", worst <= 6)
     }
 
+    /** In deep darkness, real shots have far more noise in their colours than brightness lets expect. */
+    @Test
+    fun `strong colour noise is not taken for movement`() {
+        val merged = merge(scenes.shot(seed = 70, colourNoise = 2.5), List(7) { scenes.shot(seed = 71L + it, colourNoise = 2.5) })
+        assertTrue("Only ${merged.support.average()} of 8 shots count", merged.support.average() >= 7.5)
+    }
+
     @Test
     fun `the edge of what moves is as clean as in the base`() {
         val shots = List(8) { scenes.shot(seed = 60L + it, disc = disc(it)) }

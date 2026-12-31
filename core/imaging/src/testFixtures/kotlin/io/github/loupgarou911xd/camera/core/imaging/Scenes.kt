@@ -63,7 +63,7 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
 
     /**
      * [noise] scales the noise; 1 is about ISO 3200, 0 is none. [smear] is how far the phone moved to the side
-     * during the shot.
+     * during the shot. [colourNoise] is the noise of colour as a share of the noise of brightness.
      */
     fun shot(
         pose: Pose = Pose(),
@@ -71,6 +71,7 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
         seed: Long = 0,
         disc: Disc? = null,
         smear: Double = 0.0,
+        colourNoise: Double = 0.6,
     ): YuvPicture {
         val random = Random(seed)
         val stride = width + 32
@@ -89,8 +90,8 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
         }
         for (y in 0 until height / 2) for (x in 0 until width / 2) {
             val (sx, sy) = original(x * 2 + 0.5, y * 2 + 0.5, pose)
-            colour.put(y * stride + x * 2, u(sx, sy).withNoise(noise * 0.6, random))
-            colour.put(y * stride + x * 2 + 1, v(sx, sy, disc).withNoise(noise * 0.6, random))
+            colour.put(y * stride + x * 2, u(sx, sy).withNoise(noise * colourNoise, random))
+            colour.put(y * stride + x * 2 + 1, v(sx, sy, disc).withNoise(noise * colourNoise, random))
         }
         val v = colour.duplicate().apply { position(1) }.slice()
         return YuvPicture(width, height, luma, stride, colour, v, stride, 2)

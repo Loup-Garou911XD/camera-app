@@ -48,6 +48,10 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
     private val contrast = ByteArray(columns * rows)
     private val baseU = FloatArray(columns * rows)
     private val baseV = FloatArray(columns * rows)
+
+    /** How much the colour values within a block of the base differ, by noise or by what they show. */
+    private val spreadU = FloatArray(columns * rows)
+    private val spreadV = FloatArray(columns * rows)
     private var isStarted = false
 
     var shots = 1
@@ -89,6 +93,8 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
                 val i = row * columns + column
                 baseU[i] = averageColour(otherU, column, row, 0, 0)
                 baseV[i] = averageColour(otherV, column, row, 0, 0)
+                spreadU[i] = spread(otherU, column, row, baseU[i])
+                spreadV[i] = spread(otherV, column, row, baseV[i])
             }
         }
     }
@@ -136,6 +142,19 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
             picture.u.copyRow(row, picture.uvStride, picture.uvPixelStride, half, otherU, row * half, buffer)
             picture.v.copyRow(row, picture.uvStride, picture.uvPixelStride, half, otherV, row * half, buffer)
         }
+    }
+
+    private fun spread(colour: ByteArray, column: Int, row: Int, average: Float): Float {
+        val left = (column * CELLS).coerceAtMost(half - 1)
+        val top = (row * CELLS).coerceAtMost(halfHeight - 1)
+        val right = minOf(left + CELLS, half)
+        val bottom = minOf(top + CELLS, halfHeight)
+        var sum = 0f
+        for (cy in top until bottom) for (cx in left until right) {
+            val difference = (colour[cy * half + cx].toInt() and 0xFF) - average
+            sum += difference * difference
+        }
+        return sqrt(sum / ((right - left) * (bottom - top)))
     }
 
     /** [otherPyramid] belongs to [other], which has the size of the base. */
@@ -208,9 +227,9 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
 
     /** Decides how far each block can be trusted. */
     private suspend fun judge() {
-        val usual = usualDifference(blocks.difference, 1f / BLOCK)
-        val usualU = usualDifference(blocks.differenceU, COLOUR_NOISE / CELLS)
-        val usualV = usualDifference(blocks.differenceV, COLOUR_NOISE / CELLS)
+        val usual = usualDifference(blocks.difference, 1f / BLOCK) { it * SMEARED }
+        val usualU = usualDifference(blocks.differenceU, COLOUR_NOISE / CELLS) { MOST_COLOUR_NOISE }
+        val usualV = usualDifference(blocks.differenceV, COLOUR_NOISE / CELLS) { MOST_COLOUR_NOISE }
         inRows(rows) { part ->
             for (row in part) for (column in 0 until columns) {
                 val i = row * columns + column
@@ -220,8 +239,8 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
                 val excess = maxOf(
                     excess(blocks.difference, column, row, usual[bin], structure),
                     // Something can move and be as bright as what is behind it.
-                    excess(blocks.differenceU, column, row, usualU[bin], structure + COLOUR_ROUNDING),
-                    excess(blocks.differenceV, column, row, usualV[bin], structure + COLOUR_ROUNDING),
+                    excess(blocks.differenceU, column, row, usualU[bin], structure + COLOUR_ROUNDING + SPREAD * spreadU[i]),
+                    excess(blocks.differenceV, column, row, usualV[bin], structure + COLOUR_ROUNDING + SPREAD * spreadV[i]),
                 )
                 // Blocks beyond the picture have no number and fail every comparison.
                 blocks.calm[i] = if (excess < NONE) ((NONE - excess) / (NONE - FULL)).coerceIn(0f, 1f) else 0f
@@ -245,9 +264,9 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
     /**
      * How much still blocks of each brightness differ. Measured from the shots, because phones smear noise
      * over several pixels. [share] is what the average of a block leaves of the noise of one value.
-     * Limited by the noise of the base, in case most of the picture is in motion.
+     * Limited by [most], which gets the noise expected from the base, in case most of the picture is in motion.
      */
-    private fun usualDifference(differences: FloatArray, share: Float): FloatArray {
+    private fun usualDifference(differences: FloatArray, share: Float, most: (Float) -> Float): FloatArray {
         val found = Array(256 / BIN) { FloatArray(SAMPLES) }
         val counts = IntArray(256 / BIN)
         val step = maxOf(1, columns * rows / (SAMPLES * 8)) or 1
@@ -262,7 +281,7 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
             if (counts[bin] < 30) return@FloatArray expected
             found[bin].sort(0, counts[bin])
             // The middle of the absolute values of random numbers is this share of their deviation.
-            (found[bin][counts[bin] / 2] / 0.6745f).coerceIn(expected * 0.8f, expected * SMEARED)
+            (found[bin][counts[bin] / 2] / 0.6745f).coerceIn(expected * 0.8f, maxOf(expected, most(expected)))
         }
     }
 
@@ -400,6 +419,12 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
         /** Colour is usually less noisy than brightness by this factor. */
         const val COLOUR_NOISE = 0.6f
         const val COLOUR_ROUNDING = 0.5f
+
+        /** What the averages of two blocks may differ by. Noise covers several values, so averaging helps less. */
+        const val SPREAD = 0.7f
+
+        /** For the average of a block. In the dark it is far stronger than brightness lets expect. */
+        const val MOST_COLOUR_NOISE = 6f
 
         const val BIN = 32
         const val SAMPLES = 4_096
