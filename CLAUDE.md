@@ -52,6 +52,7 @@ CI (`.github/workflows/ci.yml`) runs on every push and cancels an earlier run on
 - `open` takes an `owner`, because Android starts a new screen before it stops the old one. A late `close` from the old owner must not shut the new one's camera.
 - `StreamPlanner.plans` lists output combinations from best to simplest, and the engine tries them in order. `liveFrames` tells whether the analysis stream survived.
 - `StillCapture` pairs photo and RAW images with their capture result by timestamp. Images outlive the session until they are released, since they may still be saving. At most two RAW pictures are open at once.
+- `settle` lets focus and exposure come to rest before shots that must all be alike, and a tapped point is held across a restart with the same lens.
 - `captureContinuously` pauses the preview and queues exposures ahead, so that star trails have no visible gaps.
 - Decisions are plain Kotlin without Android and tested on the JVM: stream plans, lens choice, exposure steps, white balance, capture sequence. Quirks of single phones go into `QuirkRegistry`.
 - `beforeStep` lets device tests make a step fail. `FakeCameraEngine` and `testLens` in `testFixtures` stand in for the camera everywhere else.

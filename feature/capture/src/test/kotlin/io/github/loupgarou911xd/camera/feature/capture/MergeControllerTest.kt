@@ -18,6 +18,7 @@ import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
+import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.nio.ByteBuffer
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -507,6 +508,41 @@ class MergeControllerTest {
             viewModel.onStop()
             runCurrent()
         }
+    }
+
+    @Test
+    fun `focus and exposure come to rest before the shots`() = runTest {
+        val settling = CompletableDeferred<Unit>().also { engine.settling = it }
+        engine.settled = usual.copy(iso = 400, focusDioptres = 3f)
+        hdrPhoto(whitePercent = 8)
+        assertNull("Focus still moves", engine.seriesRequest)
+        settling.complete(Unit)
+        runCurrent()
+        val request = engine.seriesRequest!!
+        assertEquals(3f, request.manual!!.focusDioptres)
+        assertEquals(HdrPlanner.plan(engine.settled!!, 0.08f, lens)!!.exposure, request.manual!!.exposure)
+    }
+
+    @Test
+    fun `leaving while focus still moves gives one photo`() = runTest {
+        val settling = CompletableDeferred<Unit>().also { engine.settling = it }
+        val viewModel = hdrPhoto(whitePercent = 8)
+        viewModel.onStop()
+        settling.complete(Unit)
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+        assertFalse(viewModel.state.value.merge.isRunning)
+    }
+
+    @Test
+    fun `without an aid the photo gets its best form back`() = runTest {
+        settings.settings.value = AppSettings(format = StillFormat.HEIC, histogram = true)
+        val viewModel = started()
+        assertFalse(engine.config!!.liveFramesOptional)
+        viewModel.aids.onHistogram(false)
+        runCurrent()
+        assertTrue(engine.config!!.liveFrames && engine.config!!.liveFramesOptional)
     }
 
     @Test

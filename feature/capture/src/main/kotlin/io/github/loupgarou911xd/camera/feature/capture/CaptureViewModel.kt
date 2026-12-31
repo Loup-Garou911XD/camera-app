@@ -47,6 +47,7 @@ import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
+import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import java.io.IOException
 import java.time.Instant
@@ -437,7 +438,9 @@ class CaptureViewModel @Inject constructor(
     private fun lacksFrames(settings: AppSettings): Boolean {
         val wanted = framesFor(settings)
         val hasThem = wanted != Frames.NONE && frames != Frames.NONE && engine.liveFrames.value
-        return wanted != frames && !hasThem
+        // For an aid, the photo may have given up its best form, which it gets back without one.
+        val mayImprove = wanted == Frames.OPTIONAL && settings.format != StillFormat.JPEG && !engine.uncompressed.value
+        return wanted != frames && (!hasThem || mayImprove)
     }
 
     private val AppSettings.liveAids get() = listOf(histogram, peaking, zebra)

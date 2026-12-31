@@ -162,7 +162,13 @@ class MergeController internal constructor(
     private suspend fun takeShots(kind: MergeKind): Boolean {
         val pressed = Instant.now()
         val lens = context.camera.lens ?: return false
-        val readings = context.engine.readings.value ?: return false
+        // From here on, it can be stopped.
+        val ending = CompletableDeferred<Unit>().also { ending = it }
+        val readings = try {
+            context.engine.settle()
+        } catch (_: EngineException) {
+            null
+        } ?: return false
         val plan = when (kind) {
             MergeKind.NIGHT -> nightShots(readings, lens)
             MergeKind.HDR -> hdrShots(readings, lens)
@@ -170,7 +176,6 @@ class MergeController internal constructor(
         val fixed = ManualControls(plan.exposure, readings.focusDioptres, WhiteBalance.Locked)
         val request = StillRequest(context.deviceRotation, fixed, plain = true)
         val tilt = context.tiltForPhoto()
-        val ending = CompletableDeferred<Unit>().also { ending = it }
         val stack = merge.begin()
         val adding = Mutex()
         val firstShot = CompletableDeferred<Unit>()

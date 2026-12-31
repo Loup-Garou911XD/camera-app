@@ -76,6 +76,11 @@ class MergedPhotoTest {
     private val engine = object : CameraEngine by real {
         override val readings = light
 
+        override suspend fun settle(): CameraReadings? {
+            real.settle()
+            return light.value
+        }
+
         /** What the app set, and what the camera calls instead. */
         private var analyzers: Pair<(Image) -> Unit, (Image) -> Unit>? = null
 
@@ -296,12 +301,14 @@ class MergedPhotoTest {
             ready(forMerging = false)
             // After a change, the next one waits.
             delay(5_500)
+            merged.set(0)
             press()
             until("The countdown") { state.countdown != null }
             delay(moment)
             whitePercent = 8
             until("Photo $round after $moment ms", 30_000) { photos().size == round + 1 }
             assertNull("$moment ms", state.message)
+            assertEquals("$moment ms", 6, merged.get())
             whitePercent = 0
         }
     }

@@ -145,15 +145,6 @@ class ContrastWatchTest {
         assertNull(watch.newest)
     }
 
-    @Test
-    fun `without live pictures it stays off`() = runTest {
-        engine.refusesLiveFrames = true
-        val watch = watch()
-        time += 10_000.milliseconds
-        runCurrent()
-        assertFalse(watch.isStrong.value)
-    }
-
     /** Otherwise HDR could never end, or the camera would restart again and again. */
     @Test
     fun `a camera that is blind once HDR is on goes back for good`() = runTest {

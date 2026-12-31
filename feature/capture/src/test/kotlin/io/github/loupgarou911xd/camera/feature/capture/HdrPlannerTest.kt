@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.CameraReadings
+import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
@@ -55,6 +56,15 @@ class HdrPlannerTest {
         assertEquals(2 to 6, plan.stops to plan.shots)
         assertEquals(second / 8_000, plan.exposure.shutterNs)
         assertNull(plan(100, second / 8_000, 0.2f))
+    }
+
+    /** Automatic exposure may go beyond the sensor's own ISO, which shots alike cannot. */
+    @Test
+    fun `the shutter never gets longer`() {
+        val plan = plan(12_800, second / 15, 0f)!!
+        assertEquals(ManualExposure(3_200, second / 15), plan.exposure)
+        assertEquals("As dark as the shots really are", 2 to 6, plan.stops to plan.shots)
+        assertNull(plan(51_200, second / 15, 0f))
     }
 
     @Test

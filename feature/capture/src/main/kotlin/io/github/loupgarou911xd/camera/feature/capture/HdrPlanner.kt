@@ -37,6 +37,7 @@ internal object HdrPlanner {
     /** From these shares on, one and two stops do not save enough. */
     private const val TWO_STOPS = 0.05f
     private const val THREE_STOPS = 0.1f
+    private const val MOST_STOPS = 3
 
     /** [wasStrong] keeps the answer steady while the contrast is close to the limit. */
     fun isStrong(contrast: Contrast, wasStrong: Boolean): Boolean =
@@ -52,10 +53,12 @@ internal object HdrPlanner {
         val wanted = when {
             blown == null || blown < TWO_STOPS -> 1
             blown <= THREE_STOPS -> 2
-            else -> 3
+            else -> MOST_STOPS
         }
         val least = lens.isoMin.toDouble() * lens.shutterMinNs
-        val stops = (wanted downTo 1).firstOrNull { usual / (1 shl it) >= least } ?: return null
+        // The automatic exposure may brighten beyond the sensor's own ISO. The shots cannot, so they are darker still.
+        val fewest = (1..MOST_STOPS).firstOrNull { usual / (1 shl it) / readings.shutterNs!! <= lens.isoMax } ?: return null
+        val stops = (maxOf(wanted, fewest) downTo fewest).firstOrNull { usual / (1 shl it) >= least } ?: return null
         val needed = usual / (1 shl stops)
         // Rounded up, so that the shutter never gets longer than it was.
         val iso = ceil(needed / readings.shutterNs!!).toInt().coerceIn(lens.isoMin, lens.isoMax)

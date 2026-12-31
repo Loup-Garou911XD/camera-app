@@ -45,7 +45,8 @@ Shots of different brightness in one photo, the phone maker's own HDR, Ultra HDR
 | More than 10 percent | 3 stops | 8 |
 
 - The sensor's sensitivity (ISO) is lowered first, then the shutter time gets shorter.
-- All shots share one exposure, focus and white balance, fixed when the shutter is pressed.
+- All shots share one exposure, focus and white balance. They are fixed after the shutter is pressed, once focus and exposure have come to rest as before an ordinary photo.
+- A tapped point still counts when HDR restarts the camera.
 - They end after 2 seconds at the latest. Stopping, leaving, losing the camera, strong movement and critical heat are handled as in night mode: the shots so far are used, and one is enough.
 
 ## From the shots to the photo

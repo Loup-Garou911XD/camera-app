@@ -124,6 +124,18 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         )
     }
 
+    /** What focus and exposure arrive at, if that differs from [readings]. */
+    var settled: CameraReadings? = null
+
+    /** When set, focus and exposure do not come to rest until this completes. */
+    var settling: CompletableDeferred<Unit>? = null
+
+    override suspend fun settle(): CameraReadings? {
+        requirePreview()
+        settling?.await()
+        return settled ?: readings.value
+    }
+
     private var series: Channel<CapturedFrame>? = null
 
     /** What the running series was asked to do, or null if there is none. */
