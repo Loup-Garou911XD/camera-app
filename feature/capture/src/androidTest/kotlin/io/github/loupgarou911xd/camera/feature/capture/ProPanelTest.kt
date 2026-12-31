@@ -359,6 +359,7 @@ class ProPanelTest {
         override val aids = object : AidActions {}
         override val series = object : SeriesActions {}
         override val merge = object : MergeActions {}
+        override val panorama = object : PanoramaActions {}
 
         override fun onShutter() = Unit
         override fun onPause() = Unit

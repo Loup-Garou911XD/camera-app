@@ -30,6 +30,7 @@ dependencies {
     ksp(libs.hilt.compiler)
 
     testImplementation(testFixtures(project(":core:camera")))
+    testImplementation(testFixtures(project(":core:imaging")))
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 

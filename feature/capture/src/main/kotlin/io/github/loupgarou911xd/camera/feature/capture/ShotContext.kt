@@ -52,6 +52,12 @@ interface ShotContext {
     fun setControls(change: CaptureControls.() -> CaptureControls)
 
     /**
+     * Holds the preview and all photos of a panorama at these values, until called with null. [camera] and the user
+     * do not see them, so that everything is as before afterwards.
+     */
+    fun hold(manual: ManualControls?)
+
+    /**
      * Waits until there is room for another photo, takes it and hands it over to be saved. [manual] and
      * [name] apply to this photo only. The name may depend on the privacy the photo is saved with. Returns false if it could not be taken, which is reported already.
      */
@@ -79,6 +85,9 @@ interface SeriesHost {
     /** Starts with the present state. */
     val heat: Flow<Heat>
     val heatNow: Heat
+
+    /** How the phone is turned, while somebody listens. Null without the sensors for it. */
+    val turning: Flow<Turned>? get() = null
 }
 
 enum class Heat {

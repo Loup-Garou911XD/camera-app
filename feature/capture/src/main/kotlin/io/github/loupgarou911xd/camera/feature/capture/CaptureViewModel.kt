@@ -130,12 +130,14 @@ data class CaptureUiState(
     val aids: AidState = AidState(),
     val series: SeriesState = SeriesState(),
     val merge: MergeState = MergeState(),
+    val panorama: PanoramaState = PanoramaState(),
 ) {
     val lastShot get() = shots.lastOrNull()
     val isRecording get() = engine is EngineState.Recording
 
     /** While true, the camera must stay as it is, so choices that would restart it are not offered. */
-    val isOccupied get() = isRecording || series.isRunning || merge.isRunning || exposingNs != null
+    val isOccupied
+        get() = isRecording || series.isRunning || merge.isRunning || panorama.isRunning || exposingNs != null
 }
 
 /** Everything the controls on the capture screen can ask for. */
@@ -144,6 +146,7 @@ interface CaptureActions {
     val aids: AidActions
     val series: SeriesActions
     val merge: MergeActions
+    val panorama: PanoramaActions
 
     /** Takes a photo, or starts or stops a clip. */
     fun onShutter()
@@ -177,8 +180,11 @@ class CaptureViewModel @Inject constructor(
     host: SeriesHost,
     shotMerge: ShotMerge = MergedShots(),
     time: TimeSource = TimeSource.Monotonic,
+    shotJoin: ShotJoin = JoinedShots(),
 ) : ViewModel(), CaptureActions {
     private data class Local(
+        /** Whether the phone can tell how it is turned. */
+        val sensesTurns: Boolean,
         /** False while the camera opens, switches or closes. The engine shows this a little later. */
         val isOpen: Boolean = false,
         val mode: CaptureMode = CaptureMode.PHOTO,
@@ -199,6 +205,8 @@ class CaptureViewModel @Inject constructor(
     ) {
         val canUsePro get() = canChangeMode && choice?.lens?.manualSensor == true
 
+        val canTurn get() = canChangeMode && sensesTurns && choice?.lens?.canTurn == true
+
         val canRecord get() = choice?.lens?.videoProfiles.orEmpty().isNotEmpty()
 
         val canScan get() = choice?.lens?.let(StreamPlanner::analysisSize) != null
@@ -209,8 +217,7 @@ class CaptureViewModel @Inject constructor(
                 CaptureMode.SCAN -> canScan
                 CaptureMode.PHOTO -> true
                 CaptureMode.PRO -> canUsePro
-                // Not finished yet.
-                CaptureMode.PANORAMA -> false
+                CaptureMode.PANORAMA -> canTurn
                 CaptureMode.VIDEO -> canRecord
             }.let { if (it) mode else CaptureMode.PHOTO }
 
@@ -221,7 +228,7 @@ class CaptureViewModel @Inject constructor(
 
     internal var timeSource: TimeSource = TimeSource.Monotonic
 
-    private val local = MutableStateFlow(Local())
+    private val local = MutableStateFlow(Local(sensesTurns = host.turning != null))
     private var started = false
     private var opening: Job? = null
     private var closing: Job? = null
@@ -241,6 +248,9 @@ class CaptureViewModel @Inject constructor(
     private var clip: Clip? = null
     private var isStartingClip = false
     private var seriesTilt: Float? = null
+
+    /** What a panorama holds the camera at. The user's own values stay as they are meanwhile. */
+    private var held: ManualControls? = null
     private var clock: Job? = null
     private var place: Location? = null
     private var locating: Job? = null
@@ -250,6 +260,7 @@ class CaptureViewModel @Inject constructor(
     override val aids = AidsController(context)
     override val series = SeriesController(context)
     override val merge = MergeController(context, shotMerge, time)
+    override val panorama = PanoramaController(context, shotJoin)
 
     private val basicState: Flow<CaptureUiState> =
         combine(engine.state, engine.previewSize, saver.busy, settings.settings, local) { engine, size, busy, settings, local ->
@@ -287,24 +298,25 @@ class CaptureViewModel @Inject constructor(
             basicState,
             pro.state,
             aids.state,
-            combine(series.state, merge.state, ::Pair),
+            combine(series.state, merge.state, panorama.state, ::Triple),
             combine(engine.readings, engine.liveFrames, ::Pair),
-        ) { basic, pro, aids, (series, merge), (readings, liveFrames) ->
+        ) { basic, pro, aids, (series, merge, panorama), (readings, liveFrames) ->
             basic.copy(
                 pro = pro,
                 aids = aids,
                 series = series,
                 merge = merge,
+                panorama = panorama,
                 readings = readings,
                 liveFrames = liveFrames,
                 // The shutter stops what is running.
-                shutterEnabled = basic.shutterEnabled || series.isRunning || merge.isRunning,
+                shutterEnabled = basic.shutterEnabled || series.isRunning || merge.isRunning || panorama.isRunning,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
 
     init {
-        val isExposing = combine(local, series.state, merge.state) { local, series, merge ->
-            local.exposingNs != null || series.isRunning || merge.isRunning
+        val isExposing = combine(local, series.state, merge.state, panorama.state) { local, series, merge, panorama ->
+            local.exposingNs != null || series.isRunning || merge.isRunning || panorama.isRunning
         }
         viewModelScope.launch {
             // The camera must deliver different data for each of these.
@@ -353,6 +365,7 @@ class CaptureViewModel @Inject constructor(
         cancelCountdown()
         series.stop()
         merge.stop()
+        panorama.stop()
         opening?.cancel()
         local.update { it.copy(isOpen = false) }
         locating?.cancel()
@@ -454,7 +467,14 @@ class CaptureViewModel @Inject constructor(
     /** Manual values are kept while another mode is in use, but only Pro applies them. */
     private fun sendControls() {
         val (mode, _, controls) = local.value.setup
-        engine.update(if (mode == CaptureMode.PRO) controls else controls.copy(manual = ManualControls()))
+        engine.update(
+            when (mode) {
+                CaptureMode.PRO -> controls
+                // The angle of view is known only without zoom, and the photos must be lit alike.
+                CaptureMode.PANORAMA -> controls.copy(zoom = 1f, flash = FlashMode.OFF, manual = held ?: ManualControls())
+                else -> controls.copy(manual = ManualControls())
+            },
+        )
     }
 
     private val AppSettings.wantsLocation get() = privacy == PrivacyLevel.STANDARD && saveLocation
@@ -485,6 +505,7 @@ class CaptureViewModel @Inject constructor(
         }
         if (series.state.value.isRunning) return series.stop()
         if (merge.state.value.isRunning) return merge.stop()
+        if (panorama.isRunning) return panorama.stop()
         if (shot?.isActive == true) {
             cancelCountdown()
             return
@@ -513,6 +534,8 @@ class CaptureViewModel @Inject constructor(
                 profile != null -> startClip(current, profile)
                 local.value.usedMode == CaptureMode.PRO && series.takesOver(current) ->
                     withContext(NonCancellable) { runSeries(current) }
+
+                local.value.usedMode == CaptureMode.PANORAMA -> withContext(NonCancellable) { panorama.run() }
 
                 else -> withContext(NonCancellable) {
                     val kind = merge.kindNow(current)
@@ -623,7 +646,9 @@ class CaptureViewModel @Inject constructor(
     private fun report(message: CaptureMessage) = local.update { it.copy(message = message) }
 
     /** While true, the camera must not be reopened. */
-    private val isBusy get() = isClipOpen || series.state.value.isRunning || merge.state.value.isRunning || local.value.exposingNs != null
+    private val isBusy
+        get() = isClipOpen || series.state.value.isRunning || merge.state.value.isRunning ||
+            panorama.isRunning || local.value.exposingNs != null
 
     private val isClipOpen get() = isStartingClip || clip != null || engine.state.value is EngineState.Recording
 
@@ -773,7 +798,9 @@ class CaptureViewModel @Inject constructor(
         if (local.value.countdown != null) shot?.cancel()
     }
 
-    override fun onZoom(zoom: Float) = userControl { lens -> copy(zoom = zoom.coerceIn(lens.zoomMin, lens.zoomMax)) }
+    override fun onZoom(zoom: Float) = userControl { lens ->
+        if (local.value.usedMode == CaptureMode.PANORAMA) this else copy(zoom = zoom.coerceIn(lens.zoomMin, lens.zoomMax))
+    }
 
     override fun onExposure(evIndex: Int) = userControl { lens ->
         // An exposure that is set by hand has no brightness to correct.
@@ -785,9 +812,9 @@ class CaptureViewModel @Inject constructor(
 
     override fun onFlash(mode: FlashMode) = userControl { copy(flash = mode) }
 
-    /** The shots of a night photo must be alike, and the photos of a series must differ only in what the series changes. */
+    /** The shots of a night photo or a panorama must be alike, and the photos of a series must differ only in what the series changes. */
     private fun userControl(change: CaptureControls.(LensCapabilities) -> CaptureControls) {
-        if (!series.state.value.isRunning && !merge.state.value.isRunning) control(change)
+        if (!series.state.value.isRunning && !merge.state.value.isRunning && !panorama.isRunning) control(change)
     }
 
     private fun control(change: CaptureControls.(LensCapabilities) -> CaptureControls) {
@@ -819,6 +846,7 @@ class CaptureViewModel @Inject constructor(
     override fun onPrivacy(level: PrivacyLevel) = change { it.copy(privacy = level) }
 
     private fun change(edit: (AppSettings) -> AppSettings) {
+        if (panorama.isRunning) return
         viewModelScope.launch { settings.update(edit) }
     }
 
@@ -842,6 +870,12 @@ class CaptureViewModel @Inject constructor(
 
         override fun setControls(change: CaptureControls.() -> CaptureControls) = control { lens ->
             change().let { it.copy(manual = it.manual.limitedTo(lens)) }
+        }
+
+        override fun hold(manual: ManualControls?) {
+            if (held == manual) return
+            held = manual
+            sendControls()
         }
 
         override suspend fun shoot(manual: ManualControls?, name: ((PrivacyLevel) -> String)?): Boolean {

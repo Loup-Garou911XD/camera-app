@@ -457,6 +457,7 @@ class CaptureContentTest {
         override val aids = object : AidActions {}
         override val series = object : SeriesActions {}
         override val merge = object : MergeActions {}
+        override val panorama = object : PanoramaActions {}
         var shutter = 0
         var pause = 0
         val mode = mutableListOf<CaptureMode>()

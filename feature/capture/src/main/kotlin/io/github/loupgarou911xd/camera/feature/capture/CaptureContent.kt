@@ -752,7 +752,7 @@ private val CaptureUiState.modes
             CaptureMode.SCAN -> canScan
             CaptureMode.PHOTO -> true
             CaptureMode.PRO -> canUsePro
-            // Not finished yet.
+            // It has no screen yet.
             CaptureMode.PANORAMA -> false
             CaptureMode.VIDEO -> canRecord
         }

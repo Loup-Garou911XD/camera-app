@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
  * What to do now. [covered] is how many degrees the photos that were taken cover, their own width included. The
  * [direction] is null until the phone has turned far enough to tell. With an [end] the turn is over.
  */
-internal data class Advice(
+data class Advice(
     val takesPhoto: Boolean,
     val hint: Hint?,
     val covered: Float,
@@ -23,7 +23,7 @@ internal data class Advice(
 )
 
 /** What to tell the person who turns. */
-internal enum class Hint {
+enum class Hint {
     /** Start turning, to either side. */
     TURN,
     SLOWER,
@@ -38,9 +38,9 @@ internal enum class Hint {
     LEVEL,
 }
 
-internal enum class Direction { LEFT, RIGHT }
+enum class Direction { LEFT, RIGHT }
 
-internal enum class End { COMPLETE, TURNED_BACK, STOOD_STILL, TOO_FAST }
+enum class End { COMPLETE, TURNED_BACK, STOOD_STILL, TOO_FAST }
 
 /**
  * Follows one turn from how the phone is held, starting with the first photo. [viewDegrees] is how wide one photo
