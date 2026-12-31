@@ -221,10 +221,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         manager.registerAvailabilityCallback(availability, handler)
     }
 
-    override suspend fun open(config: SessionConfig, owner: Any?) {
+    override suspend fun open(config: SessionConfig, owner: Any?, controls: CaptureControls?) {
         withContext(dispatcher) {
             reopenedAfterError = false
             this@Camera2Engine.owner = owner
+            controls?.let { update(it, owner) }
             startOpening(config)
         }.join()
     }
@@ -271,8 +272,9 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         if (this.analyzer === analyzer) this.analyzer = null
     }
 
-    override fun update(controls: CaptureControls) {
+    override fun update(controls: CaptureControls, owner: Any?) {
         scope.launch {
+            if (owner != null && owner !== this@Camera2Engine.owner) return@launch
             val tapped = controls.focus !== this@Camera2Engine.controls.focus
             val wasLocked = active?.isFocusLocked == true
             this@Camera2Engine.controls = controls

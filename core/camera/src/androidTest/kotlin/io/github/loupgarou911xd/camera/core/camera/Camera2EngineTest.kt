@@ -625,17 +625,27 @@ class Camera2EngineTest {
         assumeTrue("Needs zoom", lens.zoomMax >= 2f)
         engine.open(photoOf(lens, StillFormat.JPEG))
         engine.update(CaptureControls(zoom = 2f))
+        assertEquals(2f, zoomOfPhoto(lens), 0.05f)
+    }
 
-        engine.capture(StillRequest(0)).use { frame ->
-            val result = frame.result!!
-            if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) {
-                assertEquals(2f, result[CaptureResult.CONTROL_ZOOM_RATIO]!!, 0.05f)
-            } else {
-                val sensor = context.getSystemService(CameraManager::class.java)
-                    .getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!
-                assertEquals(sensor.width() / 2f, result[CaptureResult.SCALER_CROP_REGION]!!.width().toFloat(), 40f)
-            }
-        }
+    private suspend fun zoomOfPhoto(lens: LensCapabilities): Float = engine.capture(StillRequest(0)).use { frame ->
+        val result = frame.result!!
+        if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) return result[CaptureResult.CONTROL_ZOOM_RATIO]!!
+        val sensor = context.getSystemService(CameraManager::class.java)
+            .getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!
+        sensor.width() / result[CaptureResult.SCALER_CROP_REGION]!!.width().toFloat()
+    }
+
+    @Test
+    fun theLastScreenCannotChangeTheControlsOfTheNextOne() = runBlocking {
+        val lens = lenses().first()
+        assumeTrue("Needs zoom", lens.zoomMax >= 2f)
+        engine.open(photoOf(lens, StillFormat.JPEG), owner = "old", controls = CaptureControls())
+        engine.update(CaptureControls(zoom = 1.5f), owner = "new")
+        assertEquals("It has not opened the camera yet", 1f, zoomOfPhoto(lens), 0.05f)
+        engine.open(photoOf(lens, StillFormat.JPEG), owner = "new", controls = CaptureControls(zoom = 2f))
+        engine.update(CaptureControls(), owner = "old")
+        assertEquals(2f, zoomOfPhoto(lens), 0.05f)
     }
 
     @Test

@@ -76,8 +76,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         recordingEnded.emit(RecordingResult(durationMs = 1_000, cause = cause, hasContent = true))
     }
 
-    override suspend fun open(config: SessionConfig, owner: Any?) {
+    override suspend fun open(config: SessionConfig, owner: Any?, controls: CaptureControls?) {
         this.owner = owner
+        controls?.let { update(it, owner) }
         sessions++
         this.config = config
         state.value = EngineState.Opening
@@ -106,7 +107,8 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         if (this.analyzer === analyzer) this.analyzer = null
     }
 
-    override fun update(controls: CaptureControls) {
+    override fun update(controls: CaptureControls, owner: Any?) {
+        if (owner != null && owner !== this.owner) return
         this.controls = controls
     }
 

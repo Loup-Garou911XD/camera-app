@@ -42,9 +42,10 @@ interface CameraEngine {
 
     /**
      * Opens or reconfigures the camera for [owner], usually a screen. Failures appear in [state] instead of
-     * being thrown. A photo that is being taken is finished first.
+     * being thrown. A photo that is being taken is finished first. The [controls] are those of the new owner,
+     * who cannot [update] them before. Without them, they stay as they are.
      */
-    suspend fun open(config: SessionConfig, owner: Any? = null)
+    suspend fun open(config: SessionConfig, owner: Any? = null, controls: CaptureControls? = null)
 
     /** The engine waits until the target has the requested size. */
     fun attachPreview(target: PreviewTarget)
@@ -58,7 +59,8 @@ interface CameraEngine {
     /** Does nothing if another analyzer has been set since. */
     fun removeAnalyzer(analyzer: (Image) -> Unit)
 
-    fun update(controls: CaptureControls)
+    /** Does nothing if somebody other than [owner] has opened the camera. Without an [owner] it always applies. */
+    fun update(controls: CaptureControls, owner: Any? = null)
 
     /** Takes one photo. The caller must close the result. */
     @Throws(EngineException::class)

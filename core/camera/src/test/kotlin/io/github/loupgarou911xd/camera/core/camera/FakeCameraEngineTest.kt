@@ -52,6 +52,20 @@ class FakeCameraEngineTest {
     }
 
     @Test
+    fun `only the owner of the camera changes its controls`() = runTest {
+        engine.open(photo, owner = "old", controls = CaptureControls(zoom = 2f))
+        engine.update(CaptureControls(zoom = 9f), owner = "new")
+        assertEquals(2f, engine.controls.zoom)
+        engine.open(photo, owner = "new", controls = CaptureControls(zoom = 3f))
+        engine.update(CaptureControls(), owner = "old")
+        assertEquals(3f, engine.controls.zoom)
+        engine.update(CaptureControls(zoom = 4f), owner = "new")
+        assertEquals(4f, engine.controls.zoom)
+        engine.update(CaptureControls(zoom = 5f))
+        assertEquals("Without an owner", 5f, engine.controls.zoom)
+    }
+
+    @Test
     fun `failNext makes only the next open fail`() = runTest {
         engine.failNext(FailureReason.IN_USE)
 

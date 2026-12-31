@@ -431,6 +431,7 @@ class CaptureViewModel @Inject constructor(
                     forMerging = isForMerging,
                 ),
                 owner = this@CaptureViewModel,
+                controls = controlsToSend(),
             )
             local.update { it.copy(isOpen = true) }
         }
@@ -464,17 +465,18 @@ class CaptureViewModel @Inject constructor(
     private fun AppSettings.needsFrames(lens: LensCapabilities) =
         histogram || zebra || peaking && lens.closestFocusDioptres > 0
 
+    /** The next screen may have the camera already, for example if a turn ends late. Its controls stay as they are. */
+    private fun sendControls() = engine.update(controlsToSend(), owner = this)
+
     /** Manual values are kept while another mode is in use, but only Pro applies them. */
-    private fun sendControls() {
+    private fun controlsToSend(): CaptureControls {
         val (mode, _, controls) = local.value.setup
-        engine.update(
-            when (mode) {
-                CaptureMode.PRO -> controls
-                // The angle of view is known only without zoom, and the photos must be lit alike.
-                CaptureMode.PANORAMA -> controls.copy(zoom = 1f, flash = FlashMode.OFF, manual = held ?: ManualControls())
-                else -> controls.copy(manual = ManualControls())
-            },
-        )
+        return when (mode) {
+            CaptureMode.PRO -> controls
+            // The angle of view is known only without zoom, and the photos must be lit alike.
+            CaptureMode.PANORAMA -> controls.copy(zoom = 1f, flash = FlashMode.OFF, manual = held ?: ManualControls())
+            else -> controls.copy(manual = ManualControls())
+        }
     }
 
     private val AppSettings.wantsLocation get() = privacy == PrivacyLevel.STANDARD && saveLocation
