@@ -1,6 +1,6 @@
 # Panorama: design
 
-Covers part 6c of the overall plan. It builds on the designs of night mode and HDR in this folder, whose rules still apply unless this file changes them. Status: waiting for the owner's approval.
+Covers part 6c of the overall plan. It builds on the designs of night mode and HDR in this folder, whose rules still apply unless this file changes them. Status: approved 2027-01-01.
 
 ## Outcome
 
