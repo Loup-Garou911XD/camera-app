@@ -41,8 +41,8 @@ Shots of different brightness in one photo, the phone maker's own HDR, Ultra HDR
 | Blown-out share in the live picture | Darker than the automatic exposure by | Shots |
 |---|---|---|
 | Less than 5 percent, or unknown | 1 stop | 4 |
-| 5 to 15 percent | 2 stops | 6 |
-| More than 15 percent | 3 stops | 8 |
+| 5 to 10 percent | 2 stops | 6 |
+| More than 10 percent | 3 stops | 8 |
 
 - The sensor's sensitivity (ISO) is lowered first, then the shutter time gets shorter.
 - All shots share one exposure, focus and white balance, fixed when the shutter is pressed.

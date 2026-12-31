@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
-import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.EngineException
-import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
@@ -73,7 +71,7 @@ class NightController internal constructor(
 
     val state: StateFlow<NightState> =
         combine(context.cameras, context.settings.settings, isDark, progress) { camera, settings, dark, progress ->
-            NightState(isOffered(camera), isActive(camera, settings, dark), progress)
+            NightState(camera.canMerge, isActive(camera, settings, dark), progress)
         }.stateIn(context.scope, SharingStarted.Eagerly, NightState())
 
     init {
@@ -88,12 +86,8 @@ class NightController internal constructor(
         }
     }
 
-    private fun isOffered(camera: CameraSetup) =
-        camera.mode == CaptureMode.PHOTO && camera.lens?.canMerge == true && !camera.isForOtherApp
-
     private fun isActive(camera: CameraSetup, settings: AppSettings, dark: Boolean): Boolean {
-        val flash = camera.controls.flash
-        if (!isOffered(camera) || flash == FlashMode.ON || flash == FlashMode.TORCH) return false
+        if (!camera.canMerge || camera.hasOwnLight) return false
         return when (settings.night) {
             NightChoice.AUTO -> dark
             NightChoice.ON -> true

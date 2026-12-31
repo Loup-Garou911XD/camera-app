@@ -75,7 +75,7 @@ internal fun edges(frame: LumaFrame, into: ByteArray) {
     }
 }
 
-private const val NEARLY_WHITE = 250
+internal const val NEARLY_WHITE = 250
 
 /** Sets [into] to 1 where the picture is so bright that details may be lost, and to 0 elsewhere. */
 internal fun bright(frame: LumaFrame, into: ByteArray) {
