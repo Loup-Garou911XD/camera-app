@@ -1,6 +1,6 @@
 # Night mode: design
 
-Covers part 6a of the overall plan. HDR (6b) and panorama (6c) follow later and reuse the alignment built here. It builds on the two earlier designs in this folder, whose rules still apply unless this file changes them. Status: awaiting review.
+Covers part 6a of the overall plan. HDR (6b) and panorama (6c) follow later and reuse the alignment built here. It builds on the two earlier designs in this folder, whose rules still apply unless this file changes them. Status: approved 2026-12-31.
 
 ## Outcome
 
