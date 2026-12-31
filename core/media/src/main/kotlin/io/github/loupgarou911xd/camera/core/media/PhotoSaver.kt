@@ -18,7 +18,16 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 sealed interface SaveResult {
-    data class Saved(val uri: String, val usedFallbackFolder: Boolean) : SaveResult
+    enum class Part { PHOTO, RAW }
+
+    /** [missing] is the half of a RAW and photo pair that could not be saved. */
+    data class Saved(
+        val uri: String,
+        val usedFallbackFolder: Boolean,
+        val missing: Part? = null,
+        /** The photo should have been straightened, but there was not enough memory. */
+        val leftTilted: Boolean = false,
+    ) : SaveResult
 
     /**
      * Nothing was saved. [retryAsIs] saves the camera's file with whatever the camera put in it, and
@@ -43,6 +52,7 @@ class QueuedPhotoSaver(
     private val encoder: ImageEncoder,
     private val storage: MediaStorage,
     private val namer: FileNamer,
+    private val dng: DngWriter,
 ) : PhotoSaver {
     private val oneAtATime = Mutex()
     private val unfinished = MutableStateFlow(0)
@@ -58,7 +68,7 @@ class QueuedPhotoSaver(
         count(+1)
         return scope.async {
             try {
-                oneAtATime.withLock { job.source.use { saveNow(job, namePrivacy) } }
+                oneAtATime.withLock { job.raw.use { job.source.use { saveNow(job, namePrivacy) } } }
             } finally {
                 count(-1)
             }
@@ -89,15 +99,15 @@ class QueuedPhotoSaver(
         failure(e)
     }
 
-    private suspend fun write(job: PhotoJob, namePrivacy: PrivacyLevel, photo: ByteArray): SaveResult {
-        val name = "${namer.name(namePrivacy, video = false)}.${job.format.extension}"
+    private suspend fun write(job: PhotoJob, namePrivacy: PrivacyLevel, photo: EncodedPhoto): SaveResult {
+        val name = "${job.name ?: namer.name(namePrivacy, video = false)}.${job.format.extension}"
         val media = storage.create(name, job.format.mime, job.folderUri)
         var published = false
         try {
-            media.write(photo)
+            media.write(photo.bytes)
             val uri = media.publish()
             published = true
-            return SaveResult.Saved(uri, media.usedFallbackFolder)
+            return SaveResult.Saved(uri, media.usedFallbackFolder, leftTilted = photo.leftTilted)
         } finally {
             if (!published) withContext(NonCancellable) { media.discard() }
         }

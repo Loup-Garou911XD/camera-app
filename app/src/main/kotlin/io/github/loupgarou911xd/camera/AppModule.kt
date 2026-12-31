@@ -13,6 +13,7 @@ import dagger.hilt.components.SingletonComponent
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
 import io.github.loupgarou911xd.camera.core.camera.camera2.Camera2Engine
+import io.github.loupgarou911xd.camera.core.media.AndroidDngWriter
 import io.github.loupgarou911xd.camera.core.media.AndroidImageEncoder
 import io.github.loupgarou911xd.camera.core.media.AndroidMediaStorage
 import io.github.loupgarou911xd.camera.core.media.FileNamer
@@ -67,6 +68,7 @@ object AppModule {
         encoder = encoder,
         storage = storage,
         namer = FileNamer(Clock.systemDefaultZone()),
+        dng = AndroidDngWriter(),
     )
 
     @Provides

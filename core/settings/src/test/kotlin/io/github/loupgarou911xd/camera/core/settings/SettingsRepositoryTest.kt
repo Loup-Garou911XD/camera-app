@@ -49,6 +49,19 @@ class SettingsRepositoryTest {
             folderUri = "content://tree/1",
             video = VideoProfile(PixelSize(1920, 1080), fps = 60, codec = VideoCodec.HEVC, bitRate = 20_000_000),
             stabilize = false,
+            raw = RawChoice.WITH_PHOTO,
+            rawExplained = true,
+            histogram = true,
+            peaking = true,
+            zebra = true,
+            autoLevel = true,
+            series = SeriesKind.STAR_TRAILS,
+            exposureShots = 7,
+            exposureStep = ExposureStep.HALF,
+            focusShots = 10,
+            trailMinutes = 0,
+            keepTrailShots = true,
+            headsetShutter = false,
         )
         withStore { repository -> repository.update { changed } }
         assertEquals(changed, withStore { it.settings.first() })
@@ -72,6 +85,13 @@ class SettingsRepositoryTest {
         withStore { repository -> repository.update { it.copy(grid = true, format = StillFormat.PNG) } }
         withStore { repository -> repository.store.edit { it[stringPreferencesKey("format")] = "RETIRED" } }
         assertEquals(AppSettings(grid = true), withStore { it.settings.first() })
+    }
+
+    @Test
+    fun `impossible series settings become the defaults`() {
+        val odd = AppSettings(exposureShots = 4, focusShots = 40, trailMinutes = 7)
+        withStore { repository -> repository.update { odd } }
+        assertEquals(AppSettings(), withStore { it.settings.first() })
     }
 
     @Test

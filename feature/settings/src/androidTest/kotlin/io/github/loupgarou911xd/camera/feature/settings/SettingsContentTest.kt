@@ -122,6 +122,22 @@ class SettingsContentTest {
     }
 
     @Test
+    fun autoLevelOffersTheQualityItNeeds() {
+        show()
+        compose.onNodeWithText("Photo quality").assertDoesNotExist()
+        entry("Auto-level").performClick()
+        assertEquals(AppSettings(autoLevel = true), settings)
+        entry("Photo quality").assertExists()
+    }
+
+    @Test
+    fun headsetButtonCanBeTurnedOff() {
+        show()
+        entry("Headset button").performClick()
+        assertEquals(AppSettings(headsetShutter = false), settings)
+    }
+
+    @Test
     fun videoSettingsAreHiddenWithoutVideo() {
         show(videoProfiles = emptyList())
         compose.onNodeWithText("Video quality").assertDoesNotExist()

@@ -134,6 +134,8 @@ private fun photoEntries(
     onChooseFolder: () -> Unit,
 ): List<Entry> = buildList {
     val isPrivate = settings.privacy == PrivacyLevel.PRIVATE
+    // A straightened JPEG has to be compressed again.
+    val needsQuality = settings.format == StillFormat.JPEG && settings.autoLevel
     add(
         Entry.Choice(
             stringResource(R.string.photo_format),
@@ -145,7 +147,7 @@ private fun photoEntries(
             },
         ),
     )
-    if (settings.format == StillFormat.HEIC || settings.format == StillFormat.WEBP) {
+    if (settings.format == StillFormat.HEIC || settings.format == StillFormat.WEBP || needsQuality) {
         add(
             Entry.Choice(
                 stringResource(R.string.photo_quality),
@@ -178,6 +180,13 @@ private fun photoEntries(
             stringResource(if (isPrivate) R.string.location_needs_standard else R.string.save_location_summary),
             settings.saveLocation,
         ) { on -> if (on) onEnableLocation() else onChange { it.copy(saveLocation = false) } },
+    )
+    add(
+        Entry.Toggle(
+            stringResource(R.string.auto_level),
+            stringResource(R.string.auto_level_summary),
+            settings.autoLevel,
+        ) { on -> onChange { it.copy(autoLevel = on) } },
     )
 }
 
@@ -275,6 +284,11 @@ private fun viewfinderEntries(
             }
         },
     ),
+    Entry.Toggle(
+        stringResource(R.string.headset_button),
+        stringResource(R.string.headset_button_summary),
+        settings.headsetShutter,
+    ) { on -> onChange { it.copy(headsetShutter = on) } },
 )
 
 @Composable

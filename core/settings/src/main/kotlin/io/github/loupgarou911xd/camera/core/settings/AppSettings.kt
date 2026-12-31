@@ -17,4 +17,25 @@ data class AppSettings(
     val folderUri: String? = null,
     val video: VideoProfile? = null,
     val stabilize: Boolean = true,
-)
+    val raw: RawChoice = RawChoice.OFF,
+    /** Whether the user has read what a RAW file gives away. */
+    val rawExplained: Boolean = false,
+    val histogram: Boolean = false,
+    val peaking: Boolean = false,
+    val zebra: Boolean = false,
+    val autoLevel: Boolean = false,
+    val series: SeriesKind = SeriesKind.OFF,
+    val exposureShots: Int = 3,
+    val exposureStep: ExposureStep = ExposureStep.ONE,
+    val focusShots: Int = 5,
+    /** 0 means until the user stops. */
+    val trailMinutes: Int = 30,
+    val keepTrailShots: Boolean = false,
+    val headsetShutter: Boolean = true,
+) {
+    companion object {
+        val EXPOSURE_SHOTS = listOf(3, 5, 7)
+        val FOCUS_SHOTS = 3..10
+        val TRAIL_MINUTES = listOf(15, 30, 60, 0)
+    }
+}

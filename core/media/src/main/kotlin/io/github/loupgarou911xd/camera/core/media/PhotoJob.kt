@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.media
 
+import android.graphics.Bitmap
 import android.location.Location
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
@@ -9,7 +10,7 @@ import java.time.Instant
 
 class YuvPlane(val buffer: ByteBuffer, val rowStride: Int, val pixelStride: Int)
 
-/** An unrotated picture from the camera. */
+/** A picture from the camera, not yet turned, or a finished one. */
 sealed interface PhotoSource : AutoCloseable {
     class Jpeg(val bytes: ByteArray) : PhotoSource {
         override fun close() = Unit
@@ -26,6 +27,11 @@ sealed interface PhotoSource : AutoCloseable {
     ) : PhotoSource {
         override fun close() = onClose()
     }
+
+    /** Made by the app and already upright, so it is neither turned nor straightened. */
+    class Picture(val bitmap: Bitmap) : PhotoSource {
+        override fun close() = bitmap.recycle()
+    }
 }
 
 data class PhotoMetadata(
@@ -37,9 +43,12 @@ data class PhotoMetadata(
     val location: Location?,
 )
 
-/** The picture is turned clockwise by [rotation] degrees, then flipped left to right if [mirrored]. */
+/**
+ * What to save of one shot: a photo, a RAW picture, or both under the same name. The photo is turned
+ * clockwise by [rotation] degrees, then flipped left to right if [mirrored].
+ */
 data class PhotoJob(
-    val source: PhotoSource,
+    val source: PhotoSource?,
     val rotation: Int,
     val mirrored: Boolean,
     val metadata: PhotoMetadata?,
@@ -47,4 +56,9 @@ data class PhotoJob(
     val quality: Int,
     val privacy: PrivacyLevel,
     val folderUri: String?,
+    val raw: RawSource? = null,
+    /** How far the upright photo must still turn clockwise to be level, in degrees. */
+    val tilt: Float? = null,
+    /** Replaces the usual file name, without an extension. */
+    val name: String? = null,
 )

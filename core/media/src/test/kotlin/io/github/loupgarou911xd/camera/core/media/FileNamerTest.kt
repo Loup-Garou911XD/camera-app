@@ -11,6 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FileNamerTest {
+    @Test
+    fun `a series shares one name and counts from one`() {
+        assertEquals(listOf("a_1", "a_2"), listOf(1, 2).map { FileNamer.numbered("a", it) })
+    }
+
     private val clock = Clock.fixed(Instant.parse("2026-12-29T20:05:09.007Z"), ZoneId.of("Asia/Kolkata"))
 
     @Test

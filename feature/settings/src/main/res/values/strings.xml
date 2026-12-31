@@ -42,4 +42,8 @@
     <string name="volume_shutter">Take a photo</string>
     <string name="volume_zoom">Zoom</string>
     <string name="volume_system">Change the volume</string>
+    <string name="headset_button">Headset button</string>
+    <string name="headset_button_summary">The button on a wired headset takes a photo, or starts and stops a clip.</string>
+    <string name="auto_level">Auto-level</string>
+    <string name="auto_level_summary">Straightens photos taken at a slight angle. This crops them a little, and JPEG photos are compressed again. RAW files stay as they are.</string>
 </resources>

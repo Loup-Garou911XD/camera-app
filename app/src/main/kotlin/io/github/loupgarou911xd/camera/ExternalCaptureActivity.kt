@@ -23,6 +23,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
+import io.github.loupgarou911xd.camera.core.media.AndroidDngWriter
 import io.github.loupgarou911xd.camera.core.media.AndroidImageEncoder
 import io.github.loupgarou911xd.camera.core.media.CacheStorage
 import io.github.loupgarou911xd.camera.core.media.FileNamer
@@ -84,7 +85,7 @@ class ExternalCaptureActivity : ComponentActivity() {
         val background = CoroutineScope(Dispatchers.Default + SupervisorJob())
         return CaptureViewModel(
             engine,
-            QueuedPhotoSaver(background, encoder, cache, namer),
+            QueuedPhotoSaver(background, encoder, cache, namer, AndroidDngWriter()),
             PendingVideoSaver(background, cache, namer, freeBytes = { cacheDir.usableSpace }),
             RequestSettings(settings),
             location,

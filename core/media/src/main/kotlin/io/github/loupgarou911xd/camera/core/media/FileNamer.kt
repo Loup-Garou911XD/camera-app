@@ -15,11 +15,14 @@ class FileNamer(private val clock: Clock, private val random: () -> String = ::r
         PrivacyLevel.STANDARD -> (if (video) "VID_" else "IMG_") + FORMAT.format(ZonedDateTime.now(clock))
     }
 
-    private companion object {
-        val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS", Locale.ROOT)
-        val secureRandom = SecureRandom()
+    companion object {
+        /** The name of one of several files that belong together. [index] starts at 1. */
+        fun numbered(base: String, index: Int): String = "${base}_$index"
 
-        fun randomName(): String = ByteArray(8).also(secureRandom::nextBytes)
+        private val FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS", Locale.ROOT)
+        private val secureRandom = SecureRandom()
+
+        private fun randomName(): String = ByteArray(8).also(secureRandom::nextBytes)
             .joinToString("") { "%02x".format(Locale.ROOT, it) }
     }
 }

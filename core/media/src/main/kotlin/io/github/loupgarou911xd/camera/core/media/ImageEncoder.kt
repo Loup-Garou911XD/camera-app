@@ -22,9 +22,15 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** [leftTilted] is true if the photo should have been straightened but there was not enough memory. */
+class EncodedPhoto(val bytes: ByteArray, val leftTilted: Boolean = false)
+
 interface ImageEncoder {
     /** Returns the finished file. Throws [SanitizeException] if a private photo cannot be cleaned. */
-    suspend fun encode(job: PhotoJob): ByteArray
+    suspend fun encode(job: PhotoJob): EncodedPhoto
+
+    /** Gives an upright picture. Does not close [source]. */
+    suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap
 }
 
 /** The EXIF value for turning clockwise by [rotation] degrees and then flipping left to right. */
@@ -42,17 +48,26 @@ class AndroidImageEncoder(private val context: Context) : ImageEncoder {
         }
     }
 
-    override suspend fun encode(job: PhotoJob): ByteArray = withContext(Dispatchers.Default) {
-        val source = job.source
-        if (source is PhotoSource.Jpeg && job.format == StillFormat.JPEG) {
+    override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
+        withContext(Dispatchers.Default) { upright(source, rotation, mirrored) }
+
+    private fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
+        if (source is PhotoSource.Picture) source.bitmap else turn(toBitmap(source), rotation, mirrored)
+
+    override suspend fun encode(job: PhotoJob): EncodedPhoto = withContext(Dispatchers.Default) {
+        val source = requireNotNull(job.source) { "There is no photo to encode" }
+        if (source is PhotoSource.Jpeg && job.format == StillFormat.JPEG && job.tilt == null) {
             // The camera's own JPEG is kept as it is; only its metadata changes.
             val orientation = exifOrientation(job.rotation, job.mirrored)
-            when (job.privacy) {
+            val cleaned = when (job.privacy) {
                 PrivacyLevel.PRIVATE -> JpegSanitizer.sanitize(source.bytes, orientation)
                 PrivacyLevel.STANDARD -> withDetails(source.bytes, job.metadata, orientation)
             }
+            EncodedPhoto(cleaned)
         } else {
-            compress(turn(toBitmap(source), job.rotation, job.mirrored), job)
+            val picture = upright(source, job.rotation, job.mirrored)
+            val level = if (job.tilt == null || source is PhotoSource.Picture) picture else straighten(picture, job.tilt)
+            EncodedPhoto(compress(level ?: picture, job), leftTilted = level == null)
         }
     }
 
@@ -61,6 +76,7 @@ class AndroidImageEncoder(private val context: Context) : ImageEncoder {
             ?: throw IOException("The camera returned an unreadable JPEG")
 
         is PhotoSource.Yuv -> yuvToBitmap(source)
+        is PhotoSource.Picture -> source.bitmap
     }
 
     /** Converts one row at a time to keep only a single full-size copy in memory. */

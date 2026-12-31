@@ -56,20 +56,30 @@ class PhotoSaverTest {
     private class FakeEncoder(private val encode: suspend (PhotoJob) -> ByteArray) : ImageEncoder {
         val jobs = mutableListOf<PhotoJob>()
 
-        override suspend fun encode(job: PhotoJob): ByteArray {
+        var leftTilted = false
+
+        override suspend fun encode(job: PhotoJob): EncodedPhoto {
             jobs += job
-            return encode.invoke(job)
+            return EncodedPhoto(encode.invoke(job), leftTilted)
         }
+
+        override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean) = error("Not used")
     }
 
     private val storage = FakeStorage()
     private val picture = byteArrayOf(1, 2, 3)
+
+    private val noDng = object : DngWriter {
+        override suspend fun write(raw: RawSource, rotation: Int, privacy: PrivacyLevel, metadata: PhotoMetadata?) =
+            throw IOException("Not used")
+    }
 
     private fun TestScope.saver(encoder: ImageEncoder) = QueuedPhotoSaver(
         backgroundScope,
         encoder,
         storage,
         FileNamer(Clock.fixed(Instant.EPOCH, ZoneOffset.UTC)) { "random" },
+        noDng,
     )
 
     private fun job(
@@ -95,6 +105,18 @@ class PhotoSaverTest {
 
         assertEquals(setOf("random.heic", "IMG_19700101_000000_000.png"), storage.published.keys)
         assertArrayEquals(picture, storage.published["random.heic"])
+    }
+
+    @Test
+    fun `a given name is used for the file`() = runTest {
+        saver(FakeEncoder { picture }).save(job().copy(name = "series_1"))
+        assertEquals(setOf("series_1.jpg"), storage.published.keys)
+    }
+
+    @Test
+    fun `a photo that could not be straightened is saved and reported`() = runTest {
+        val encoder = FakeEncoder { picture }.apply { leftTilted = true }
+        assertTrue((saver(encoder).save(job()) as SaveResult.Saved).leftTilted)
     }
 
     @Test

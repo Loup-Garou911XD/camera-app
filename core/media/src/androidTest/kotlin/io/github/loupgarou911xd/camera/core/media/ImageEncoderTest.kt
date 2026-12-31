@@ -90,7 +90,7 @@ class ImageEncoderTest {
                 source, rotation, mirrored, metadata.takeIf { privacy == PrivacyLevel.STANDARD }, format,
                 quality = 95, privacy = privacy, folderUri = null,
             ),
-        )
+        ).bytes
     }
 
     /** Decodes the way a gallery does, so the orientation tag is applied. */
@@ -127,6 +127,20 @@ class ImageEncoderTest {
                 val name = "$format $rotation mirrored=$mirrored ${source.javaClass.simpleName}"
                 assertCorners(name, result, encode(source, format, rotation, mirrored))
             }
+        }
+    }
+
+    @Test
+    fun finishedPicturesAreSavedAsTheyAre() {
+        for (format in formats) assertCorners("$format", corners, encode(PhotoSource.Picture(quarters()), format))
+    }
+
+    @Test
+    fun decodingGivesAnUprightPicture() = runBlocking {
+        for (source in listOf(quartersYuv(), jpegSource())) {
+            val picture = encoder.decode(source, rotation = 90, mirrored = false)
+            val png = ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            assertCorners(source.javaClass.simpleName, turned.getValue(90), png.toByteArray())
         }
     }
 

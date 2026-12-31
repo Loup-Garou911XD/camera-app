@@ -17,3 +17,8 @@ data class VideoProfile(val size: PixelSize, val fps: Int, val codec: VideoCodec
 
 /** Whether a shot in Pro mode gives a photo, the sensor's own data, or both. */
 enum class RawChoice { OFF, WITH_PHOTO, ONLY }
+
+/** What the shutter does in Pro mode instead of taking a single photo. */
+enum class SeriesKind { OFF, EXPOSURE, FOCUS, STAR_TRAILS }
+
+enum class ExposureStep(val stops: Float) { THIRD(1 / 3f), HALF(0.5f), ONE(1f), TWO(2f) }

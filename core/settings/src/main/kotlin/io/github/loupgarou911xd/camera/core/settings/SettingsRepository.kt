@@ -56,6 +56,19 @@ internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : 
             folderUri = stored[FOLDER],
             video = stored[VIDEO]?.let(::parseProfile),
             stabilize = stored[STABILIZE] ?: defaults.stabilize,
+            raw = stored[RAW].toEnum(defaults.raw),
+            rawExplained = stored[RAW_EXPLAINED] ?: defaults.rawExplained,
+            histogram = stored[HISTOGRAM] ?: defaults.histogram,
+            peaking = stored[PEAKING] ?: defaults.peaking,
+            zebra = stored[ZEBRA] ?: defaults.zebra,
+            autoLevel = stored[AUTO_LEVEL] ?: defaults.autoLevel,
+            series = stored[SERIES].toEnum(defaults.series),
+            exposureShots = stored[EXPOSURE_SHOTS]?.takeIf { it in AppSettings.EXPOSURE_SHOTS } ?: defaults.exposureShots,
+            exposureStep = stored[EXPOSURE_STEP].toEnum(defaults.exposureStep),
+            focusShots = stored[FOCUS_SHOTS]?.takeIf { it in AppSettings.FOCUS_SHOTS } ?: defaults.focusShots,
+            trailMinutes = stored[TRAIL_MINUTES]?.takeIf { it in AppSettings.TRAIL_MINUTES } ?: defaults.trailMinutes,
+            keepTrailShots = stored[KEEP_TRAIL_SHOTS] ?: defaults.keepTrailShots,
+            headsetShutter = stored[HEADSET_SHUTTER] ?: defaults.headsetShutter,
         )
     }
 
@@ -71,6 +84,19 @@ internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : 
         stored.setOrRemove(FOLDER, settings.folderUri)
         stored.setOrRemove(VIDEO, settings.video?.let { Json.encodeToString(it) })
         stored[STABILIZE] = settings.stabilize
+        stored[RAW] = settings.raw.name
+        stored[RAW_EXPLAINED] = settings.rawExplained
+        stored[HISTOGRAM] = settings.histogram
+        stored[PEAKING] = settings.peaking
+        stored[ZEBRA] = settings.zebra
+        stored[AUTO_LEVEL] = settings.autoLevel
+        stored[SERIES] = settings.series.name
+        stored[EXPOSURE_SHOTS] = settings.exposureShots
+        stored[EXPOSURE_STEP] = settings.exposureStep.name
+        stored[FOCUS_SHOTS] = settings.focusShots
+        stored[TRAIL_MINUTES] = settings.trailMinutes
+        stored[KEEP_TRAIL_SHOTS] = settings.keepTrailShots
+        stored[HEADSET_SHUTTER] = settings.headsetShutter
     }
 
     private fun parseProfile(json: String): VideoProfile? = try {
@@ -98,5 +124,18 @@ internal class DataStoreSettingsRepository(val store: DataStore<Preferences>) : 
         val FOLDER = stringPreferencesKey("folder_uri")
         val VIDEO = stringPreferencesKey("video_profile")
         val STABILIZE = booleanPreferencesKey("stabilize")
+        val RAW = stringPreferencesKey("raw")
+        val RAW_EXPLAINED = booleanPreferencesKey("raw_explained")
+        val HISTOGRAM = booleanPreferencesKey("histogram")
+        val PEAKING = booleanPreferencesKey("peaking")
+        val ZEBRA = booleanPreferencesKey("zebra")
+        val AUTO_LEVEL = booleanPreferencesKey("auto_level")
+        val SERIES = stringPreferencesKey("series")
+        val EXPOSURE_SHOTS = intPreferencesKey("exposure_shots")
+        val EXPOSURE_STEP = stringPreferencesKey("exposure_step")
+        val FOCUS_SHOTS = intPreferencesKey("focus_shots")
+        val TRAIL_MINUTES = intPreferencesKey("trail_minutes")
+        val KEEP_TRAIL_SHOTS = booleanPreferencesKey("keep_trail_shots")
+        val HEADSET_SHUTTER = booleanPreferencesKey("headset_shutter")
     }
 }
