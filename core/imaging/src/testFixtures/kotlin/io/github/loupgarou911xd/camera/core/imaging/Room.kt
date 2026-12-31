@@ -9,9 +9,14 @@ import kotlin.math.sqrt
 
 /**
  * A drawn dark room with a window far too bright for an ordinary photo. Its light is known everywhere: 1 is what
- * an ordinary photo shows as white. Without [hasWindow], nothing in it is bright.
+ * an ordinary photo shows as white. Without [hasWindow], nothing in it is bright. Without [hasClouds], the window is one even area.
  */
-class Room(val width: Int = 640, val height: Int = 480, private val hasWindow: Boolean = true) {
+class Room(
+    val width: Int = 640,
+    val height: Int = 480,
+    private val hasWindow: Boolean = true,
+    private val hasClouds: Boolean = true,
+) {
     val window = 400..559
     val windowRows = 90..329
 
@@ -25,6 +30,7 @@ class Room(val width: Int = 640, val height: Int = 480, private val hasWindow: B
     fun light(x: Double, y: Double, walker: Double? = null): Double {
         if (walker != null && x >= walker && x < walker + WALKER && y >= 130) return shown(28 + 6 * sin(y / 7))
         if (hasWindow && x >= window.first && x < window.last + 1 && y >= windowRows.first && y < windowRows.last + 1) {
+            if (!hasClouds) return 4.5
             // Clouds and the bars of the window.
             if ((x - window.first) % 80 < 5) return shown(30.0)
             return 4.5 + 1.8 * sin(x / 19) * sin(y / 23) + 0.7 * sin(x / 5 + y / 7)

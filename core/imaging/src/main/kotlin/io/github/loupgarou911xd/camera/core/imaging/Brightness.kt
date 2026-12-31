@@ -36,6 +36,12 @@ class ToneCurve(private val points: FloatArray) {
     }
 }
 
+/** Turns a merged picture into finished pixels. */
+interface Finish {
+    /** Fills [argb] with row [y]. */
+    fun row(y: Int, argb: IntArray)
+}
+
 /** The average brightness, from 0 to 255, that a dark picture is brought up to if it may be brightened enough. */
 private const val NIGHT = 40.0
 
@@ -69,7 +75,7 @@ fun suitableGain(merged: MergedPicture, curve: ToneCurve, least: Float, most: Fl
  * Brightens a merged picture by [gain] as if it had been exposed longer. Lights are squeezed instead of cut
  * off, and all three colours change by the same factor, so that lamps keep their colour.
  */
-class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Float) {
+class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Float) : Finish {
     /** From brightness in 4,096 steps to light in 65,536 steps. */
     private val toLight = IntArray(FINE) { (curve.toLinear(it / 16f) * LIGHT).roundToInt() }
 
@@ -79,8 +85,7 @@ class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Floa
         brightened(light, gain) / light
     }
 
-    /** Fills [argb] with the finished pixels of row [y]. */
-    fun row(y: Int, argb: IntArray) {
+    override fun row(y: Int, argb: IntArray) {
         val half = merged.width / 2
         val start = y * merged.width
         val colour = minOf(y / 2, merged.height / 2 - 1) * half
