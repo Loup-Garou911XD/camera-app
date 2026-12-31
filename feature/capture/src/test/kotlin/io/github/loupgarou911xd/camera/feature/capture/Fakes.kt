@@ -128,8 +128,8 @@ internal class FakeShotContext(
         engine.update(camera.controls)
     }
 
-    override suspend fun shoot(manual: ManualControls?, name: String?): Boolean {
-        shots += manual to name
+    override suspend fun shoot(manual: ManualControls?, name: ((PrivacyLevel) -> String)?): Boolean {
+        shots += manual to name?.invoke(settings.settings.value.privacy)
         return onShoot()
     }
 

@@ -126,6 +126,8 @@ private fun AidEntry(aid: Aid) {
 @Composable
 internal fun AidsOverlay(state: CaptureUiState, displayDegrees: Int, modifier: Modifier = Modifier) {
     val lens = state.lens ?: return
+    // The preview pauses during star trails, so what the aids saw last is out of date.
+    if (state.series.trail != null) return
     BoxWithConstraints(modifier) {
         state.aids.marks?.let {
             // The display turns against the phone, so that its picture stays upright.

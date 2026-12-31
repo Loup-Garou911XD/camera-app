@@ -10,7 +10,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,19 +42,16 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
@@ -84,38 +79,25 @@ internal fun ProPanel(state: CaptureUiState, actions: ProActions, modifier: Modi
         }
         return
     }
-    BoxWithConstraints(modifier) {
-        Column(
-            modifier = Modifier
-                .testTag("pro panel")
-                .fillMaxWidth()
-                .heightIn(max = panelHeight(maxHeight))
-                .clip(MaterialTheme.shapes.large)
-                .background(SCRIM)
-                .nestedScroll(rememberCloseOnDrag { actions.onOpen(false) })
-                .verticalScroll(rememberScrollState())
-                .padding(8.dp),
-            verticalArrangement = turningColumn(Arrangement.Top),
-        ) {
-            Header(state.pro, actions)
-            if (state.pro.tab == ProTab.WHITE_BALANCE) {
-                BalanceRow(state.controls.manual.whiteBalance, lens, actions)
-            } else {
-                ValueRow(valueText(state), isAutomatic(state), actions)
-            }
-            DialRow(state, lens, actions)
-            if (lens.rawSize != null) RawRow(state, actions)
-            if (state.zoomsWithRaw) ZoomNote(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+    Column(
+        modifier = modifier
+            .testTag("pro panel")
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.large)
+            .background(SCRIM)
+            .padding(8.dp),
+        verticalArrangement = turningColumn(Arrangement.Top),
+    ) {
+        Header(state.pro, actions)
+        if (state.pro.tab == ProTab.WHITE_BALANCE) {
+            BalanceRow(state.controls.manual.whiteBalance, lens, actions)
+        } else {
+            ValueRow(valueText(state), isAutomatic(state), actions)
         }
+        DialRow(state, lens, actions)
+        if (lens.rawSize != null) RawRow(state, actions)
+        if (state.zoomsWithRaw) ZoomNote(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
     }
-}
-
-/** The controls below must keep their size, so in portrait the panel scrolls rather than push them away. */
-@Composable
-private fun panelHeight(available: Dp): Dp {
-    val window = LocalWindowInfo.current.containerSize
-    val reserved = if (window.width > window.height) 0.dp else RESERVED
-    return (available - reserved).coerceAtLeast(SMALLEST).coerceAtMost(available)
 }
 
 @Composable
@@ -141,9 +123,9 @@ private fun OpenButton(state: CaptureUiState, actions: ProActions) {
     }
 }
 
-/** Runs [onClose] once a downward drag has gone past the top of the panel far enough. */
+/** For the area that scrolls the panel. Runs [onClose] once a downward drag has gone far enough past its top. */
 @Composable
-private fun rememberCloseOnDrag(onClose: () -> Unit): NestedScrollConnection {
+internal fun rememberCloseOnDrag(onClose: () -> Unit): NestedScrollConnection {
     val close by rememberUpdatedState(onClose)
     val distance = with(LocalDensity.current) { 48.dp.toPx() }
     return remember(distance) {
@@ -369,9 +351,3 @@ private fun balanceName(awbMode: Int) = when (awbMode) {
 }
 
 private val SCRIM = Color.Black.copy(alpha = 0.5f)
-
-/** The top row, and the zoom sliders, lenses, modes and shutter with the gaps between them. */
-private val RESERVED = 464.dp
-
-/** The tabs and enough of the next row to show that there is more. */
-private val SMALLEST = 112.dp

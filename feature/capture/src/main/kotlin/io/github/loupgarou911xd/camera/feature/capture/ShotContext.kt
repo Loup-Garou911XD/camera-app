@@ -10,6 +10,7 @@ import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.media.ImageEncoder
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.media.SaveResult
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -43,9 +44,9 @@ interface ShotContext {
 
     /**
      * Waits until there is room for another photo, takes it and hands it over to be saved. [manual] and
-     * [name] apply to this photo only. Returns false if it could not be taken, which is reported already.
+     * [name] apply to this photo only. The name may depend on the privacy the photo is saved with. Returns false if it could not be taken, which is reported already.
      */
-    suspend fun shoot(manual: ManualControls? = null, name: String? = null): Boolean
+    suspend fun shoot(manual: ManualControls? = null, name: ((PrivacyLevel) -> String)? = null): Boolean
 
     /** Describes [frame] with the current settings. Closing the job's sources closes the frame. */
     suspend fun jobFor(frame: CapturedFrame, name: String? = null): PhotoJob

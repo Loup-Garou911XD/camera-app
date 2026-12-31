@@ -159,6 +159,15 @@ class AidsViewTest {
     }
 
     @Test
+    fun nothingOldIsShownWhileThePreviewPauses() {
+        val shown = state.copy(aids = AidState(histogram = IntArray(64) { 1 }))
+        state = shown
+        compose.onNodeWithContentDescription("Histogram of the picture").assertExists()
+        state = shown.copy(series = SeriesState(isRunning = true, trail = TrailProgress(0, 0, null)))
+        compose.onNodeWithContentDescription("Histogram of the picture").assertDoesNotExist()
+    }
+
+    @Test
     fun aidsCannotChangeDuringASeries() {
         state = state.copy(series = SeriesState(isRunning = true))
         compose.onNodeWithContentDescription("Live aids: off").assertIsNotEnabled()

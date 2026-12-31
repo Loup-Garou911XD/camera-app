@@ -689,17 +689,22 @@ class CaptureViewModel @Inject constructor(
         if (local.value.countdown != null) shot?.cancel()
     }
 
-    override fun onZoom(zoom: Float) = control { lens -> copy(zoom = zoom.coerceIn(lens.zoomMin, lens.zoomMax)) }
+    override fun onZoom(zoom: Float) = userControl { lens -> copy(zoom = zoom.coerceIn(lens.zoomMin, lens.zoomMax)) }
 
-    override fun onExposure(evIndex: Int) = control { lens ->
+    override fun onExposure(evIndex: Int) = userControl { lens ->
         // An exposure that is set by hand has no brightness to correct.
         val isManual = local.value.usedMode == CaptureMode.PRO && manual.exposure != null
         if (isManual) this else copy(evIndex = evIndex.coerceIn(lens.evMin, lens.evMax))
     }
 
-    override fun onFocus(point: FocusPoint) = control { copy(focus = point) }
+    override fun onFocus(point: FocusPoint) = userControl { copy(focus = point) }
 
-    override fun onFlash(mode: FlashMode) = control { copy(flash = mode) }
+    override fun onFlash(mode: FlashMode) = userControl { copy(flash = mode) }
+
+    /** The photos of a series must differ only in what the series changes. */
+    private fun userControl(change: CaptureControls.(LensCapabilities) -> CaptureControls) {
+        if (!series.state.value.isRunning) control(change)
+    }
 
     private fun control(change: CaptureControls.(LensCapabilities) -> CaptureControls) {
         val lens = local.value.choice?.lens ?: return
@@ -747,9 +752,10 @@ class CaptureViewModel @Inject constructor(
             change().let { it.copy(manual = it.manual.limitedTo(lens)) }
         }
 
-        override suspend fun shoot(manual: ManualControls?, name: String?): Boolean {
+        override suspend fun shoot(manual: ManualControls?, name: ((PrivacyLevel) -> String)?): Boolean {
             saver.busy.first { !it }
-            return takePhoto(settings.settings.first(), manual, name)
+            val current = settings.settings.first()
+            return takePhoto(current, manual, name?.invoke(current.privacy))
         }
 
         override suspend fun jobFor(frame: CapturedFrame, name: String?): PhotoJob {

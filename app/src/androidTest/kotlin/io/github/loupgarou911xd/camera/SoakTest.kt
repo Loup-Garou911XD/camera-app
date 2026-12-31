@@ -9,7 +9,9 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
+import android.view.KeyEvent
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -23,6 +25,7 @@ import androidx.test.rule.GrantPermissionRule
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -80,6 +83,47 @@ class SoakTest {
         }
     }
 
+    private fun tap(name: String) {
+        val target = hasText(name) or hasContentDescription(name)
+        compose.waitUntil("$name can be tapped", 10_000) { compose.onAllNodes(target and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(target).performClick()
+    }
+
+    private fun typeOf(photo: Uri) = resolver.getType(photo)
+
+    @Test
+    fun twentyRawAndPhotoShotsInARowAreAllSaved() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            compose.waitUntil(15_000) { compose.onAllNodes(hasText("Photo")).fetchSemanticsNodes().isNotEmpty() }
+            val hasPro = compose.onAllNodes(hasText("Pro")).fetchSemanticsNodes().isNotEmpty()
+            assumeTrue("No manual control", hasPro)
+            tap("Pro")
+            tap("Manual controls")
+            compose.waitForIdle()
+            assumeTrue("No RAW", compose.onAllNodes(hasText("RAW and photo")).fetchSemanticsNodes().isNotEmpty())
+            tap("Live aids: off")
+            tap("Histogram")
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            tap("RAW and photo")
+            try {
+                compose.waitForIdle()
+                if (compose.onAllNodes(hasText("Close")).fetchSemanticsNodes().isNotEmpty()) tap("Close")
+                repeat(RAW_SHOTS) { taken ->
+                    takePhoto()
+                    compose.waitUntil(30_000) { photos().size >= before.size + 2 * (taken + 1) }
+                }
+                val new = photos() - before
+                assertEquals(RAW_SHOTS, new.count { typeOf(it) == "image/jpeg" })
+                assertEquals(RAW_SHOTS, new.count { typeOf(it) == "image/x-adobe-dng" })
+            } finally {
+                // Other tests expect the settings as they were.
+                tap("Photo only")
+                tap("Live aids: histogram")
+                tap("Histogram")
+            }
+        }
+    }
+
     @Test
     fun cameraStillWorksAfterRapidSwitching() {
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -116,5 +160,6 @@ class SoakTest {
 
     private companion object {
         const val PHOTOS = 50
+        const val RAW_SHOTS = 20
     }
 }

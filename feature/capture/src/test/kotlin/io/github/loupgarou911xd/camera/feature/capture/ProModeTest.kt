@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.feature.capture
 
+import io.github.loupgarou911xd.camera.core.camera.CameraReadings
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.FocusPoint
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.media.SaveResult
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.RawChoice
+import io.github.loupgarou911xd.camera.core.settings.SeriesKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -198,7 +202,7 @@ class ProModeTest {
         saver.busy.value = true
         val manual = ManualControls(ManualExposure(200, 1_000_000))
         val taken = CompletableDeferred<Boolean>()
-        launch { taken.complete(viewModel.context.shoot(manual, "base_1")) }
+        launch { taken.complete(viewModel.context.shoot(manual) { "base_1" }) }
         runCurrent()
         assertEquals(0, engine.captures)
         saver.busy.value = false
@@ -266,5 +270,49 @@ class ProModeTest {
         viewModel.context.setControls { copy(manual = ManualControls()) }
         viewModel.onExposure(4)
         assertEquals(4, viewModel.context.camera.controls.evIndex)
+    }
+
+    @Test
+    fun `nothing changes in the middle of a series`() = runTest {
+        settings.settings.value = AppSettings(series = SeriesKind.EXPOSURE, raw = RawChoice.WITH_PHOTO)
+        val engine = FakeCameraEngine(listOf(back, front))
+        engine.readings.value = CameraReadings(iso = 100, shutterNs = 10_000_000, focusDioptres = 1f)
+        engine.exposure = CompletableDeferred()
+        val viewModel = started(engine)
+        viewModel.onShutter()
+        runCurrent()
+        assertTrue(viewModel.state.value.series.isRunning)
+        val during = viewModel.context.camera
+        viewModel.onZoom(4f)
+        viewModel.onFlash(FlashMode.TORCH)
+        viewModel.onFocus(FocusPoint(0.2f, 0.2f))
+        viewModel.onExposure(3)
+        viewModel.onFlipCamera()
+        viewModel.onMode(CaptureMode.PHOTO)
+        runCurrent()
+        assertEquals(during, viewModel.context.camera)
+
+        engine.exposure!!.complete(Unit)
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertFalse(viewModel.state.value.series.isRunning)
+        // Three photos, each at its own brightness and with a RAW file of the same name.
+        assertEquals(3, saver.jobs.map { it.name }.distinct().size)
+        assertEquals(3, engine.requests.map { it.manual!!.exposure }.distinct().size)
+        viewModel.onZoom(4f)
+        assertEquals(4f, viewModel.context.camera.controls.zoom)
+    }
+
+    @Test
+    fun `a photo is named by the privacy it is saved with`() = runTest {
+        settings.settings.value = AppSettings(privacy = PrivacyLevel.STANDARD)
+        val viewModel = started(FakeCameraEngine(listOf(back)))
+        saver.busy.value = true
+        launch { viewModel.context.shoot { it.name } }
+        runCurrent()
+        settings.settings.value = AppSettings(privacy = PrivacyLevel.PRIVATE)
+        saver.busy.value = false
+        runCurrent()
+        assertEquals(PrivacyLevel.PRIVATE to "PRIVATE", saver.jobs.single().let { it.privacy to it.name })
     }
 }

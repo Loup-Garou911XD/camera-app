@@ -71,6 +71,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -183,13 +184,16 @@ internal fun CaptureContent(
                 modifier = Modifier
                     .align(end)
                     .safeDrawingPadding()
+                    // The panels must not reach the top row.
+                    .padding(top = if (showsPanels && !wide) 64.dp else 0.dp)
                     .padding(16.dp)
                     .then(if (wide) Modifier.width(300.dp) else Modifier.widthIn(max = 480.dp).fillMaxWidth()),
                 verticalArrangement = turningColumn(Arrangement.spacedBy(12.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Messages(state.message, actions)
-                if (showsPanels && !wide) Panels(state, actions)
+                // With a weight, the panels only get what the other controls leave over.
+                if (showsPanels && !wide) Panels(state, actions, Modifier.weight(1f, fill = false))
                 LensRow(state, actions)
                 if (state.modes.size > 1) {
                     // The space stays while recording so that the other controls do not move.
@@ -202,9 +206,18 @@ internal fun CaptureContent(
 }
 
 @Composable
-private fun Panels(state: CaptureUiState, actions: CaptureActions) {
-    SeriesPanel(state, actions.series)
-    ProPanel(state, actions.pro)
+private fun Panels(state: CaptureUiState, actions: CaptureActions, modifier: Modifier = Modifier) {
+    val closeOnDrag = rememberCloseOnDrag { actions.pro.onOpen(false) }
+    Column(
+        modifier = modifier.testTag("panels").nestedScroll(closeOnDrag)
+            // Turned around, the first panel is at the bottom, and that is where scrolling starts.
+            // The stretch at the end of scrolling never comes to rest here and would redraw the screen forever.
+            .verticalScroll(rememberScrollState(), reverseScrolling = LocalHalfTurn.current, overscrollEffect = null),
+        verticalArrangement = turningColumn(Arrangement.spacedBy(8.dp)),
+    ) {
+        SeriesPanel(state, actions.series)
+        ProPanel(state, actions.pro)
+    }
 }
 
 /** The seconds that a long exposure still takes, or null if there is none. */

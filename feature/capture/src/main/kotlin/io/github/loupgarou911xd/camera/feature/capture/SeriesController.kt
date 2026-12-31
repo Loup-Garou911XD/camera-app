@@ -189,8 +189,8 @@ class SeriesController internal constructor(
         var failed = false
         while (taken < photos.size && !failed && !state.value.isStopping) {
             _state.update { it.copy(progress = SeriesProgress(taken, photos.size)) }
-            val name = names.name(context.settings.settings.first().privacy, taken + 1)
-            if (context.shoot(photos[taken], name)) taken++ else failed = true
+            val number = taken + 1
+            if (context.shoot(photos[taken]) { names.name(it, number) }) taken++ else failed = true
         }
         if (taken == photos.size) return
         val text = if (failed && !state.value.isStopping) R.string.series_failed else R.string.series_stopped

@@ -53,6 +53,8 @@ import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
+import io.github.loupgarou911xd.camera.core.settings.SeriesKind
 import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import org.junit.Assert.assertEquals
@@ -380,6 +382,36 @@ class CaptureContentTest {
         val name = compose.onNodeWithText("Video").fetchSemanticsNode()
         val screen = compose.onRoot().fetchSemanticsNode().size.width
         assertTrue("${name.boundsInRoot}", name.boundsInRoot.width >= name.size.width - 1 && name.boundsInRoot.right <= screen)
+    }
+
+    @Test
+    fun allPanelsLeaveRoomForTheMainControls() {
+        fontScale = 2f
+        state = state.copy(
+            canRecord = true,
+            canScan = true,
+            canUsePro = true,
+            mode = CaptureMode.PRO,
+            pro = ProState(open = true),
+            settings = AppSettings(series = SeriesKind.FOCUS, raw = RawChoice.WITH_PHOTO, rawExplained = true, histogram = true),
+            controls = CaptureControls(zoom = 2f),
+        )
+        for ((isLandscape, degrees) in listOf(false to 0, true to 90, true to 270)) {
+            landscape = isLandscape
+            displayDegrees = degrees
+            compose.waitForIdle()
+            val shutter = compose.onNodeWithContentDescription("Take photo").assertIsDisplayed().fetchSemanticsNode()
+            assertEquals("Shutter at $degrees", shutter.size.height.toFloat(), shutter.boundsInRoot.height, 1f)
+            assertEquals("Shutter at $degrees", shutter.size.height, shutter.size.width)
+            compose.onNodeWithText("Pro").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Settings").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Zoom 1x").assertIsDisplayed()
+            // The panels scroll as one, up and down. The RAW choices also scroll sideways inside them.
+            compose.onNodeWithText("RAW only").performScrollTo()
+            compose.onNodeWithTag("panels").performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 10_000f) }
+            compose.onNodeWithText("RAW only").assertIsDisplayed()
+            compose.onNodeWithText("Set far point", substring = true).performScrollTo().assertIsDisplayed()
+        }
     }
 
     @Test
