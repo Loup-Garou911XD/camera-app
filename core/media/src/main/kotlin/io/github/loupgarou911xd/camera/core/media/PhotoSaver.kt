@@ -67,7 +67,7 @@ class QueuedPhotoSaver(
     override suspend fun save(job: PhotoJob): SaveResult {
         val allowed = if (job.privacy == PrivacyLevel.PRIVATE) job.copy(metadata = null) else job
         val name = job.name ?: namer.name(job.privacy, video = false)
-        return inTurn {
+        return inTurn(if (job.source is PhotoSource.Made) ROOM_OF_MERGED else 1) {
             allowed.source.use {
                 // RAW comes first because the camera has room for only a few of its pictures.
                 val raw = allowed.raw?.use { attempt { saveRaw(it, allowed, name) } }
@@ -77,14 +77,14 @@ class QueuedPhotoSaver(
         }
     }
 
-    /** Counts as one waiting photo, whatever [work] saves. */
-    private suspend fun <T> inTurn(work: suspend () -> T): T {
-        count(+1)
+    /** Takes the [room] of so many waiting photos, whatever [work] saves. */
+    private suspend fun <T> inTurn(room: Int = 1, work: suspend () -> T): T {
+        count(+room)
         return scope.async {
             try {
                 oneAtATime.withLock { work() }
             } finally {
-                count(-1)
+                count(-room)
             }
         }.await()
     }
@@ -176,6 +176,9 @@ class QueuedPhotoSaver(
 
     private companion object {
         const val MAX_UNFINISHED = 3
+
+        /** Until it is finished, a merged photo holds far more memory. One may wait while the next is taken. */
+        const val ROOM_OF_MERGED = 2
         const val DNG_MIME = "image/x-adobe-dng"
     }
 }

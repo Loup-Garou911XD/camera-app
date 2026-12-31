@@ -464,6 +464,12 @@ class CaptureViewModel @Inject constructor(
                     local.update { it.copy(countdown = left) }
                     delay(1_000)
                 }
+                // The moon may have lit up meanwhile, which restarts the camera. This still counts as the countdown.
+                if (current.timerSeconds > 0) {
+                    withTimeoutOrNull(OPENING_TIMEOUT_MS) {
+                        combine(local, engine.state) { local, state -> local.isOpen && state == EngineState.Previewing }.first { it }
+                    }
+                }
             } finally {
                 local.update { it.copy(countdown = null) }
             }
@@ -817,6 +823,7 @@ class CaptureViewModel @Inject constructor(
     private companion object {
         // Focusing, measuring the flash and the location stay well below this. An exposure may not.
         const val PHOTO_TIMEOUT_MS = 10_000L
+        const val OPENING_TIMEOUT_MS = 5_000L
         const val LONG_EXPOSURE_NS = 1_000_000_000L
     }
 }

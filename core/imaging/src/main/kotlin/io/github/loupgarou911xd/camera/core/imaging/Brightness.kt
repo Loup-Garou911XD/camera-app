@@ -105,19 +105,24 @@ class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Floa
         private const val LIGHT = 65_535
         private const val MIDDLE = 128 * 256
 
-        /** Up to here everything rises by the full gain. */
+        /** Up to here everything rises by the full gain, if that is not extreme. */
         private const val KNEE = 0.4f
+        private const val EXTREME = 4f
+
+        /** The more gain, the earlier the curve bends, or lamps and what they light up would turn into white patches. */
+        private fun knee(gain: Float) = if (gain <= EXTREME) KNEE else KNEE * (EXTREME / gain) * (EXTREME / gain)
 
         /** Screens expect about this curve. */
         private val SHOWN = ByteArray(LIGHT + 1) { ((it / LIGHT.toFloat()).pow(1 / 2.2f) * 255).roundToInt().toByte() }
 
         fun brightened(light: Float, gain: Float): Float {
             val wanted = light * gain
-            if (wanted <= KNEE || gain <= 1f) return wanted
+            val knee = knee(gain)
+            if (wanted <= knee || gain <= 1f) return wanted
             // Continues at the same slope and reaches white exactly where the camera did.
-            val slope = (gain - KNEE) / (1 - KNEE)
-            val share = (wanted - KNEE) / (gain - KNEE)
-            return KNEE + (1 - KNEE) * slope * share / (1 + (slope - 1) * share)
+            val slope = (gain - knee) / (1 - knee)
+            val share = (wanted - knee) / (gain - knee)
+            return knee + (1 - knee) * slope * share / (1 + (slope - 1) * share)
         }
     }
 }

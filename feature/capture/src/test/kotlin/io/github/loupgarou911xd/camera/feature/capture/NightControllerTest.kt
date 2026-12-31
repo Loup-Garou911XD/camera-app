@@ -208,10 +208,47 @@ class NightControllerTest {
     }
 
     @Test
-    fun `it ends after three seconds even if the shots come slowly`() = runTest {
+    fun `it ends after three seconds of shots even if they come slowly`() = runTest {
         nightPhoto()
-        shots(5, everyMs = 700)
-        assertEquals(4, saver.jobs.single().source.mergedShots)
+        shots(7, everyMs = 700)
+        assertEquals(5, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `time for getting ready does not cost shots`() = runTest {
+        nightPhoto()
+        advanceTimeBy(1_600)
+        val planned = NightPlanner.plan(dark, isStill = false, lens)!!.shots
+        shots(planned, everyMs = 180)
+        assertEquals(planned, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `it does not wait forever for the first shot`() = runTest {
+        nightPhoto()
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals("An ordinary photo is tried", 1, engine.captures)
+    }
+
+    @Test
+    fun `the photo waits if the moon restarts the camera at the end of the timer`() = runTest {
+        settings.settings.value = AppSettings(timerSeconds = 3)
+        val viewModel = started()
+        see(bright)
+        viewModel.onShutter()
+        advanceTimeBy(1_500)
+        val slow = CompletableDeferred<Unit>().also { engine.opening = it }
+        see(dark)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertNull("Nothing failed", viewModel.state.value.message)
+        slow.complete(Unit)
+        runCurrent()
+        assertTrue(viewModel.state.value.night.isRunning)
+        val planned = NightPlanner.plan(dark, isStill = false, lens)!!.shots
+        shots(planned)
+        assertEquals(planned, saver.jobs.single().source.mergedShots)
     }
 
     @Test

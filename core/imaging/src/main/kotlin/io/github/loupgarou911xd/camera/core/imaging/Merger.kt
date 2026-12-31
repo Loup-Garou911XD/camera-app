@@ -24,7 +24,11 @@ class MergedPicture(
  * whole, and counts only if what differs from the base can be explained by noise. So whatever moved in the
  * scene comes from the base alone and leaves no second outline.
  */
-class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
+class Merger(
+    private val base: YuvPicture,
+    private val pyramid: Pyramid,
+    private val copy: (ShortArray) -> ShortArray = ShortArray::copyOf,
+) {
     private val width = base.width
     private val height = base.height
     private val half = base.width / 2
@@ -348,15 +352,21 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
             val cx = minOf(i % columns * CELLS + CELLS / 2, half - 1)
             (((weight[cy * half + cx].toInt() and 0xFF) + WEIGHT / 2) / WEIGHT).toByte()
         }
-        if (shots < FEWEST_TO_SMOOTH || support.none { it * 2 < shots }) return MergedPicture(width, height, y, u, v, support)
-        return MergedPicture(
-            width,
-            height,
-            smoothed(y, width, height, shrink = 2, tolerance = 2f),
-            smoothed(u, half, halfHeight, shrink = 1, tolerance = 3f),
-            smoothed(v, half, halfHeight, shrink = 1, tolerance = 3f),
-            support,
-        )
+        val plain = MergedPicture(width, height, y, u, v, support)
+        if (shots < FEWEST_TO_SMOOTH || support.none { it * 2 < shots }) return plain
+        return try {
+            MergedPicture(
+                width,
+                height,
+                smoothed(y, width, height, shrink = 2, tolerance = 2f),
+                smoothed(u, half, halfHeight, shrink = 1, tolerance = 3f),
+                smoothed(v, half, halfHeight, shrink = 1, tolerance = 3f),
+                support,
+            )
+        } catch (_: OutOfMemoryError) {
+            // A little more noise is better than no photo.
+            plain
+        }
     }
 
     private fun averaged(sum: Short, weight: Int) = (((sum.toInt() and 0xFFFF) * 256 + weight / 2) / weight).toShort()
@@ -366,7 +376,7 @@ class Merger(private val base: YuvPicture, private val pyramid: Pyramid) {
      * than noise are mixed, which leaves edges alone.
      */
     private suspend fun smoothed(from: ShortArray, width: Int, height: Int, shrink: Int, tolerance: Float): ShortArray {
-        val into = from.copyOf()
+        val into = copy(from)
         val enough = shots * WEIGHT / 2
         inRows(height) { part ->
             for (row in part) for (column in 0 until width) {

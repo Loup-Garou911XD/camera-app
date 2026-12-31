@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.camera
 
+import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
@@ -78,6 +79,22 @@ object ExposureSteps {
     private fun within(values: List<Long>, min: Long, max: Long) =
         (values.filter { it in min..max } + min + max).distinct().sorted()
 }
+
+/** Some cameras brighten the picture after the sensor as well. [boost] is in percent. */
+internal fun effectiveIso(iso: Int?, boost: Int?) = iso?.let { (it.toLong() * (boost ?: 100) / 100).toInt() }
+
+/**
+ * Whether the lens rests at the [wanted] distance. [asked] is the distance the preview was told, which counts only
+ * without automatic focus. Then the first frames may come before the lens starts to move, whatever is [reported].
+ */
+internal fun hasLensArrived(wanted: Float?, asked: Float?, isAutomatic: Boolean, reported: Float?, isMoving: Boolean): Boolean {
+    if (isMoving) return false
+    if (!isAutomatic) return asked == wanted
+    return wanted != null && reported != null && abs(reported - wanted) <= SAME_DISTANCE
+}
+
+/** In dioptres. Even with a wide aperture nobody sees the difference. */
+private const val SAME_DISTANCE = 0.1f
 
 /** What the camera is using at the moment. A value is null if the camera does not report it. */
 data class CameraReadings(val iso: Int?, val shutterNs: Long?, val focusDioptres: Float?)

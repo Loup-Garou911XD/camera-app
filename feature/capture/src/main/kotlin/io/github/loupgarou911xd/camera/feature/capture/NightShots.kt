@@ -80,9 +80,10 @@ class MergedShots : ShotMerge {
         override fun picture(gain: Float, mostGain: Float) = PhotoSource.Made(
             make = {
                 withContext(Dispatchers.Default) {
+                    // The last step needs memory of its own.
+                    spare = null
                     val merged = (merger ?: start()).finish()
                     merger = null
-                    spare = null
                     val curve = ToneCurve.gamma(USUAL_GAMMA)
                     val brightness = Brightness(merged, curve, suitableGain(merged, curve, gain, mostGain))
                     object : PhotoSource.Rows {

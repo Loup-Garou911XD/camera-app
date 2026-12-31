@@ -45,6 +45,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     /** When set, photos are not ready until this completes. */
     var exposure: CompletableDeferred<Unit>? = null
 
+    /** When set, the camera is not open until this completes. */
+    var opening: CompletableDeferred<Unit>? = null
+
     /** Like a camera that cannot deliver live frames next to its other outputs. */
     var refusesLiveFrames = false
 
@@ -75,7 +78,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         sessions++
         this.config = config
         state.value = EngineState.Opening
-        yield()
+        opening?.await() ?: yield()
         val failure = nextFailure
         nextFailure = null
         if (failure != null) recentErrors += failure.name

@@ -8,6 +8,7 @@ import android.hardware.camera2.CaptureResult
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -23,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
@@ -144,6 +146,20 @@ class ContinuousCaptureTest {
 
         open()
         assertEquals(false, engine.uncompressed.value)
+    }
+
+    /** Automatic focus has already brought the lens there, so nothing has to be waited for. */
+    @Test
+    fun shotsAtTheDistanceOfThePreviewStartAtOnce() = runBlocking {
+        openForMerging()
+        val distance = withTimeout(5_000) { engine.readings.filterNotNull().first() }.focusDioptres
+        assumeTrue(distance != null)
+        delay(500)
+        val manual = ManualControls(ManualExposure(400, 40_000_000), focusDioptres = distance, WhiteBalance.Locked)
+        val start = SystemClock.elapsedRealtime()
+        engine.captureContinuously(StillRequest(0, manual, plain = true)).first().close()
+        val took = SystemClock.elapsedRealtime() - start
+        assertTrue("The first shot took $took ms", took < 1_300)
     }
 
     /** With a curve of our own, the OnePlus 10R gives almost black pictures. */

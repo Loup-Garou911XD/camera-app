@@ -153,4 +153,21 @@ class MergerTest {
         for (y in 0 until 480 step 7) for (x in 0 until 640 step 5) assertEquals(base.luma(x, y), merged.luma(x, y), 0.01)
         assertEquals(1, merged.support.max().toInt())
     }
+
+    @Test
+    fun `without memory for smoothing the merged picture is kept as it is`() {
+        val shots = List(6) { scenes.shot(seed = 80L + it, disc = disc(it)) }
+        fun merged(copy: (ShortArray) -> ShortArray) = runBlocking {
+            val merger = Merger(shots[0], Pyramid.of(shots[0]), copy)
+            for (shot in shots.drop(1)) merger.add(shot, Pyramid.of(shot))
+            merger.finish()
+        }
+        // Where something moved, few shots count, so there is something to smooth.
+        var copies = 0
+        val whole = merged { copies++; it.copyOf() }
+        val lacking = merged { throw OutOfMemoryError("test") }
+        assertTrue(copies > 0)
+        assertEquals(whole.width to whole.height, lacking.width to lacking.height)
+        assertTrue(whole.support.contentEquals(lacking.support))
+    }
 }

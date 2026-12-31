@@ -117,4 +117,24 @@ class BrightnessTest {
         val withLamp = merged(List(640) { if (it < 13) 250f else 4f })
         assertEquals(12f, suitableGain(withLamp, curve, least = 2f, most = 12f), 0.01f)
     }
+
+    @Test
+    fun `lamps keep their shape even when a dark picture is brightened a lot`() {
+        for (gain in listOf(12f, 28f)) {
+            val grey = row(merged(List(256) { it.toFloat() }), gain).map { it.first }
+            assertTrue("$gain: ${grey[0]}", grey[0] <= 2)
+            assertTrue("$gain: ${grey[250]}", grey[250] <= 255)
+            grey.zipWithNext { a, b -> assertTrue("$gain: $a then $b", b >= a) }
+            assertTrue("$gain: a glow of 60 became ${grey[60]}", grey[60] <= 200)
+            assertTrue("$gain: 120 became ${grey[120]} and 250 ${grey[250]}", grey[250] - grey[120] >= 14)
+            // The dark parts still get what was asked for.
+            assertEquals("$gain", light(10) * gain, light(grey[10]), light(10) * gain * 0.2)
+        }
+    }
+
+    @Test
+    fun `more gain never makes anything darker`() {
+        val rows = listOf(1f, 2f, 4f, 5f, 8f, 12f, 20f, 28f).map { gain -> row(merged(List(256) { it.toFloat() }), gain).map { it.first } }
+        rows.zipWithNext { less, more -> for (i in less.indices) assertTrue("$i: ${less[i]} then ${more[i]}", more[i] >= less[i] - 1) }
+    }
 }

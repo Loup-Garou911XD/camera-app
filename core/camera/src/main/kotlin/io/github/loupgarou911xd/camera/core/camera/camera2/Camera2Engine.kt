@@ -59,7 +59,9 @@ import io.github.loupgarou911xd.camera.core.camera.StreamPlan
 import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalanceMath
+import io.github.loupgarou911xd.camera.core.camera.effectiveIso
 import io.github.loupgarou911xd.camera.core.camera.focusToSensor
+import io.github.loupgarou911xd.camera.core.camera.hasLensArrived
 import io.github.loupgarou911xd.camera.core.camera.limitedTo
 import io.github.loupgarou911xd.camera.core.camera.meteringArea
 import io.github.loupgarou911xd.camera.core.camera.outputRotation
@@ -427,10 +429,13 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         }
     }
 
-    /** The first frames for a new distance may come before the lens starts to move. */
-    private fun isLensAtRest(result: TotalCaptureResult, manual: ManualControls) =
-        result.request[CaptureRequest.LENS_FOCUS_DISTANCE] == manual.focusDioptres &&
-            result[CaptureResult.LENS_STATE] != CaptureResult.LENS_STATE_MOVING
+    private fun isLensAtRest(result: TotalCaptureResult, manual: ManualControls) = hasLensArrived(
+        wanted = manual.focusDioptres,
+        asked = result.request[CaptureRequest.LENS_FOCUS_DISTANCE],
+        isAutomatic = result.request[CaptureRequest.CONTROL_AF_MODE] != CaptureRequest.CONTROL_AF_MODE_OFF,
+        reported = result[CaptureResult.LENS_FOCUS_DISTANCE],
+        isMoving = result[CaptureResult.LENS_STATE] == CaptureResult.LENS_STATE_MOVING,
+    )
 
     /** Scanning and video stay automatic. */
     private fun manualFor(current: ActiveSession, wanted: ManualControls) =
@@ -784,7 +789,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         if (now < nextReadingAt) return
         nextReadingAt = now + READING_INTERVAL_MS
         _readings.value = CameraReadings(
-            result[CaptureResult.SENSOR_SENSITIVITY],
+            effectiveIso(result[CaptureResult.SENSOR_SENSITIVITY], result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]),
             result[CaptureResult.SENSOR_EXPOSURE_TIME],
             result[CaptureResult.LENS_FOCUS_DISTANCE],
         )

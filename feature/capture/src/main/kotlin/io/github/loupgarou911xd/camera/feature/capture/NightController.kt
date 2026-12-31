@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class NightState(
     /** Whether this camera can do it in this mode. */
@@ -150,6 +151,7 @@ class NightController internal constructor(
         val ending = CompletableDeferred<Unit>().also { ending = it }
         val stack = merge.begin()
         val adding = Mutex()
+        val firstShot = CompletableDeferred<Unit>()
         var description: PhotoJob? = null
         var exposureNs = 0L
         var lacksMemory = false
@@ -165,7 +167,8 @@ class NightController internal constructor(
 
         coroutineScope {
             launch {
-                delay(limit)
+                // Getting ready takes time too, but nothing is seen while it does.
+                if (withTimeoutOrNull(limit + PREPARING) { firstShot.await() } != null) delay(limit)
                 ending.complete(Unit)
             }
             launch {
@@ -175,6 +178,7 @@ class NightController internal constructor(
             launch {
                 try {
                     context.engine.captureContinuously(request).collect { frame ->
+                        firstShot.complete(Unit)
                         withContext(NonCancellable) { adding.withLock { add(frame) } }
                         if (stack.shots < plan.shots) return@collect
                         ending.complete(Unit)
@@ -218,6 +222,7 @@ class NightController internal constructor(
         const val STEADY_MS = 1_000L
         val HELD_LIMIT = 3.seconds
         val STILL_LIMIT = 10.seconds
+        val PREPARING = 2.seconds
         val SILENCE = 200.milliseconds
 
         /** Radians per second. Nobody holds a phone still while it turns this fast. */
