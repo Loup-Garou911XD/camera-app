@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -142,6 +143,23 @@ class ImageEncoderTest {
             val png = ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
             assertCorners(source.javaClass.simpleName, turned.getValue(90), png.toByteArray())
         }
+    }
+
+    @Test
+    fun aJpegIsKeptUnturnedWhenThereIsNoMemoryToLevelIt() = runBlocking {
+        val source = jpegSource()
+        val short = AndroidImageEncoder(context) { throw OutOfMemoryError("test") }
+        val job = PhotoJob(
+            source, rotation = 90, mirrored = false, metadata = null, StillFormat.JPEG,
+            quality = 95, privacy = PrivacyLevel.PRIVATE, folderUri = null, tilt = 5f,
+        )
+        val saved = short.encode(job)
+        assertTrue(saved.leftTilted)
+        assertCorners("kept", turned.getValue(90), saved.bytes)
+        assertNull(ExifInterface(saved.bytes.inputStream()).getAttribute(ExifInterface.TAG_MODEL))
+        // Without the camera's own JPEG there is nothing to fall back to.
+        assertThrows(OutOfMemoryError::class.java) { runBlocking { short.encode(job.copy(format = StillFormat.PNG)) } }
+        Unit
     }
 
     @Test

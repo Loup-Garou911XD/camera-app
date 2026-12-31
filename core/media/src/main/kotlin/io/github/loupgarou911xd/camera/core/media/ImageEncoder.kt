@@ -41,7 +41,11 @@ internal fun exifOrientation(rotation: Int, mirrored: Boolean): Int = when (rota
     else -> if (mirrored) ExifInterface.ORIENTATION_FLIP_HORIZONTAL else ExifInterface.ORIENTATION_NORMAL
 }
 
-class AndroidImageEncoder(private val context: Context) : ImageEncoder {
+/** [beforeDecoding] lets tests act out a phone without enough memory. */
+class AndroidImageEncoder(
+    private val context: Context,
+    private val beforeDecoding: () -> Unit = {},
+) : ImageEncoder {
     val supportsHeic: Boolean by lazy {
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
             codec.isEncoder && codec.supportedTypes.any { it.lowercase(Locale.ROOT) in HEIC_ENCODERS }
@@ -51,23 +55,34 @@ class AndroidImageEncoder(private val context: Context) : ImageEncoder {
     override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
         withContext(Dispatchers.Default) { upright(source, rotation, mirrored) }
 
-    private fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
-        if (source is PhotoSource.Picture) source.bitmap else turn(toBitmap(source), rotation, mirrored)
+    private fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap {
+        if (source is PhotoSource.Picture) return source.bitmap
+        beforeDecoding()
+        return turn(toBitmap(source), rotation, mirrored)
+    }
 
     override suspend fun encode(job: PhotoJob): EncodedPhoto = withContext(Dispatchers.Default) {
         val source = requireNotNull(job.source) { "There is no photo to encode" }
         if (source is PhotoSource.Jpeg && job.format == StillFormat.JPEG && job.tilt == null) {
-            // The camera's own JPEG is kept as it is; only its metadata changes.
-            val orientation = exifOrientation(job.rotation, job.mirrored)
-            val cleaned = when (job.privacy) {
-                PrivacyLevel.PRIVATE -> JpegSanitizer.sanitize(source.bytes, orientation)
-                PrivacyLevel.STANDARD -> withDetails(source.bytes, job.metadata, orientation)
-            }
-            EncodedPhoto(cleaned)
+            EncodedPhoto(keepJpeg(source, job))
         } else {
-            val picture = upright(source, job.rotation, job.mirrored)
+            val picture = try {
+                upright(source, job.rotation, job.mirrored)
+            } catch (e: OutOfMemoryError) {
+                if (source !is PhotoSource.Jpeg || job.format != StillFormat.JPEG) throw e
+                return@withContext EncodedPhoto(keepJpeg(source, job), leftTilted = true)
+            }
             val level = if (job.tilt == null || source is PhotoSource.Picture) picture else straighten(picture, job.tilt)
             EncodedPhoto(compress(level ?: picture, job), leftTilted = level == null)
+        }
+    }
+
+    /** The camera's own JPEG stays as it is; only its metadata changes. */
+    private fun keepJpeg(source: PhotoSource.Jpeg, job: PhotoJob): ByteArray {
+        val orientation = exifOrientation(job.rotation, job.mirrored)
+        return when (job.privacy) {
+            PrivacyLevel.PRIVATE -> JpegSanitizer.sanitize(source.bytes, orientation)
+            PrivacyLevel.STANDARD -> withDetails(source.bytes, job.metadata, orientation)
         }
     }
 
