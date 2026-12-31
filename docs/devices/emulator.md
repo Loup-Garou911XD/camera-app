@@ -19,7 +19,8 @@ So manual exposure, long exposures, RAW and all outputs together can be tested h
 - That focus distance, white balance and exposure change the picture as expected.
 - Exposures longer than 10 s, and the gaps between them.
 - That a phone maker's camera accepts all outputs together, and how it refuses them.
-- Colour and noise details in DNG files from a real sensor.
+- Colour and noise details in DNG files from a real sensor, and noise in night photos: the emulated pictures have none.
+- Custom brightness curves. The emulator ignores them but reports that it used them.
 - Peaking on real scenes, battery use and heat during star trails, and the headset button.
 
 ## Feeding the cameras other pictures
@@ -42,6 +43,22 @@ scripts/emulator-scene.py turn 0 0 -8; scripts/emulator-scene.py gravity 8; slee
 ```
 
 For Pro features, give pictures to the code directly. `StarTrailsPictureTest` stacks shots of a drawn, turning sky this way.
+
+## Darkness
+
+The emulated scene is always bright, but short exposures make it dark. `RecordShotsTest` takes the shots of a night photo that way, and `RealShotsTest` merges them on the computer:
+
+```sh
+T=io.github.loupgarou911xd.camera.feature.capture
+./gradlew :feature:capture:assembleDebugAndroidTest
+adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
+adb shell pm grant $T.test android.permission.CAMERA
+adb shell am instrument -w -e class $T.RecordShotsTest -e nightShots dark -e iso 100 -e shutterUs 60 $T.test/androidx.test.runner.AndroidJUnitRunner
+adb pull /sdcard/Android/data/$T.test/files/night/dark /tmp/
+NIGHT_SHOTS=/tmp/dark ./gradlew :core:imaging:testDebugUnitTest --rerun --tests '*RealShotsTest'
+```
+
+`about.txt` holds the brightening, which can be changed before merging. The scene shakes a little between shots, which shows whether merging leaves traces. `CompareSettingsTest` with `-e compareSettings true` logs how bright pictures get with each way of asking for plain shots.
 
 ## Faking the state of the phone
 
