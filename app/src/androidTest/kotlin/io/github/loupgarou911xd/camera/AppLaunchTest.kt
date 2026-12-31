@@ -24,18 +24,21 @@ class AppLaunchTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             val deadline = System.currentTimeMillis() + 10_000
             var screen = screenshot()
-            while (shareOfPicture(screen) < 0.75f && System.currentTimeMillis() < deadline) {
+            while (!showsPicture(screen) && System.currentTimeMillis() < deadline) {
                 Thread.sleep(250)
                 screen = screenshot()
             }
-            save(screen, "preview.png")
-            assertTrue("The preview area is blank", shareOfPicture(screen) >= 0.75f)
+            screen?.let { save(it, "preview.png") }
+            assertTrue("The preview area is blank", showsPicture(screen))
         }
     }
 
-    private fun screenshot(): Bitmap =
+    /** Null if Android could not take one, which happens on a busy emulator. */
+    private fun screenshot(): Bitmap? =
         InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
-            .copy(Bitmap.Config.ARGB_8888, false)
+            ?.copy(Bitmap.Config.ARGB_8888, false)
+
+    private fun showsPicture(screen: Bitmap?) = screen != null && shareOfPicture(screen) >= 0.75f
 
     /** Without a preview the centre is black, apart from any error text and button. */
     private fun shareOfPicture(screen: Bitmap): Float {
