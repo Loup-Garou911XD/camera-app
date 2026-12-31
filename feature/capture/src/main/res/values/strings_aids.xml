@@ -1,3 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="aids_label">Live aids: %1$s</string>
+    <string name="aids_off">off</string>
+    <string name="aids_not_available">not available</string>
+    <string name="aids_refused">With the current photo format and RAW choice, this camera cannot show live aids. Another choice may work.</string>
+    <string name="aid_histogram">Histogram</string>
+    <string name="aid_histogram_summary">Shows how dark and bright the picture is</string>
+    <string name="aid_peaking">Focus peaking</string>
+    <string name="aid_peaking_summary">Colours edges that are sharp</string>
+    <string name="aid_zebra">Zebra</string>
+    <string name="aid_zebra_summary">Stripes over areas that are almost white</string>
+    <string name="aid_histogram_picture">Histogram of the picture</string>
 </resources>
