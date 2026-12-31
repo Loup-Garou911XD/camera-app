@@ -11,9 +11,8 @@ import kotlin.math.exp
 import kotlin.math.roundToInt
 
 /**
- * What to do now. [covered] is how many degrees the panorama covers, the width of the photos included. The
- * [direction] is null until the phone has turned far enough to tell. With an [end] the turn is over, and
- * [takesPhoto] may still ask for one last photo.
+ * What to do now. [covered] is how many degrees the photos that were taken cover, their own width included. The
+ * [direction] is null until the phone has turned far enough to tell. With an [end] the turn is over.
  */
 internal data class Advice(
     val takesPhoto: Boolean,
@@ -46,6 +45,9 @@ internal enum class End { COMPLETE, TURNED_BACK, STOOD_STILL, TOO_FAST }
 /**
  * Follows one turn from how the phone is held, starting with the first photo. [viewDegrees] is how wide one photo
  * is in the direction of the turn. Faster than [blurDegreesPerSecond], photos would blur.
+ *
+ * [on] is told where the phone is now and answers when to take a photo. [took] is told where each photo was really
+ * taken. No photo is due while the one before has not arrived.
  */
 internal class TurnGuide(private val viewDegrees: Float, private val blurDegreesPerSecond: Float) {
     private var first: Attitude? = null
@@ -58,9 +60,20 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
     private var turned = 0f
     private var direction: Direction? = null
 
-    /** These two count in the [direction] of the turn. */
+    /** How far the phone has come in the [direction] of the turn. */
     private var furthest = 0f
-    private var photoAt = 0f
+
+    /** Where the last photo was taken and the outermost ones, counted like [turned]. */
+    private var lastAt: Float? = null
+    private var leftmost = 0f
+    private var rightmost = 0f
+
+    /** A photo was asked for and has not arrived. */
+    private var pending = false
+    private var arrived = false
+
+    /** A photo arrived that shares too little with the one before to be joined to it. */
+    private var missed = false
 
     /** Degrees per second to the right, smoothed so that shaking hands hardly count. */
     private var speed = 0f
@@ -70,13 +83,36 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
     private var tooFast = false
     private var tooLow = false
     private var tooHigh = false
+    private var leaning = false
     private var hint: Hint? = null
     private var hintSince = 0L
 
-    private var ended: Advice? = null
+    private var end: End? = null
+
+    private val covered: Float
+        get() = if (lastAt == null) 0f else minOf(MOST_COVERED, viewDegrees + rightmost - leftmost)
+
+    /**
+     * A photo has arrived, taken as [attitude] says at the middle of its exposure. That may be a little before what
+     * [on] saw last.
+     */
+    fun took(attitude: Attitude) {
+        val first = first ?: return
+        pending = false
+        arrived = true
+        val at = turned + turnBetween(first.yaw + turned, attitude.yaw)
+        val last = lastAt
+        if (last != null && abs(at - last) > viewDegrees * (1 - LEAST_SHARED)) {
+            missed = true
+            return
+        }
+        leftmost = if (last == null) at else minOf(leftmost, at)
+        rightmost = if (last == null) at else maxOf(rightmost, at)
+        lastAt = at
+    }
 
     fun on(attitude: Attitude, timeNs: Long): Advice {
-        ended?.let { return it }
+        end?.let { return Advice(false, null, covered, direction, it) }
         val first = first ?: return start(attitude, timeNs)
 
         val step = turnBetween(first.yaw + turned, attitude.yaw)
@@ -91,36 +127,36 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         if (direction == null && abs(turned) >= DECIDED) {
             direction = if (turned > 0) Direction.RIGHT else Direction.LEFT
         }
-        val along = when (direction) {
-            Direction.RIGHT -> turned
-            Direction.LEFT -> -turned
+        val sign = when (direction) {
+            Direction.RIGHT -> 1f
+            Direction.LEFT -> -1f
             null -> 0f
         }
+        val along = sign * turned
         furthest = maxOf(furthest, along)
 
+        // How far the phone is past the last photo, and how much one taken now would make the panorama cover.
+        val past = along - sign * (lastAt ?: 0f)
+        val reached = viewDegrees + along - minOf(sign * leftmost, sign * rightmost)
+        val free = direction != null && !pending
         var takes = false
-        var end: End? = null
-        val due = along - photoAt >= viewDegrees / 3
-        when {
-            furthest - along > viewDegrees / 3 -> end = End.TURNED_BACK
-            due && along - photoAt > viewDegrees * (1 - LEAST_SHARED) -> end = End.TOO_FAST
-            viewDegrees + furthest >= MOST_COVERED -> {
-                end = End.COMPLETE
-                // The last photo reaches the full width, unless one was just taken here.
-                takes = along - photoAt >= MOVED
+        end = when {
+            covered >= MOST_COVERED -> End.COMPLETE
+            missed || free && past > viewDegrees * (1 - LEAST_SHARED) -> End.TOO_FAST
+            furthest - along > viewDegrees / 3 -> End.TURNED_BACK
+            timeNs - movedAt >= STILL_NS -> End.STOOD_STILL
+            else -> {
+                // The last photo may be due early, if it completes the turn.
+                takes = free && (past >= viewDegrees / 3 || reached >= MOST_COVERED && past >= MOVED)
+                null
             }
-            timeNs - movedAt >= STILL_NS -> end = End.STOOD_STILL
-            else -> takes = due
         }
-        if (takes) photoAt = along
-
-        // What was skipped over by turning too fast is not part of the panorama.
-        val covered = minOf(MOST_COVERED, viewDegrees + if (end == End.TOO_FAST) photoAt else furthest)
-        if (end != null) {
-            ended = Advice(false, null, covered, direction, end)
-            return Advice(takes, null, covered, direction, end)
-        }
-        show(wanted(attitude, first), timeNs)
+        // The next place was passed while the camera was still busy with the last photo.
+        val heldBack = arrived && takes && past >= viewDegrees / 3
+        arrived = false
+        if (takes) pending = true
+        if (end != null) return Advice(false, null, covered, direction, end)
+        show(if (heldBack) Hint.SLOWER else wanted(attitude, first), timeNs)
         return Advice(takes, hint, covered, direction, null)
     }
 
@@ -130,7 +166,8 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         time = timeNs
         movedAt = timeNs
         show(Hint.TURN, timeNs)
-        return Advice(true, hint, viewDegrees, null, null)
+        pending = true
+        return Advice(true, hint, 0f, null, null)
     }
 
     private fun wanted(attitude: Attitude, first: Attitude): Hint? {
@@ -138,11 +175,12 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         val up = attitude.pitch - first.pitch
         tooLow = -up > if (tooLow) NEAR_LINE else OFF_LINE
         tooHigh = up > if (tooHigh) NEAR_LINE else OFF_LINE
+        leaning = abs(turnBetween(upright, attitude.roll)) > if (leaning) NEARLY_LEVEL else LEANING
         return when {
             tooFast -> Hint.SLOWER
             tooLow -> Hint.HIGHER
             tooHigh -> Hint.LOWER
-            abs(turnBetween(upright, attitude.roll)) > LEANING -> Hint.LEVEL
+            leaning -> Hint.LEVEL
             direction == null -> Hint.TURN
             else -> null
         }
@@ -175,6 +213,7 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         const val OFF_LINE = 3f
         const val NEAR_LINE = 2f
         const val LEANING = 5f
+        const val NEARLY_LEVEL = 4f
         const val HINT_NS = 1_000_000_000L
     }
 }
@@ -187,17 +226,20 @@ internal object TurnPlanner {
     private const val BLUR_PIXELS = 3f
 
     /**
-     * The exposure the camera uses now, with a shorter shutter where a higher ISO can make up for it. Null if the
-     * camera does not tell its exposure or takes none by hand.
+     * The exposure the camera uses now, with a shorter shutter where a higher ISO can make up for it. The camera may
+     * brighten beyond the lens's own ISO. Photos must be as bright as the preview, so the shutter then gets longer,
+     * and the turn has to be slower. Null if the camera does not tell its exposure or takes none by hand.
      */
     fun exposure(readings: CameraReadings, lens: LensCapabilities): ManualExposure? {
         if (!lens.manualSensor) return null
         val iso = readings.iso ?: return null
         val shutter = readings.shutterNs ?: return null
+        if (iso > lens.isoMax) {
+            return ManualExposure(lens.isoMax, minOf(iso * shutter / lens.isoMax, lens.shutterMaxNs))
+        }
         val raise = (shutter.toDouble() / SHORT_NS).coerceIn(1.0, MOST_RAISE)
         val raised = (iso * raise).toInt().coerceIn(lens.isoMin, lens.isoMax)
-        // The camera may brighten beyond the sensor's own ISO. The shutter still never gets longer.
-        return ManualExposure(raised, minOf(shutter, iso * shutter / raised))
+        return ManualExposure(raised, iso * shutter / raised)
     }
 
     /** The speed in degrees per second at which a picture of [pixelsPerDegree] blurs by 3 pixels. */

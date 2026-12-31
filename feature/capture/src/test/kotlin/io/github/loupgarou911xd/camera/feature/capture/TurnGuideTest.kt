@@ -29,12 +29,17 @@ class TurnGuideTest {
         var pitch: Float = 0f,
         var roll: Float = 0f,
         private val shake: Float = 0f,
+        /** How long a photo takes to arrive, exposed halfway through. Null if the test lets it arrive itself. */
+        private val latency: Double? = 0.0,
     ) {
         private val guide = TurnGuide(view, limit)
         private var now = 5 * second
         var turn = 0f
             private set
         val seen = mutableListOf<Seen>()
+
+        private var askedAt: Double? = null
+        private var shot: Attitude? = null
 
         val time get() = (now - 5 * second) / 1e9
         val last get() = seen.last().advice
@@ -50,7 +55,25 @@ class TurnGuideTest {
             // A hand that trembles around two speeds.
             val wobble = shake * (0.7f * sin(t * 44).toFloat() + 0.3f * sin(t * 17).toFloat())
             val attitude = Attitude.of(startYaw + turn + wobble, pitch + wobble, roll + wobble)
-            seen += Seen(t, turn, guide.on(attitude, now))
+            askedAt?.let { asked ->
+                val after = t - asked + 1e-6
+                if (shot == null && after >= latency!! / 2) shot = attitude
+                if (after >= latency!!) {
+                    guide.took(shot!!)
+                    askedAt = null
+                    shot = null
+                }
+            }
+            val advice = guide.on(attitude, now)
+            seen += Seen(t, turn, advice)
+            if (advice.takesPhoto && latency != null) {
+                if (latency == 0.0) guide.took(attitude) else askedAt = t
+            }
+        }
+
+        /** The photo that was asked for arrives, exposed when the phone had turned [at] degrees. */
+        fun arrive(at: Float = turn) {
+            guide.took(Attitude.of(startYaw + at, pitch, roll))
         }
 
         /** Turns by [degrees], positive to the right, at [speed] degrees per second. */
@@ -91,37 +114,140 @@ class TurnGuideTest {
     @Test
     fun `the first photo is taken at once`() {
         val phone = Phone()
-        assertEquals(Advice(true, Hint.TURN, 50f, null, null), phone.last)
+        assertEquals(Advice(true, Hint.TURN, 0f, null, null), phone.last)
+        phone.hold(0.1)
+        assertEquals(50f, phone.last.covered, 0f)
     }
 
     @Test
-    fun `a photo for each third of the view until 180 degrees are covered`() {
-        for (sign in listOf(1f, -1f)) for (shake in listOf(0f, 0.3f)) {
-            val phone = Phone(shake = shake)
+    fun `a photo for each third of the view until the photos cover 180 degrees`() {
+        for (sign in listOf(1f, -1f)) for (shake in listOf(0f, 0.3f)) for (latency in listOf(0.0, 0.2)) {
+            val phone = Phone(shake = shake, latency = latency)
             phone.turn(150f * sign)
-            val name = "sign $sign, shake $shake"
+            val name = "sign $sign, shake $shake, latency $latency"
             val end = phone.ended!!
             assertEquals(name, End.COMPLETE, end.advice.end)
             assertEquals(name, if (sign > 0) Direction.RIGHT else Direction.LEFT, end.advice.direction)
             assertEquals(name, 180f, end.advice.covered, 0f)
-            assertEquals("$name: ended at", 130f, abs(end.turn), 0.5f)
-            assertTrue("$name: the last photo", end.advice.takesPhoto)
+            assertTrue("$name: no photo with the end", !end.advice.takesPhoto)
             val photos = phone.photos
             assertTrue("$name: ${photos.size} photos", photos.size in 9..13)
             val turns = photos.map { abs(it.turn) }
-            turns.zipWithNext().dropLast(1).forEach { (a, b) -> assertEquals("$name: $turns", 50f / 3, b - a, 0.9f) }
-            assertTrue("$name: $turns", turns.last() - turns[turns.size - 2] in 1f..50f / 3 + 0.9f)
+            // Covered degrees count from where the first photo was exposed.
+            assertEquals("$name: the last photo", 130f + latency.toFloat() / 2 * 10, turns.last(), 0.9f)
+            assertEquals("$name: ends when it has arrived", photos.last().time + maxOf(latency, 0.02), end.time, 0.011)
+            // A photo counts from where it was exposed, a little after it was asked for.
+            val third = 50f / 3 + latency.toFloat() / 2 * 10
+            turns.zipWithNext().dropLast(1).forEach { (a, b) -> assertEquals("$name: $turns", third, b - a, 0.9f) }
+            assertTrue("$name: $turns", turns.last() - turns[turns.size - 2] < third - 1)
             phone.seen.zipWithNext().forEach { (a, b) -> assertTrue(b.advice.covered >= a.advice.covered) }
+            phone.never(Hint.SLOWER)
         }
     }
 
     @Test
-    fun `covered grows with the turn`() {
-        val phone = Phone()
-        phone.turn(40f)
-        assertEquals(90f, phone.last.covered, 0.1f)
+    fun `covered counts the photos that were taken`() {
+        val phone = Phone(latency = null)
+        phone.turn(10f)
+        assertEquals(0f, phone.last.covered, 0f)
+        phone.arrive(at = 0f)
+        phone.turn(10f)
+        assertEquals("The second photo is not there yet", 50f, phone.last.covered, 0f)
+        phone.arrive(at = 17f)
         phone.turn(-10f)
-        assertEquals("Turning back covers nothing less", 90f, phone.last.covered, 0.1f)
+        assertEquals(67f, phone.last.covered, 0.01f)
+    }
+
+    @Test
+    fun `no further photo is due until the last one has arrived`() {
+        val phone = Phone(latency = null)
+        phone.arrive()
+        phone.turn(30f)
+        assertEquals(2, phone.photos.size)
+        // The next place counts from where the photo was really exposed.
+        phone.arrive(at = 20f)
+        phone.turn(6f)
+        assertEquals(2, phone.photos.size)
+        phone.turn(2f)
+        assertEquals(3, phone.photos.size)
+        assertEquals(20f + 50f / 3, phone.photos.last().turn, 0.25f)
+        phone.never(Hint.SLOWER)
+    }
+
+    @Test
+    fun `a photo held back by the last one is due at once and says slower`() {
+        for (sign in listOf(1f, -1f)) {
+            val phone = Phone(latency = null)
+            phone.arrive()
+            phone.turn(40f * sign)
+            phone.never(Hint.SLOWER)
+            phone.arrive(at = 18f * sign)
+            phone.hold(0.02)
+            assertTrue(phone.last.takesPhoto)
+            assertEquals(Hint.SLOWER, phone.last.hint)
+            phone.hold(1.5)
+            val (shown, gone) = phone.shown(Hint.SLOWER)
+            assertEquals(shown + 1, gone!!, 0.03)
+            assertNull(phone.ended)
+        }
+    }
+
+    @Test
+    fun `too fast if the view has left the pending photo behind`() {
+        for (sign in listOf(1f, -1f)) {
+            val phone = Phone(latency = null)
+            phone.arrive()
+            phone.turn(60f * sign)
+            assertNull("Where the photo was exposed is not known yet", phone.ended)
+            phone.arrive(at = 18f * sign)
+            phone.hold(0.02)
+            assertEquals(End.TOO_FAST, phone.last.end)
+            assertTrue(!phone.last.takesPhoto)
+            assertEquals("Both photos count", 68f, phone.last.covered, 0.01f)
+        }
+    }
+
+    @Test
+    fun `a photo that arrives too far from the one before does not count`() {
+        val phone = Phone(latency = null)
+        phone.arrive()
+        phone.turn(45f)
+        phone.arrive(at = 39f)
+        phone.hold(0.02)
+        assertEquals(End.TOO_FAST, phone.last.end)
+        assertEquals(50f, phone.last.covered, 0f)
+    }
+
+    @Test
+    fun `complete only when the photo that reaches 180 degrees has arrived`() {
+        val phone = Phone(latency = null)
+        phone.arrive()
+        repeat(7) {
+            phone.turn(17f)
+            phone.arrive()
+        }
+        phone.turn(20f)
+        assertEquals("Due before a third, as it completes the turn", 130f, phone.photos.last().turn, 0.25f)
+        assertNull(phone.ended)
+        assertEquals(169f, phone.last.covered, 0.01f)
+        phone.arrive(at = 131f)
+        phone.hold(0.02)
+        assertEquals(End.COMPLETE, phone.last.end)
+        assertEquals(180f, phone.last.covered, 0f)
+    }
+
+    @Test
+    fun `a photo that arrives after the end still counts`() {
+        val phone = Phone(latency = null)
+        phone.arrive()
+        phone.turn(20f)
+        phone.turn(-20f)
+        assertEquals(End.TURNED_BACK, phone.last.end)
+        assertEquals(50f, phone.last.covered, 0f)
+        phone.arrive(at = 17f)
+        phone.hold(0.02)
+        assertEquals(End.TURNED_BACK, phone.last.end)
+        assertEquals(67f, phone.last.covered, 0.01f)
     }
 
     @Test
@@ -292,7 +418,7 @@ class TurnGuideTest {
     }
 
     @Test
-    fun `level beyond 5 degrees of roll, upright and sideways`() {
+    fun `level beyond 5 degrees of roll until below 4, upright and sideways`() {
         for ((first, quarter) in listOf(2f to 0f, -87f to -90f, 93f to 90f, 178f to 180f)) {
             for (sign in listOf(1f, -1f)) {
                 val phone = Phone(roll = first)
@@ -304,9 +430,13 @@ class TurnGuideTest {
                 val tipped = phone.time
                 phone.hold(1.5)
                 assertEquals("$first", tipped, phone.shown(Hint.LEVEL).first, 0.03)
-                phone.roll = quarter
-                phone.hold(0.1)
-                assertNull("$first", phone.last.hint)
+                phone.roll = quarter + 4.2f * sign
+                phone.hold(0.5)
+                assertNull("$first", phone.shown(Hint.LEVEL).second)
+                phone.roll = quarter + 3.8f * sign
+                val back = phone.time
+                phone.hold(0.5)
+                assertEquals("$first", back, phone.shown(Hint.LEVEL).second!!, 0.03)
             }
         }
     }
@@ -361,7 +491,13 @@ class TurnGuideTest {
         assertEquals(ManualExposure(400, second / 40), exposure(100, second / 10))
         assertEquals(ManualExposure(3_200, second / 100), exposure(1_600, second / 50))
         assertEquals(ManualExposure(3_200, second / 50), exposure(3_200, second / 50))
-        assertEquals("Boosted by the camera", ManualExposure(3_200, second / 15), exposure(6_400, second / 15))
+    }
+
+    @Test
+    fun `beyond the lens's own iso the shutter gets longer instead`() {
+        assertEquals(ManualExposure(3_200, second / 25), exposure(6_400, second / 50))
+        assertEquals(ManualExposure(3_200, second / 500), exposure(6_400, second / 1_000))
+        assertEquals("As far as the lens can", ManualExposure(3_200, second), exposure(12_800, second / 2))
     }
 
     @Test
