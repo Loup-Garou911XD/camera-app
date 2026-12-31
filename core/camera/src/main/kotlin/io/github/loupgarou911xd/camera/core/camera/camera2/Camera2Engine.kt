@@ -627,6 +627,10 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             fail(e.reason ?: FailureReason.DEVICE_ERROR)
         } catch (e: CameraAccessException) {
             fail(reasonFor(e))
+        } catch (e: IllegalArgumentException) {
+            // Android does not know the camera, because its camera process has just died. It tells when it is back.
+            Log.w(TAG, "The camera is gone", e)
+            fail(FailureReason.DISCONNECTED)
         }
     }
 

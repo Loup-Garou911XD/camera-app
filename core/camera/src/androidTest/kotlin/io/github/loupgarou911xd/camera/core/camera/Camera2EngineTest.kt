@@ -381,6 +381,21 @@ class Camera2EngineTest {
         withTimeout(5_000) { engine.state.first { it == EngineState.Previewing } }
     }
 
+    /** When Android's camera process dies, the camera is unknown for a moment. */
+    @Test
+    fun aCameraThatIsGoneStartsOnceItIsBack() = runBlocking<Unit> {
+        val lens = lenses().first()
+        engine.beforeStep = { step ->
+            if (step == Camera2Engine.Step.OPEN_DEVICE) throw IllegalArgumentException("Unknown device")
+        }
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        assertEquals(EngineState.Failed(FailureReason.DISCONNECTED), engine.state.value)
+
+        engine.beforeStep = {}
+        engine.cameraIsFree(lens.id.cameraId)
+        withTimeout(5_000) { engine.state.first { it == EngineState.Previewing } }
+    }
+
     @Test
     fun zoomReachesThePhoto() = runBlocking {
         val lens = lenses().first()
