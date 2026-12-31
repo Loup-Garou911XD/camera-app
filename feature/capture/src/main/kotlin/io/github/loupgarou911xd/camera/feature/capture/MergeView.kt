@@ -25,27 +25,27 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
-import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 
 /** Chooses when night photos are taken. Lit while the next photo will be one. */
 @Composable
-internal fun NightButton(state: CaptureUiState, actions: NightActions) {
-    if (!state.night.isOffered) return
+internal fun MergeButton(state: CaptureUiState, actions: MergeActions) {
+    if (!state.merge.isOffered) return
     ChoiceMenu(
-        icon = if (state.night.isActive) R.drawable.ic_moon else R.drawable.ic_moon_outline,
-        label = if (state.night.isActive) R.string.night_label_active else R.string.night_label,
-        options = NightChoice.entries,
-        selected = state.settings.night,
+        icon = if (state.merge.isActive) R.drawable.ic_moon else R.drawable.ic_moon_outline,
+        label = if (state.merge.isActive) R.string.night_label_active else R.string.night_label,
+        options = MergeChoice.entries,
+        selected = state.settings.merge,
         name = { stringResource(nightName(it)) },
-        onSelect = actions::onNight,
+        onSelect = actions::onMerge,
         enabled = !state.isOccupied,
-        isLit = state.night.isActive,
+        isLit = state.merge.isActive,
     )
 }
 
 /** Shown while the shots are taken. */
 @Composable
-internal fun NightProgress(progress: Float, modifier: Modifier = Modifier) {
+internal fun MergeProgress(progress: Float, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier.background(Color.Black.copy(alpha = 0.5f), MaterialTheme.shapes.large).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -63,8 +63,8 @@ internal fun NightProgress(progress: Float, modifier: Modifier = Modifier) {
 
 /** Listens to how calmly the phone is held while a night photo may come. */
 @Composable
-internal fun NightEffects(state: CaptureUiState, actions: NightActions) {
-    if (!state.night.isActive) return
+internal fun MergeEffects(state: CaptureUiState, actions: MergeActions) {
+    if (!state.merge.isActive) return
     val context = LocalContext.current
     LifecycleStartEffect(context, actions) {
         val sensors = context.getSystemService(SensorManager::class.java)
@@ -83,8 +83,8 @@ internal fun NightEffects(state: CaptureUiState, actions: NightActions) {
 }
 
 @StringRes
-private fun nightName(choice: NightChoice) = when (choice) {
-    NightChoice.AUTO -> R.string.night_auto
-    NightChoice.ON -> R.string.night_on
-    NightChoice.OFF -> R.string.off
+private fun nightName(choice: MergeChoice) = when (choice) {
+    MergeChoice.AUTO -> R.string.night_auto
+    MergeChoice.NIGHT -> R.string.night_on
+    MergeChoice.OFF -> R.string.off
 }

@@ -5,7 +5,7 @@ import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.LensId
-import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -55,7 +55,7 @@ internal class ContrastWatch(private val context: ShotContext, private val time:
     init {
         context.scope.launch {
             combine(context.cameras, context.settings.settings) { camera, settings ->
-                val applies = settings.night == NightChoice.AUTO && camera.canMerge && !camera.hasOwnLight
+                val applies = settings.merge == MergeChoice.AUTO && camera.canMerge && !camera.hasOwnLight
                 camera.lens?.takeIf { applies }?.let { Watched(it.id, camera.isOpen) }
             }.distinctUntilChanged().collectLatest { follow(it) }
         }

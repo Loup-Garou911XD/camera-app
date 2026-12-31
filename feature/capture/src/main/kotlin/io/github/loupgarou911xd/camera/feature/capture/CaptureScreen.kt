@@ -50,7 +50,7 @@ fun CaptureScreen(
     LaunchedEffect(whenUnlocked == null) { viewModel.setLocked(whenUnlocked != null) }
     AidsEffects(state, viewModel.aids)
     SeriesEffects(state, viewModel.series)
-    NightEffects(state, viewModel.night)
+    MergeEffects(state, viewModel.merge)
     if (state.mode == CaptureMode.VIDEO) MicrophoneRequest()
 
     fun openInViewer(uri: String) {

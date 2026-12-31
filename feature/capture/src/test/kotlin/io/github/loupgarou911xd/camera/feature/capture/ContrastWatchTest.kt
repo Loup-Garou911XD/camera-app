@@ -7,7 +7,7 @@ import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.SessionConfig
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
-import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.nio.ByteBuffer
 import kotlin.time.Duration.Companion.milliseconds
@@ -98,8 +98,8 @@ class ContrastWatchTest {
     fun `it looks only while Auto could choose HDR`() = runTest {
         val watch = watch()
         assertNotNull(engine.analyzer)
-        for (choice in listOf(NightChoice.ON, NightChoice.OFF)) {
-            settings.settings.value = AppSettings(night = choice)
+        for (choice in listOf(MergeChoice.NIGHT, MergeChoice.OFF)) {
+            settings.settings.value = AppSettings(merge = choice)
             runCurrent()
             assertNull("$choice", engine.analyzer)
         }

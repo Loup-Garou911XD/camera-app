@@ -149,8 +149,8 @@ class NightModeTest {
     }
 
     private suspend fun ready(forMerging: Boolean) = until("Ready, for merging: $forMerging") {
-        state.shutterEnabled && !state.night.isRunning && real.state.value == EngineState.Previewing &&
-            real.uncompressed.value == forMerging && state.night.isActive == forMerging
+        state.shutterEnabled && !state.merge.isRunning && real.state.value == EngineState.Previewing &&
+            real.uncompressed.value == forMerging && state.merge.isActive == forMerging
     }
 
     private suspend fun press() = withContext(Dispatchers.Main) { viewModel!!.onShutter() }
@@ -163,12 +163,12 @@ class NightModeTest {
 
     @Test
     fun theMoonFollowsTheLightAndThePhotoIsMerged() = runBlocking {
-        assertFalse(state.night.isActive)
+        assertFalse(state.merge.isActive)
         light.value = DARK
         ready(forMerging = true)
         press()
-        until("The series") { state.night.isRunning }
-        until("Its end") { !state.night.isRunning }
+        until("The series") { state.merge.isRunning }
+        until("Its end") { !state.merge.isRunning }
         val end = SystemClock.elapsedRealtime()
         until("The photo", 30_000) { photos().size == 1 }
         Log.i("NightMode", "${merged.get()} shots, saved ${SystemClock.elapsedRealtime() - end} ms after the last")
@@ -185,8 +185,8 @@ class NightModeTest {
         repeat(2) { taken ->
             ready(forMerging = true)
             press()
-            until("Series $taken") { state.night.isRunning }
-            until("Its end") { !state.night.isRunning }
+            until("Series $taken") { state.merge.isRunning }
+            until("Its end") { !state.merge.isRunning }
         }
         until("Both photos", 60_000) { photos().size == 2 }
         assertNull(state.message)

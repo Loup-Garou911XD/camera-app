@@ -128,13 +128,13 @@ data class CaptureUiState(
     val pro: ProState = ProState(),
     val aids: AidState = AidState(),
     val series: SeriesState = SeriesState(),
-    val night: NightState = NightState(),
+    val merge: MergeState = MergeState(),
 ) {
     val lastShot get() = shots.lastOrNull()
     val isRecording get() = engine is EngineState.Recording
 
     /** While true, the camera must stay as it is, so choices that would restart it are not offered. */
-    val isOccupied get() = isRecording || series.isRunning || night.isRunning || exposingNs != null
+    val isOccupied get() = isRecording || series.isRunning || merge.isRunning || exposingNs != null
 }
 
 /** Everything the controls on the capture screen can ask for. */
@@ -142,7 +142,7 @@ interface CaptureActions {
     val pro: ProActions
     val aids: AidActions
     val series: SeriesActions
-    val night: NightActions
+    val merge: MergeActions
 
     /** Takes a photo, or starts or stops a clip. */
     fun onShutter()
@@ -174,7 +174,7 @@ class CaptureViewModel @Inject constructor(
     private val microphone: Microphone,
     encoder: ImageEncoder,
     host: SeriesHost,
-    merge: ShotMerge = MergedShots(),
+    shotMerge: ShotMerge = MergedShots(),
     time: TimeSource = TimeSource.Monotonic,
 ) : ViewModel(), CaptureActions {
     private data class Local(
@@ -243,7 +243,7 @@ class CaptureViewModel @Inject constructor(
     override val pro = ProController(context)
     override val aids = AidsController(context)
     override val series = SeriesController(context)
-    override val night = NightController(context, merge, time)
+    override val merge = MergeController(context, shotMerge, time)
 
     private val basicState: Flow<CaptureUiState> =
         combine(engine.state, engine.previewSize, saver.busy, settings.settings, local) { engine, size, busy, settings, local ->
@@ -281,18 +281,18 @@ class CaptureViewModel @Inject constructor(
             basicState,
             pro.state,
             aids.state,
-            combine(series.state, night.state, ::Pair),
+            combine(series.state, merge.state, ::Pair),
             combine(engine.readings, engine.liveFrames, ::Pair),
-        ) { basic, pro, aids, (series, night), (readings, liveFrames) ->
+        ) { basic, pro, aids, (series, merge), (readings, liveFrames) ->
             basic.copy(
                 pro = pro,
                 aids = aids,
                 series = series,
-                night = night,
+                merge = merge,
                 readings = readings,
                 liveFrames = liveFrames,
                 // The shutter stops what is running.
-                shutterEnabled = basic.shutterEnabled || series.isRunning || night.isRunning,
+                shutterEnabled = basic.shutterEnabled || series.isRunning || merge.isRunning,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), CaptureUiState())
 
@@ -300,8 +300,8 @@ class CaptureViewModel @Inject constructor(
         viewModelScope.launch {
             // The camera must deliver different data for each of these.
             val wanted = settings.settings.map { listOf(it.format, it.video, it.stabilize, it.raw, it.liveAids) }
-            val isExposing = combine(local, series.state, night.state) { local, series, night ->
-                local.exposingNs != null || series.isRunning || night.isRunning
+            val isExposing = combine(local, series.state, merge.state) { local, series, merge ->
+                local.exposingNs != null || series.isRunning || merge.isRunning
             }
             // A change in the middle of an exposure waits until it is over.
             combine(wanted, isExposing) { wanted, exposing -> wanted.takeIf { !exposing } }
@@ -309,7 +309,7 @@ class CaptureViewModel @Inject constructor(
                 .collect { if (started && !isClipOpen) reopen() }
         }
         viewModelScope.launch {
-            night.state.map { it.isActive to it.isRunning }.distinctUntilChanged().collect { (isActive, isRunning) ->
+            merge.state.map { it.isActive to it.isRunning }.distinctUntilChanged().collect { (isActive, isRunning) ->
                 if (started && !isRunning && !isBusy && isActive != isForMerging) reopen()
             }
         }
@@ -341,7 +341,7 @@ class CaptureViewModel @Inject constructor(
         started = false
         cancelCountdown()
         series.stop()
-        night.stop()
+        merge.stop()
         opening?.cancel()
         local.update { it.copy(isOpen = false) }
         locating?.cancel()
@@ -392,7 +392,7 @@ class CaptureViewModel @Inject constructor(
             video = profile
             readPlace(profile != null && current.wantsLocation)
             isScanning = mode == CaptureMode.SCAN
-            isForMerging = night.wantsMerging(current)
+            isForMerging = merge.wantsMerging(current)
             engine.open(
                 SessionConfig(
                     choice.lens.id,
@@ -449,7 +449,7 @@ class CaptureViewModel @Inject constructor(
             return
         }
         if (series.state.value.isRunning) return series.stop()
-        if (night.state.value.isRunning) return night.stop()
+        if (merge.state.value.isRunning) return merge.stop()
         if (shot?.isActive == true) {
             cancelCountdown()
             return
@@ -479,7 +479,7 @@ class CaptureViewModel @Inject constructor(
                 local.value.usedMode == CaptureMode.PRO && series.takesOver(current) ->
                     withContext(NonCancellable) { runSeries(current) }
 
-                night.takesOver(current) -> withContext(NonCancellable) { night.run() }
+                merge.takesOver(current) -> withContext(NonCancellable) { merge.run() }
                 else -> withContext(NonCancellable) { takePhoto(current) }
             }
         }
@@ -586,7 +586,7 @@ class CaptureViewModel @Inject constructor(
     private fun report(message: CaptureMessage) = local.update { it.copy(message = message) }
 
     /** While true, the camera must not be reopened. */
-    private val isBusy get() = isClipOpen || series.state.value.isRunning || night.state.value.isRunning || local.value.exposingNs != null
+    private val isBusy get() = isClipOpen || series.state.value.isRunning || merge.state.value.isRunning || local.value.exposingNs != null
 
     private val isClipOpen get() = isStartingClip || clip != null || engine.state.value is EngineState.Recording
 
@@ -750,7 +750,7 @@ class CaptureViewModel @Inject constructor(
 
     /** The shots of a night photo must be alike, and the photos of a series must differ only in what the series changes. */
     private fun userControl(change: CaptureControls.(LensCapabilities) -> CaptureControls) {
-        if (!series.state.value.isRunning && !night.state.value.isRunning) control(change)
+        if (!series.state.value.isRunning && !merge.state.value.isRunning) control(change)
     }
 
     private fun control(change: CaptureControls.(LensCapabilities) -> CaptureControls) {

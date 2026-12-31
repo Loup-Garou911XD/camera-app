@@ -8,7 +8,7 @@ import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
-import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import java.time.Instant
 import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.milliseconds
@@ -37,7 +37,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-data class NightState(
+data class MergeState(
     /** Whether this camera can do it in this mode. */
     val isOffered: Boolean = false,
     /** Whether the next photo will be a night photo. */
@@ -48,18 +48,18 @@ data class NightState(
     val isRunning get() = progress != null
 }
 
-interface NightActions {
-    fun onNight(choice: NightChoice) = Unit
+interface MergeActions {
+    fun onMerge(choice: MergeChoice) = Unit
 
     /** Turning speeds in radians per second. */
     fun onGyroscope(x: Float, y: Float, z: Float, timeNs: Long) = Unit
 }
 
-class NightController internal constructor(
+class MergeController internal constructor(
     private val context: ShotContext,
     private val merge: ShotMerge,
     private val time: TimeSource,
-) : NightActions {
+) : MergeActions {
     /** The light has been low for a while. */
     private val isDark = MutableStateFlow(false)
     private val progress = MutableStateFlow<Float?>(null)
@@ -69,10 +69,10 @@ class NightController internal constructor(
     private var ending: CompletableDeferred<Unit>? = null
     private var hasShots = false
 
-    val state: StateFlow<NightState> =
+    val state: StateFlow<MergeState> =
         combine(context.cameras, context.settings.settings, isDark, progress) { camera, settings, dark, progress ->
-            NightState(camera.canMerge, isActive(camera, settings, dark), progress)
-        }.stateIn(context.scope, SharingStarted.Eagerly, NightState())
+            MergeState(camera.canMerge, isActive(camera, settings, dark), progress)
+        }.stateIn(context.scope, SharingStarted.Eagerly, MergeState())
 
     init {
         context.scope.launch {
@@ -88,10 +88,10 @@ class NightController internal constructor(
 
     private fun isActive(camera: CameraSetup, settings: AppSettings, dark: Boolean): Boolean {
         if (!camera.canMerge || camera.hasOwnLight) return false
-        return when (settings.night) {
-            NightChoice.AUTO -> dark
-            NightChoice.ON -> true
-            NightChoice.OFF -> false
+        return when (settings.merge) {
+            MergeChoice.AUTO -> dark
+            MergeChoice.NIGHT -> true
+            MergeChoice.OFF -> false
         }
     }
 
@@ -101,8 +101,8 @@ class NightController internal constructor(
     /** Whether the shutter takes a night photo. Not if the camera could not be set up for it. */
     fun takesOver(settings: AppSettings) = wantsMerging(settings) && context.engine.uncompressed.value
 
-    override fun onNight(choice: NightChoice) {
-        context.scope.launch { context.settings.update { it.copy(night = choice) } }
+    override fun onMerge(choice: MergeChoice) {
+        context.scope.launch { context.settings.update { it.copy(merge = choice) } }
     }
 
     override fun onGyroscope(x: Float, y: Float, z: Float, timeNs: Long) {

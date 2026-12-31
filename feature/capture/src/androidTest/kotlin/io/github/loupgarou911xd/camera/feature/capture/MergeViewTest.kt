@@ -29,7 +29,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.LensChoice
 import io.github.loupgarou911xd.camera.core.camera.testLens
-import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import org.junit.Assert.assertEquals
@@ -40,7 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class NightViewTest {
+class MergeViewTest {
     @get:Rule
     val compose = createComposeRule()
 
@@ -61,14 +61,14 @@ class NightViewTest {
             choices = listOf(LensChoice(lens, 1f, "1x")),
             canFlip = true,
             shutterEnabled = true,
-            night = NightState(isOffered = true),
+            merge = MergeState(isOffered = true),
         ),
     )
 
     private val actions = object : CaptureContentTest.RecordedActions() {
-        override val night = object : NightActions {
-            override fun onNight(choice: NightChoice) {
-                state = state.copy(settings = state.settings.copy(night = choice))
+        override val merge = object : MergeActions {
+            override fun onMerge(choice: MergeChoice) {
+                state = state.copy(settings = state.settings.copy(merge = choice))
             }
         }
     }
@@ -100,23 +100,23 @@ class NightViewTest {
     @Test
     fun theMoonTellsTheChoiceAndWhetherItIsLit() {
         compose.onNodeWithContentDescription("Night photos: auto").assertIsDisplayed()
-        state = state.copy(night = NightState(isOffered = true, isActive = true))
+        state = state.copy(merge = MergeState(isOffered = true, isActive = true))
         compose.onNodeWithContentDescription("Night photos: auto. The next photo will be one.").assertIsDisplayed()
     }
 
     @Test
     fun itIsChosenFromAMenu() {
-        for ((name, choice) in listOf("On" to NightChoice.ON, "Off" to NightChoice.OFF, "Auto" to NightChoice.AUTO)) {
+        for ((name, choice) in listOf("On" to MergeChoice.NIGHT, "Off" to MergeChoice.OFF, "Auto" to MergeChoice.AUTO)) {
             moon().performClick()
             compose.onNodeWithText(name).performClick()
             compose.waitForIdle()
-            assertEquals(choice, state.settings.night)
+            assertEquals(choice, state.settings.merge)
         }
     }
 
     @Test
     fun thereIsNoMoonWhereItDoesNotWork() {
-        state = state.copy(night = NightState())
+        state = state.copy(merge = MergeState())
         moon().assertDoesNotExist()
     }
 
@@ -141,18 +141,18 @@ class NightViewTest {
 
     @Test
     fun whileShotsAreTakenItSaysHoldStillAndNothingMoves() {
-        state = state.copy(night = NightState(isOffered = true, isActive = true))
+        state = state.copy(merge = MergeState(isOffered = true, isActive = true))
         compose.waitForIdle()
         val shutter = boundsOf("Take photo")
         val settings = boundsOf("Settings")
-        state = state.copy(night = NightState(isOffered = true, isActive = true, progress = 0.4f))
+        state = state.copy(merge = MergeState(isOffered = true, isActive = true, progress = 0.4f))
         val message = compose.onNodeWithText("Hold still").assertIsDisplayed().fetchSemanticsNode()
         assertEquals(LiveRegionMode.Assertive, message.config[SemanticsProperties.LiveRegion])
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.4f, 0f..1f))).assertIsDisplayed()
         assertEquals(shutter, boundsOf("Stop"))
         assertEquals(settings, boundsOf("Settings"))
         moon().assertIsNotEnabled()
-        state = state.copy(night = NightState(isOffered = true, isActive = true))
+        state = state.copy(merge = MergeState(isOffered = true, isActive = true))
         compose.onNodeWithText("Hold still").assertDoesNotExist()
     }
 }
