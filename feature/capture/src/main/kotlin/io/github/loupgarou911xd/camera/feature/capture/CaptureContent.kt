@@ -302,7 +302,7 @@ private fun ModeRow(state: CaptureUiState, onMode: (CaptureMode) -> Unit) {
                     .clip(CircleShape)
                     .background(if (active) Color.White else Color.Transparent)
                     .selectable(active, role = Role.Tab) { onMode(option) }
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(stringResource(modeName(option)), color = if (active) Color.Black else Color.White)

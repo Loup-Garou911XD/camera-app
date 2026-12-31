@@ -13,6 +13,8 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -32,6 +34,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
@@ -62,6 +65,7 @@ class CaptureContentTest {
     private val lens = testLens()
     private val actions = RecordedActions()
     private var openedSettings = 0
+    private var fontScale by mutableStateOf(1f)
     private var landscape by mutableStateOf(false)
     private var displayDegrees by mutableStateOf(0)
     private var state by mutableStateOf(
@@ -78,15 +82,17 @@ class CaptureContentTest {
     @Before
     fun setUp() = compose.setContent {
         CameraTheme {
-            Box(if (landscape) Modifier.requiredSize(640.dp, 320.dp) else Modifier) {
-                CaptureContent(
-                    state = state,
-                    actions = actions,
-                    onOpenSettings = { openedSettings++ },
-                    onOpenLastShot = {},
-                    displayDegrees = displayDegrees,
-                    preview = { modifier -> Box(modifier) },
-                )
+            DeviceConfigurationOverride(DeviceConfigurationOverride.FontScale(fontScale)) {
+                Box(if (landscape) Modifier.requiredSize(640.dp, 320.dp) else Modifier) {
+                    CaptureContent(
+                        state = state,
+                        actions = actions,
+                        onOpenSettings = { openedSettings++ },
+                        onOpenLastShot = {},
+                        displayDegrees = displayDegrees,
+                        preview = { modifier -> Box(modifier) },
+                    )
+                }
             }
         }
     }
@@ -329,6 +335,22 @@ class CaptureContentTest {
             }
         assertTrue("The shutter is at the camera's end", shutter.x < preview.x)
         assertTrue("The settings are on the wrong side", settings.y > preview.y)
+    }
+
+    @Test
+    fun modeNamesStayOnOneLineWithTheLargestText() {
+        state = state.copy(canRecord = true, canScan = true)
+        landscape = true
+        fontScale = 2f
+        compose.waitForIdle()
+        for (name in listOf("Scan", "Photo", "Video")) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(name, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            val layout = layouts.single()
+            assertEquals("$name lines", 1, layout.lineCount)
+            assertTrue("$name is cut off", layout.size.width >= layout.multiParagraph.maxIntrinsicWidth)
+        }
     }
 
     @Test
