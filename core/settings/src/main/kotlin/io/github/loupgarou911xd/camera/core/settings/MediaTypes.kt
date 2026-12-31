@@ -14,3 +14,6 @@ enum class VideoCodec { H264, HEVC }
 
 @Serializable
 data class VideoProfile(val size: PixelSize, val fps: Int, val codec: VideoCodec, val bitRate: Int)
+
+/** Whether a shot in Pro mode gives a photo, the sensor's own data, or both. */
+enum class RawChoice { OFF, WITH_PHOTO, ONLY }

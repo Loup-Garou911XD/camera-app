@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.camera
 
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.TotalCaptureResult
 import android.location.Location
 import android.media.Image
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -22,6 +25,9 @@ interface CameraEngine {
 
     /** Recordings that ended without [stopRecording], for example because another app took the camera. */
     val recordingEnded: SharedFlow<RecordingResult>
+
+    /** Whether the analyzer receives frames. False if the camera refused them next to its other outputs. */
+    val liveFrames: StateFlow<Boolean>
 
     /** Updated a few times a second while the camera is open. */
     val readings: StateFlow<CameraReadings?>
@@ -41,7 +47,7 @@ interface CameraEngine {
     /** Call when the surface is gone. Does nothing if another target has been attached since. */
     fun detachPreview(target: PreviewTarget)
 
-    /** Receives frames in scan mode. The engine closes each image when the call returns. */
+    /** Receives frames in scan mode, and in photo modes if the session asks for live frames. The engine closes each image when the call returns. */
     fun setAnalyzer(analyzer: (Image) -> Unit)
 
     /** Does nothing if another analyzer has been set since. */
@@ -91,6 +97,9 @@ data class SessionConfig(
     val format: StillFormat,
     val video: VideoProfile?,
     val stabilize: Boolean = true,
+    /** Only used in Pro mode, on lenses that have it. */
+    val raw: RawChoice = RawChoice.OFF,
+    val liveFrames: Boolean = false,
 )
 
 enum class FlashMode { OFF, AUTO, ON, TORCH }
@@ -112,20 +121,49 @@ data class CaptureControls(
  */
 data class StillRequest(val deviceRotation: Int, val manual: ManualControls? = null)
 
-sealed interface ImageData {
-    class Jpeg(val bytes: ByteArray) : ImageData
-    class Yuv(val image: Image) : ImageData
+sealed interface ImageData : AutoCloseable {
+    class Jpeg(val bytes: ByteArray) : ImageData {
+        override fun close() = Unit
+    }
+
+    class Yuv(val image: Image, private val onClose: () -> Unit) : ImageData {
+        private val closed = AtomicBoolean()
+
+        override fun close() {
+            if (!closed.getAndSet(true)) onClose()
+        }
+    }
 }
 
-/** One photo with the exact settings the sensor used for it. */
+/** The sensor's own data, with what is needed to make sense of it. */
+class RawPicture(
+    val image: Image,
+    val characteristics: CameraCharacteristics,
+    val result: TotalCaptureResult,
+    private val onClose: () -> Unit,
+) : AutoCloseable {
+    private val closed = AtomicBoolean()
+
+    override fun close() {
+        if (!closed.getAndSet(true)) onClose()
+    }
+}
+
+/**
+ * One shot with the exact settings the sensor used for it. At least one of [photo] and [raw] is there; the
+ * other is null if it was not asked for or if the camera lost it. They may be closed separately.
+ */
 class CapturedFrame(
-    val image: ImageData,
+    val photo: ImageData?,
+    val raw: RawPicture?,
     val rotationDegrees: Int,
     val mirrored: Boolean,
     val result: TotalCaptureResult?,
-    private val onClose: () -> Unit = {},
 ) : AutoCloseable {
-    override fun close() = onClose()
+    override fun close() {
+        photo?.close()
+        raw?.close()
+    }
 }
 
 data class RecordingTarget(

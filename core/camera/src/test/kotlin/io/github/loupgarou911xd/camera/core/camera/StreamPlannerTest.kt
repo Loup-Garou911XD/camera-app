@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.core.camera
 
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import io.github.loupgarou911xd.camera.core.settings.VideoCodec
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
@@ -12,11 +13,78 @@ import org.junit.Test
 class StreamPlannerTest {
     private val video = VideoProfile(PixelSize(3840, 2160), fps = 30, codec = VideoCodec.HEVC, bitRate = 40_000_000)
 
+    private fun plans(
+        lens: LensCapabilities,
+        mode: CaptureMode,
+        format: StillFormat,
+        profile: VideoProfile? = null,
+        raw: RawChoice = RawChoice.OFF,
+        liveFrames: Boolean = false,
+    ) = StreamPlanner.plans(lens, SessionConfig(lens.id, mode, format, profile, raw = raw, liveFrames = liveFrames))
+
+    private fun plan(
+        lens: LensCapabilities,
+        mode: CaptureMode,
+        format: StillFormat,
+        profile: VideoProfile?,
+        reduced: Boolean = false,
+    ) = plans(lens, mode, format, profile).also { assertEquals(2, it.size) }[if (reduced) 1 else 0]
+
+    @Test
+    fun `raw, photo and live frames give up one thing at a time`() {
+        val full = StreamPlan(
+            preview = PixelSize(1440, 1080),
+            still = PixelSize(4000, 3000),
+            stillIsYuv = true,
+            raw = PixelSize(4032, 3024),
+            analysis = PixelSize(640, 480),
+            video = null,
+        )
+        assertEquals(
+            listOf(
+                full,
+                full.copy(stillIsYuv = false),
+                full.copy(stillIsYuv = false, analysis = null),
+                full.copy(stillIsYuv = false, analysis = null, preview = PixelSize(960, 720)),
+            ),
+            plans(testLens(), CaptureMode.PRO, StillFormat.HEIC, raw = RawChoice.WITH_PHOTO, liveFrames = true),
+        )
+    }
+
+    @Test
+    fun `raw only takes no photo`() {
+        val plans = plans(testLens(), CaptureMode.PRO, StillFormat.HEIC, raw = RawChoice.ONLY)
+        assertEquals(listOf(null, null), plans.map { it.still })
+        assertEquals(PixelSize(4032, 3024), plans.first().raw)
+        assertEquals(PixelSize(1440, 1080), plans.first().preview)
+    }
+
+    @Test
+    fun `raw is only for pro and for lenses that have it`() {
+        val photo = plans(testLens(), CaptureMode.PHOTO, StillFormat.JPEG, raw = RawChoice.WITH_PHOTO)
+        val without = plans(testLens().copy(rawSize = null), CaptureMode.PRO, StillFormat.JPEG, raw = RawChoice.ONLY)
+        for (plan in photo + without) {
+            assertEquals(null, plan.raw)
+            assertEquals(PixelSize(4000, 3000), plan.still)
+        }
+    }
+
+    @Test
+    fun `live frames are small and have the shape of the preview`() {
+        val lens = testLens(
+            yuvSizes = listOf(PixelSize(4000, 3000), PixelSize(800, 600), PixelSize(640, 360), PixelSize(320, 240)),
+        )
+        val plan = plans(lens, CaptureMode.PHOTO, StillFormat.JPEG, liveFrames = true).first()
+        assertEquals(PixelSize(320, 240), plan.analysis)
+        val wide = testLens(yuvSizes = listOf(PixelSize(640, 360)))
+        assertEquals(null, plans(wide, CaptureMode.PHOTO, StillFormat.JPEG, liveFrames = true).first().analysis)
+    }
+
     @Test
     fun `jpeg photo uses the largest jpeg size and a preview of the same shape`() {
         assertEquals(
-            StreamPlan(PixelSize(1440, 1080), PixelSize(4000, 3000), stillIsYuv = false, analysis = null, video = null),
-            StreamPlanner.plan(testLens(), CaptureMode.PHOTO, StillFormat.JPEG, null),
+            StreamPlan(PixelSize(1440, 1080), PixelSize(4000, 3000), stillIsYuv = false, raw = null, analysis = null, video = null),
+            plan(testLens(), CaptureMode.PHOTO, StillFormat.JPEG, null),
         )
     }
 
@@ -24,20 +92,20 @@ class StreamPlannerTest {
     fun `other photo formats use the largest yuv size`() {
         val lens = testLens(yuvSizes = listOf(PixelSize(640, 480), PixelSize(3200, 2400)))
         for (format in StillFormat.entries - StillFormat.JPEG) {
-            val plan = StreamPlanner.plan(lens, CaptureMode.PHOTO, format, null)
+            val plan = plan(lens, CaptureMode.PHOTO, format, null)
             assertEquals(format.name, PixelSize(3200, 2400) to true, plan.still to plan.stillIsYuv)
         }
     }
 
     @Test
     fun `other photo formats fall back to jpeg without yuv`() {
-        val plan = StreamPlanner.plan(testLens(yuvSizes = emptyList()), CaptureMode.PHOTO, StillFormat.HEIC, null)
+        val plan = plan(testLens(yuvSizes = emptyList()), CaptureMode.PHOTO, StillFormat.HEIC, null)
         assertEquals(PixelSize(4000, 3000) to false, plan.still to plan.stillIsYuv)
     }
 
     @Test
     fun `reduced preview is at most 1280x720`() {
-        val plan = StreamPlanner.plan(testLens(), CaptureMode.PHOTO, StillFormat.JPEG, null, reduced = true)
+        val plan = plan(testLens(), CaptureMode.PHOTO, StillFormat.JPEG, null, reduced = true)
         assertEquals(PixelSize(960, 720), plan.preview)
     }
 
@@ -46,14 +114,14 @@ class StreamPlannerTest {
         val slow = listOf(PixelSize(4096, 3072))
         val lens = testLens(slowJpegSizes = slow, slowYuvSizes = slow)
         for (format in StillFormat.entries) {
-            assertEquals(format.name, slow.single(), StreamPlanner.plan(lens, CaptureMode.PHOTO, format, null).still)
+            assertEquals(format.name, slow.single(), plan(lens, CaptureMode.PHOTO, format, null).still)
         }
     }
 
     @Test
     fun `reduced photo avoids the slow sizes`() {
         val lens = testLens(slowJpegSizes = listOf(PixelSize(4096, 3072)))
-        val plan = StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null, reduced = true)
+        val plan = plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null, reduced = true)
         assertEquals(PixelSize(4000, 3000), plan.still)
     }
 
@@ -62,30 +130,30 @@ class StreamPlannerTest {
         val lens = testLens(previewSizes = listOf(PixelSize(1920, 1080), PixelSize(1080, 1080)))
         assertEquals(
             PixelSize(1080, 1080),
-            StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null).preview,
+            plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null).preview,
         )
     }
 
     @Test
     fun `scan analyses frames of at most 1280x720 and takes no stills`() {
         assertEquals(
-            StreamPlan(PixelSize(1920, 1080), null, stillIsYuv = false, analysis = PixelSize(1280, 720), video = null),
-            StreamPlanner.plan(testLens(), CaptureMode.SCAN, StillFormat.JPEG, null),
+            StreamPlan(PixelSize(1920, 1080), null, stillIsYuv = false, raw = null, analysis = PixelSize(1280, 720), video = null),
+            plan(testLens(), CaptureMode.SCAN, StillFormat.JPEG, null),
         )
     }
 
     @Test
     fun `video uses the profile size and takes no stills`() {
         assertEquals(
-            StreamPlan(PixelSize(1920, 1080), null, stillIsYuv = false, analysis = null, video = PixelSize(3840, 2160)),
-            StreamPlanner.plan(testLens(), CaptureMode.VIDEO, StillFormat.JPEG, video),
+            StreamPlan(PixelSize(1920, 1080), null, stillIsYuv = false, raw = null, analysis = null, video = PixelSize(3840, 2160)),
+            plan(testLens(), CaptureMode.VIDEO, StillFormat.JPEG, video),
         )
     }
 
     @Test
     fun `video without a profile is refused`() {
         assertThrows(IllegalArgumentException::class.java) {
-            StreamPlanner.plan(testLens(), CaptureMode.VIDEO, StillFormat.JPEG, null)
+            plan(testLens(), CaptureMode.VIDEO, StillFormat.JPEG, null)
         }
     }
 }

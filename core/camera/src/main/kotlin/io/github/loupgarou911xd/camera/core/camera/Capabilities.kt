@@ -11,7 +11,15 @@ data class LensId(val cameraId: String)
 @Serializable
 enum class Facing { BACK, FRONT, EXTERNAL }
 
-enum class CaptureMode { SCAN, PHOTO, VIDEO }
+enum class CaptureMode {
+    SCAN,
+    PHOTO,
+    PRO,
+    VIDEO,
+    ;
+
+    val takesPhotos get() = this == PHOTO || this == PRO
+}
 
 /** Everything the app needs to know about one camera, free of Android types. */
 @Serializable
@@ -53,4 +61,6 @@ data class LensCapabilities(
     val awbModes: List<Int>,
     val canSetTemperature: Boolean,
     val raw: Boolean,
+    /** The full sensor picture, or null without [raw]. */
+    val rawSize: PixelSize?,
 )

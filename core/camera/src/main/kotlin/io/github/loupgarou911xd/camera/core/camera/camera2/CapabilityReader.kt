@@ -54,6 +54,10 @@ class CapabilityReader(private val manager: CameraManager) {
             iso != null && shutter != null
         val canFocusByHand = isManual && CameraMetadata.CONTROL_AF_MODE_OFF in autoFocus
 
+        val rawSize = streams.getOutputSizes(ImageFormat.RAW_SENSOR).toPixelSizes()
+            .maxByOrNull { it.width.toLong() * it.height }
+            ?.takeIf { CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW in features }
+
         return LensCapabilities(
             id = LensId(id),
             facing = when (info[CameraCharacteristics.LENS_FACING]) {
@@ -97,7 +101,8 @@ class CapabilityReader(private val manager: CameraManager) {
             awbModes = info[CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES].orEmpty()
                 .filter { it != CameraMetadata.CONTROL_AWB_MODE_OFF && it != CameraMetadata.CONTROL_AWB_MODE_AUTO },
             canSetTemperature = info.colorCalibration() != null,
-            raw = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW in features,
+            raw = rawSize != null,
+            rawSize = rawSize,
         )
     }
 

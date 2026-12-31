@@ -49,11 +49,13 @@ import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.PreviewTarget
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
+import io.github.loupgarou911xd.camera.core.camera.RawPicture
 import io.github.loupgarou911xd.camera.core.camera.RecordingResult
 import io.github.loupgarou911xd.camera.core.camera.RecordingTarget
 import io.github.loupgarou911xd.camera.core.camera.SessionConfig
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.StopCause
+import io.github.loupgarou911xd.camera.core.camera.StreamPlan
 import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalanceMath
@@ -107,6 +109,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private val _previewSize = MutableStateFlow<PixelSize?>(null)
     private val errors = ArrayDeque<String>()
     private val previewTarget = MutableStateFlow<PreviewTarget?>(null)
+    private val _liveFrames = MutableStateFlow(false)
     private val _readings = MutableStateFlow<CameraReadings?>(null)
     private var nextReadingAt = 0L
 
@@ -114,6 +117,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     override val lenses = _lenses.asStateFlow()
     override val previewSize: StateFlow<PixelSize?> = _previewSize.asStateFlow()
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
+    override val liveFrames = _liveFrames.asStateFlow()
     override val readings = _readings.asStateFlow()
     override val recentErrors: List<String> get() = synchronized(errors) { errors.toList() }
 
@@ -161,7 +165,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         private set
 
     /** Lets tests make a step fail that a healthy camera always completes. */
-    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING }
+    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING, CONFIGURE_OUTPUTS }
 
     @Volatile
     internal var beforeStep: (Step) -> Unit = {}
@@ -273,18 +277,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         try {
             prepareStill(current, manual)
             val exposureMs = (manual.exposure?.shutterNs ?: 0) / 1_000_000
-            val (image, result) = still.take(current.session, stillRequest(current, still, manual), exposureMs)
+            val shot = still.take(current.session, stillRequest(current, still, manual), exposureMs)
             releaseFocusLock(current)
             val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
-            if (image.format != ImageFormat.JPEG) {
-                return CapturedFrame(ImageData.Yuv(image), rotation, mirrored = false, result) { still.release(image) }
+            val raw = shot.raw?.let { image ->
+                val info = manager.getCameraCharacteristics(current.lens.id.cameraId)
+                RawPicture(image, info, shot.result) { still.release(image) }
             }
-            val bytes = try {
-                image.planes[0].buffer.let { data -> ByteArray(data.remaining()).also { data.get(it) } }
-            } finally {
-                still.release(image)
-            }
-            return CapturedFrame(ImageData.Jpeg(bytes), rotation, mirrored = false, result)
+            val photo = shot.photo?.let { photoOf(it, still) }
+            return CapturedFrame(photo, raw, rotation, mirrored = false, shot.result)
         } catch (e: CameraAccessException) {
             throw EngineException(reasonFor(e))
         } catch (e: CancellationException) {
@@ -292,6 +293,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         } catch (_: IllegalStateException) {
             // The session was replaced while the photo was being prepared.
             throw EngineException(reason = null)
+        }
+    }
+
+    private fun photoOf(image: Image, still: StillCapture): ImageData {
+        if (image.format != ImageFormat.JPEG) return ImageData.Yuv(image) { still.release(image) }
+        return try {
+            ImageData.Jpeg(image.planes[0].buffer.let { data -> ByteArray(data.remaining()).also { data.get(it) } })
+        } finally {
+            still.release(image)
         }
     }
 
@@ -326,12 +336,12 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     /** Scanning and video stay automatic. */
     private fun manualFor(current: ActiveSession, wanted: ManualControls) =
-        if (current.mode == CaptureMode.PHOTO) wanted.limitedTo(current.lens) else ManualControls()
+        if (current.mode.takesPhotos) wanted.limitedTo(current.lens) else ManualControls()
 
     private fun stillRequest(current: ActiveSession, still: StillCapture, manual: ManualControls): CaptureRequest {
         val device = open?.device ?: throw EngineException(reason = null)
         return device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
-            addTarget(still.surface)
+            still.surfaces.forEach { addTarget(it) }
             applyControls(current, manual)
             // The app turns the picture itself; cameras disagree on how they apply this.
             set(CaptureRequest.JPEG_ORIENTATION, 0)
@@ -487,7 +497,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 closeDevice()
                 openDevice(lens.id.cameraId)
             }
-            if (!startSession(lens, config, reduced = false) && !startSession(lens, config, reduced = true)) {
+            if (StreamPlanner.plans(lens, config).none { startSession(lens, config, it) }) {
                 throw EngineException(FailureReason.SESSION_REFUSED)
             }
             _state.value = EngineState.Previewing
@@ -562,26 +572,25 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     /** Returns false if the camera refuses this combination of outputs. */
-    private suspend fun startSession(lens: LensCapabilities, config: SessionConfig, reduced: Boolean): Boolean {
-        val plan = StreamPlanner.plan(lens, config.mode, config.format, config.video, reduced)
+    private suspend fun startSession(lens: LensCapabilities, config: SessionConfig, plan: StreamPlan): Boolean {
         _previewSize.value = plan.preview
         val preview = previewTarget.first { it != null && it.size == plan.preview }!!.surface
 
-        val still = plan.still?.let {
-            StillCapture(it, if (plan.stillIsYuv) ImageFormat.YUV_420_888 else ImageFormat.JPEG, handler)
-        }
+        val still = StillCapture.of(plan, handler)
         val analysis = plan.analysis?.let { analysisReader(it) }
         val recorder = plan.video?.let { VideoRecorder(context, config.video!!) }
         var session: CameraCaptureSession? = null
         try {
+            beforeStep(Step.CONFIGURE_OUTPUTS)
             recorder?.prepareSurface()
-            val outputs = listOfNotNull(preview, still?.surface, analysis?.surface, recorder?.surface)
+            val outputs = listOfNotNull(preview, analysis?.surface, recorder?.surface) + still?.surfaces.orEmpty()
             session = createSession(outputs) ?: return false
             val started = ActiveSession(
                 session, lens, config, preview, plan.preview, still, analysis, recorder,
             )
             startPreview(started)
             active = started
+            _liveFrames.value = analysis != null
             return true
         } catch (e: IllegalArgumentException) {
             // Thrown for unsupported sizes and for a surface that has just been destroyed.
@@ -797,6 +806,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val current = active ?: return
         endRecording(current, StopCause.INTERRUPTED)
         active = null
+        _liveFrames.value = false
         _readings.value = null
         nextReadingAt = 0
         current.focusTimeout?.cancel()

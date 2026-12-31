@@ -59,4 +59,5 @@ fun testLens(
     awbModes = listOf(2, 3, 5, 6),
     canSetTemperature = true,
     raw = true,
+    rawSize = PixelSize(4032, 3024),
 )

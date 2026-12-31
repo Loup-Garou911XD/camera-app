@@ -183,11 +183,11 @@ class CaptureViewModel @Inject constructor(
             val mode = when (local.mode) {
                 CaptureMode.SCAN -> if (canScan) CaptureMode.SCAN else CaptureMode.PHOTO
                 CaptureMode.VIDEO -> if (canRecord) CaptureMode.VIDEO else CaptureMode.PHOTO
-                CaptureMode.PHOTO -> CaptureMode.PHOTO
+                CaptureMode.PHOTO, CaptureMode.PRO -> CaptureMode.PHOTO
             }
             val isReady = local.isOpen && engine == EngineState.Previewing && when (mode) {
                 CaptureMode.SCAN -> false
-                CaptureMode.PHOTO -> !busy
+                CaptureMode.PHOTO, CaptureMode.PRO -> !busy
                 CaptureMode.VIDEO -> true
             }
             CaptureUiState(
@@ -484,7 +484,7 @@ class CaptureViewModel @Inject constructor(
     }
 
     private fun photoJob(frame: CapturedFrame, settings: AppSettings, place: Location?) = PhotoJob(
-        source = when (val data = frame.image) {
+        source = when (val data = requireNotNull(frame.photo)) {
             is ImageData.Jpeg -> PhotoSource.Jpeg(data.bytes).also { frame.close() }
             is ImageData.Yuv -> {
                 val (y, u, v) = data.image.planes.map { YuvPlane(it.buffer, it.rowStride, it.pixelStride) }

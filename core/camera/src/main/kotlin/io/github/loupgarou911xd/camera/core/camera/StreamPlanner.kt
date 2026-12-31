@@ -2,52 +2,74 @@
 package io.github.loupgarou911xd.camera.core.camera
 
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
-import io.github.loupgarou911xd.camera.core.settings.VideoProfile
 import kotlin.math.abs
 
 data class StreamPlan(
     val preview: PixelSize,
     val still: PixelSize?,
     val stillIsYuv: Boolean,
+    val raw: PixelSize?,
     val analysis: PixelSize?,
     val video: PixelSize?,
 )
 
-/** Picks output sizes that Android guarantees can run together, even on basic cameras. */
+/** Picks outputs that can run together. Android guarantees all combinations except RAW, a photo and live frames. */
 object StreamPlanner {
     private const val SAME_ASPECT = 0.02f
     private val FULL_HD = PixelSize(1920, 1080)
     private val HD = PixelSize(1280, 720)
+    private val VGA = PixelSize(640, 480)
 
-    fun plan(
-        lens: LensCapabilities,
-        mode: CaptureMode,
-        format: StillFormat,
-        profile: VideoProfile?,
-        reduced: Boolean = false,
-    ): StreamPlan {
-        val limit = if (reduced) HD else FULL_HD
-        return when (mode) {
-            CaptureMode.PHOTO -> {
-                val useYuv = format != StillFormat.JPEG && lens.yuvSizes.isNotEmpty()
-                val usual = if (useYuv) lens.yuvSizes else lens.jpegSizes
-                val slow = if (useYuv) lens.slowYuvSizes else lens.slowJpegSizes
-                val still = (if (reduced) usual else usual + slow).maxBy { it.area }
-                StreamPlan(previewFor(lens, still, limit), still, useYuv, analysis = null, video = null)
+    /** What to try, best first. Each plan gives up one more thing than the one before it. */
+    fun plans(lens: LensCapabilities, config: SessionConfig): List<StreamPlan> = when (config.mode) {
+        CaptureMode.PHOTO, CaptureMode.PRO -> photoPlans(lens, config)
+
+        CaptureMode.SCAN -> {
+            val analysis = analysisSize(lens)
+            withSmallerPreview { limit ->
+                StreamPlan(previewFor(lens, analysis ?: HD, limit), null, false, null, analysis, video = null)
             }
+        }
 
-            CaptureMode.SCAN -> {
-                val analysis = analysisSize(lens)
-                StreamPlan(previewFor(lens, analysis ?: HD, limit), null, false, analysis, video = null)
-            }
-
-            CaptureMode.VIDEO -> {
-                val video = requireNotNull(profile) { "Video mode needs a profile" }.size
-                StreamPlan(previewFor(lens, video, limit), null, false, analysis = null, video = video)
+        CaptureMode.VIDEO -> {
+            val video = requireNotNull(config.video) { "Video mode needs a profile" }.size
+            withSmallerPreview { limit ->
+                StreamPlan(previewFor(lens, video, limit), null, false, null, analysis = null, video = video)
             }
         }
     }
+
+    private fun photoPlans(lens: LensCapabilities, config: SessionConfig): List<StreamPlan> {
+        val raw = lens.rawSize.takeIf { config.mode == CaptureMode.PRO && config.raw != RawChoice.OFF }
+        val takesPhoto = raw == null || config.raw != RawChoice.ONLY
+
+        fun plan(yuv: Boolean, live: Boolean, reduced: Boolean = false): StreamPlan {
+            val usual = if (yuv) lens.yuvSizes else lens.jpegSizes
+            val slow = if (yuv) lens.slowYuvSizes else lens.slowJpegSizes
+            val still = if (takesPhoto) (if (reduced) usual else usual + slow).maxBy { it.area } else null
+            val preview = previewFor(lens, still ?: raw!!, if (reduced) HD else FULL_HD)
+            return StreamPlan(preview, still, yuv, raw, if (live) liveSize(lens, preview) else null, video = null)
+        }
+
+        val prefersYuv = takesPhoto && config.format != StillFormat.JPEG && lens.yuvSizes.isNotEmpty()
+        val live = config.liveFrames
+        // Next to other outputs, only a JPEG is guaranteed. It is converted afterwards.
+        val yuvAlways = prefersYuv && raw == null && !live
+        return listOfNotNull(
+            plan(prefersYuv, live),
+            if (prefersYuv && !yuvAlways) plan(yuv = false, live) else null,
+            if (live) plan(yuv = false, live = false) else null,
+            plan(yuvAlways, live = false, reduced = true),
+        )
+    }
+
+    private fun withSmallerPreview(plan: (PixelSize) -> StreamPlan) = listOf(plan(FULL_HD), plan(HD))
+
+    /** Small enough to look at many times a second. */
+    private fun liveSize(lens: LensCapabilities, preview: PixelSize): PixelSize? =
+        lens.yuvSizes.filter { it.fitsIn(VGA) && abs(it.aspect - preview.aspect) <= SAME_ASPECT }.maxByOrNull { it.area }
 
     /** The pictures that codes are read from, or null if the lens cannot provide any. */
     fun analysisSize(lens: LensCapabilities): PixelSize? =

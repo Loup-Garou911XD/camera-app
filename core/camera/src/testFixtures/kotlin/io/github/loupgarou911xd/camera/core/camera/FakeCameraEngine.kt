@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.core.camera
 
 import android.media.Image
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     override val lenses = MutableStateFlow(lenses)
     override val previewSize = MutableStateFlow<PixelSize?>(null)
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
+    override val liveFrames = MutableStateFlow(false)
     override val readings = MutableStateFlow<CameraReadings?>(null)
     override val recentErrors = mutableListOf<String>()
 
@@ -38,6 +40,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
 
     /** When set, photos are not ready until this completes. */
     var exposure: CompletableDeferred<Unit>? = null
+
+    /** Like a camera that cannot deliver live frames next to its other outputs. */
+    var refusesLiveFrames = false
 
     private var owner: Any? = null
     private var sessions = 0
@@ -67,6 +72,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         val failure = nextFailure
         nextFailure = null
         if (failure != null) recentErrors += failure.name
+        liveFrames.value = failure == null && config.liveFrames && !refusesLiveFrames
         state.value = failure?.let { EngineState.Failed(it) } ?: EngineState.Previewing
     }
 
@@ -98,7 +104,13 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         exposure?.await()
         // Like the real camera, which drops a photo when its session is replaced.
         if (session != sessions) throw EngineException(reason = null)
-        return CapturedFrame(ImageData.Jpeg(ByteArray(0)), request.deviceRotation, mirrored = false, result = null)
+        return CapturedFrame(
+            photo = if (config?.raw == RawChoice.ONLY) null else ImageData.Jpeg(ByteArray(0)),
+            raw = null,
+            request.deviceRotation,
+            mirrored = false,
+            result = null,
+        )
     }
 
     override suspend fun startRecording(target: RecordingTarget) {
@@ -132,6 +144,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         if (owner != null && owner !== this.owner) return
         if (state.value is EngineState.Recording) interruptRecording()
         sessions++
+        liveFrames.value = false
         state.value = EngineState.Closed
     }
 

@@ -28,7 +28,8 @@ class CapabilityReaderTest {
                 val offered = listOfNotNull(streams.getOutputSizes(code), streams.getHighResolutionOutputSizes(code))
                     .flatMap { it.toList() }
                 val largest = offered.maxOf { it.width.toLong() * it.height }
-                val planned: PixelSize = StreamPlanner.plan(lens, CaptureMode.PHOTO, format, null).still!!
+                val planned: PixelSize = StreamPlanner
+                    .plans(lens, SessionConfig(lens.id, CaptureMode.PHOTO, format, video = null)).first().still!!
                 assertEquals("${lens.id} $format", largest, planned.width.toLong() * planned.height)
             }
         }

@@ -19,6 +19,7 @@ import androidx.test.rule.GrantPermissionRule
 import io.github.loupgarou911xd.camera.core.camera.camera2.Camera2Engine
 import io.github.loupgarou911xd.camera.core.camera.camera2.CapabilityReader
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
+import io.github.loupgarou911xd.camera.core.settings.RawChoice
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -150,10 +151,10 @@ class Camera2EngineTest {
     fun jpegCaptureHasThePlannedSize() = runBlocking {
         for (lens in lenses()) {
             engine.open(photoOf(lens, StillFormat.JPEG))
-            val planned = StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.JPEG, null).still!!
+            val planned = StreamPlanner.plans(lens, photoOf(lens, StillFormat.JPEG)).first().still!!
 
             engine.capture(StillRequest(0)).use { frame ->
-                val bytes = (frame.image as ImageData.Jpeg).bytes
+                val bytes = (frame.photo as ImageData.Jpeg).bytes
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 assertEquals(planned, PixelSize(bounds.outWidth, bounds.outHeight))
@@ -169,7 +170,7 @@ class Camera2EngineTest {
             if (step == Camera2Engine.Step.RELEASE_FOCUS) throw CameraAccessException(CameraAccessException.CAMERA_ERROR)
         }
         engine.capture(StillRequest(0)).use { frame ->
-            assertTrue((frame.image as ImageData.Jpeg).bytes.isNotEmpty())
+            assertTrue((frame.photo as ImageData.Jpeg).bytes.isNotEmpty())
         }
     }
 
@@ -246,14 +247,96 @@ class Camera2EngineTest {
     fun yuvCaptureComesWithItsOwnResult() = runBlocking {
         val lens = lenses().first()
         engine.open(photoOf(lens, StillFormat.PNG))
-        val planned = StreamPlanner.plan(lens, CaptureMode.PHOTO, StillFormat.PNG, null).still!!
+        val planned = StreamPlanner.plans(lens, photoOf(lens, StillFormat.PNG)).first().still!!
 
         repeat(3) {
             engine.capture(StillRequest(0)).use { frame ->
-                val image = (frame.image as ImageData.Yuv).image
+                val image = (frame.photo as ImageData.Yuv).image
                 assertEquals(planned, PixelSize(image.width, image.height))
                 assertEquals(image.timestamp, frame.result!![CaptureResult.SENSOR_TIMESTAMP])
             }
+        }
+    }
+
+    private fun rawLens(): LensCapabilities {
+        val lens = lenses().firstOrNull { it.rawSize != null }
+        assumeTrue("No lens with RAW", lens != null)
+        return lens!!
+    }
+
+    private fun proOf(lens: LensCapabilities, format: StillFormat, raw: RawChoice, liveFrames: Boolean = false) =
+        SessionConfig(lens.id, CaptureMode.PRO, format, video = null, raw = raw, liveFrames = liveFrames)
+
+    @Test
+    fun rawAndPhotoShareOneResult() = runBlocking {
+        val lens = rawLens()
+        for (format in listOf(StillFormat.JPEG, StillFormat.HEIC)) {
+            engine.open(proOf(lens, format, RawChoice.WITH_PHOTO))
+            repeat(3) {
+                engine.capture(StillRequest(0)).use { frame ->
+                    val raw = frame.raw!!
+                    assertEquals(ImageFormat.RAW_SENSOR, raw.image.format)
+                    assertEquals(lens.rawSize, PixelSize(raw.image.width, raw.image.height))
+                    assertEquals(frame.result!![CaptureResult.SENSOR_TIMESTAMP], raw.image.timestamp)
+                    when (val photo = frame.photo!!) {
+                        is ImageData.Jpeg -> assertTrue(photo.bytes.isNotEmpty())
+                        is ImageData.Yuv -> assertEquals(raw.image.timestamp, photo.image.timestamp)
+                    }
+                }
+            }
+            assertEquals(0, engine.openStillImages)
+        }
+    }
+
+    @Test
+    fun rawOnlyBringsNoPhoto() = runBlocking {
+        engine.open(proOf(rawLens(), StillFormat.JPEG, RawChoice.ONLY))
+        engine.capture(StillRequest(0)).use { frame ->
+            assertEquals(null, frame.photo)
+            assertTrue(frame.raw!!.image.planes[0].buffer.hasRemaining())
+        }
+    }
+
+    @Test
+    fun aThirdRawPictureWaitsForRoom() = runBlocking {
+        engine.open(proOf(rawLens(), StillFormat.JPEG, RawChoice.ONLY))
+        val held = List(2) { engine.capture(StillRequest(0)) }
+        val third = async(Dispatchers.Default) { engine.capture(StillRequest(0)) }
+        delay(1_500)
+        assertTrue("The third picture did not wait", third.isActive)
+        held.first().close()
+        withTimeout(5_000) { third.await() }.close()
+        held.last().close()
+        assertEquals(0, engine.openStillImages)
+    }
+
+    @Test
+    fun liveFramesRunNextToPhotos() = runBlocking {
+        val lens = rawLens()
+        val analysed = AtomicInteger()
+        engine.setAnalyzer { analysed.incrementAndGet() }
+        for (raw in RawChoice.entries) {
+            engine.open(proOf(lens, StillFormat.JPEG, raw, liveFrames = true))
+            assertTrue("$raw", engine.liveFrames.value)
+            engine.capture(StillRequest(0)).close()
+            val before = analysed.get()
+            withTimeout(5_000) { while (analysed.get() < before + 5) delay(50) }
+        }
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        assertEquals(false, engine.liveFrames.value)
+    }
+
+    @Test
+    fun refusedOutputsFallBack() = runBlocking {
+        val attempts = AtomicInteger()
+        engine.beforeStep = { step ->
+            require(step != Camera2Engine.Step.CONFIGURE_OUTPUTS || attempts.incrementAndGet() > 2)
+        }
+        engine.open(proOf(rawLens(), StillFormat.HEIC, RawChoice.WITH_PHOTO, liveFrames = true))
+        assertEquals(EngineState.Previewing, engine.state.value)
+        assertEquals(false, engine.liveFrames.value)
+        engine.capture(StillRequest(0)).use { frame ->
+            assertTrue(frame.photo is ImageData.Jpeg && frame.raw != null)
         }
     }
 
@@ -293,7 +376,7 @@ class Camera2EngineTest {
         val frame = engine.capture(StillRequest(0))
         engine.close()
 
-        val luma = (frame.image as ImageData.Yuv).image.planes[0].buffer
+        val luma = (frame.photo as ImageData.Yuv).image.planes[0].buffer
         var sum = 0L
         while (luma.hasRemaining()) sum += luma.get().toInt() and 0xFF
         frame.close()
