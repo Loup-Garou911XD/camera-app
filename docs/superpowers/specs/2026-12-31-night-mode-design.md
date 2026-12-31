@@ -36,7 +36,7 @@ HDR for bright scenes, panorama, RAW output from night photos, night video, shar
 |---|---|---|
 | Longest single shot | 1/15 s | 1 s |
 | Number of shots | 6 to 15 | 6 to 15 |
-| Longest total | 3 s | 10 s |
+| Longest total, from the first shot | 3 s | 10 s |
 
 - The gyroscope decides which column applies, over the half second before the press. Without a gyroscope, the phone counts as held in the hand.
 - All shots share one exposure, focus and white balance, which are fixed when the shutter is pressed. The darker the scene, the more shots.
@@ -50,12 +50,12 @@ HDR for bright scenes, panorama, RAW output from night photos, night video, shar
 2. **Alignment:** every other shot is compared with the base in small tiles, from a coarse to a fine copy of the picture, to at least half a pixel. Small rotations are covered because each tile moves by itself.
 3. **Averaging:** a tile counts fully if it differs from the base only as much as noise explains. The more it differs, the less it counts. Where something moved, only the base remains, so there are no ghosts. The change between areas is gradual.
 4. **Noise that is left:** areas that rest on few shots are smoothed lightly, colour more than brightness, so that they do not stand out.
-5. **Brightness:** the picture is brightened by a smooth curve that keeps black dark and lights unclipped. The result should look like the scene at night, not like day. If the picture is still very dark, it is brightened further, in the deepest darkness up to 12 times in the hand and 28 times lying still. The owner chose these limits from real shots.
+5. **Brightness:** the picture is brightened by a smooth curve that keeps black dark and lights unclipped. The result should look like the scene at night, not like day. If the picture is still very dark, it is brightened further, in the deepest darkness up to 12 times in the hand and 28 times lying still. The owner chose these limits from real shots. The more it is brightened, the earlier the curve bends, so that lamps keep their shape.
 
 - Shots are merged as they arrive, so that no more than four are in memory. Sums are kept with 16 bits.
 - Pictures above 16 megapixels use the lens's next smaller size.
 - If merging fails or memory runs out, the base shot is saved as an ordinary photo, and the app says so.
-- Merging runs outside the screen, so leaving the app does not lose the photo. It counts as one waiting save.
+- Merging runs outside the screen, so leaving the app does not lose the photo. It takes the room of two waiting saves, so one can wait while the next is taken. If memory runs out in the last step, the photo is saved without the final smoothing.
 
 ## Details in the file
 

@@ -33,6 +33,8 @@ Delete the photos and videos you took when you are done.
 - [ ] A night photo from the hand and one lying still are clearly better than ordinary photos of the same dark scene.
 - [ ] Someone walking through leaves no second outline.
 - [ ] The photo is saved within 4 seconds after the last shot, and the next one can be taken meanwhile.
+- [ ] With the self-timer, switching the light off during the countdown still gives a photo.
+- [ ] A lamp in a dark room keeps its shape and colour.
 - [ ] Stopping early, leaving the app and turning the phone away each still save one photo.
 - [ ] TalkBack reads the moon with its state, and "Hold still".
 
