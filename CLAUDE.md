@@ -30,7 +30,7 @@ Device tests run on real phones too unless `ANDROID_SERIAL` selects the emulator
 - Force-stop `io.github.loupgarou911xd.camera.debug` before device tests. If it holds the camera, the engine tests fail with `IN_USE`.
 - Layouts must also work on a small screen: repeat the `:app` and `:feature:capture` device tests with `adb shell 'wm size 320x640; wm density 160'`, then `wm size reset; wm density reset`.
 - A few tests are skipped unless asked for by argument, such as `ContinuousCaptureTest#measureGaps` with `gapSeconds`. Lock screen tests set a PIN and run only on the emulator.
-- The emulated cameras can show our own generated pictures, and heat, battery and the headset button can be faked. `docs/devices/emulator.md` has the recipes, and `scripts/emulator-scene.py` draws a test panorama and tilts the phone in it. Use these before asking for a test on a real phone.
+- The emulated cameras can show our own generated pictures, and heat, battery and the headset button can be faked. `docs/devices/emulator.md` has the recipes, and `scripts/emulator-scene.py` draws a test panorama and tilts the phone in it. `scripts/emulator-feed.py` plays our own films through the camera, and `scripts/emulator-light.py` changes light and moves something in front of the camera with manual exposure. Use these before asking for a test on a real phone.
 
 CI (`.github/workflows/ci.yml`) runs on every push and cancels an earlier run on the same branch. The repository is private, so its minutes count.
 
@@ -60,8 +60,11 @@ CI (`.github/workflows/ci.yml`) runs on every push and cancels an earlier run on
 - With `PrivacyLevel.PRIVATE`, `JpegSanitizer`, `Mp4Sanitizer` and `DngSanitizer` remove details, and names are random. If cleaning fails, nothing is saved silently: `SaveResult.StripFailed` makes the user decide.
 - RAW and photo are saved as two files with one name. `SaveResult.Saved.missing` names a half that was lost.
 
+**Merging (`core:imaging`).** Plain Kotlin without Android, so it is tested on the JVM with drawn scenes (`Scenes` in `testFixtures`). `Aligner` finds how each shot moved, `Merger` averages what fits the base shot and leaves out what moved, and `Brightness` undoes the camera's curve and brightens. Memory is tight: pictures have at most 16 megapixels, buffers are reused, and no more than four shots are open at once.
+
 **Capture screen (`feature:capture`).** `CaptureViewModel` exposes one immutable `CaptureUiState`, and `CaptureContent` draws any state without a camera, which is how the screen tests work.
-- Pro dial, live aids and series are separate parts, each with its own controller, actions, composables and strings file. They reach the rest only through `ShotContext`; test them alone with `FakeShotContext`.
+- Pro dial, live aids, series and night photos are separate parts, each with its own controller, actions, composables and strings file. They reach the rest only through `ShotContext`; test them alone with `FakeShotContext`.
+- `NightController` takes night photos in Photo mode. The session must be opened with `forMerging`, so the camera restarts when the moon lights up. The shots are merged while they arrive, and `PhotoSource.Made` finishes the picture only when the saver asks for it.
 - Once a photo is being taken it runs under `NonCancellable`. While `isOccupied` is true, nothing may restart the camera.
 - In reverse landscape, `LocalHalfTurn` mirrors the layout so that each control stays at the same place on the phone. Use `turningRow` and `turningColumn` for new rows and columns.
 

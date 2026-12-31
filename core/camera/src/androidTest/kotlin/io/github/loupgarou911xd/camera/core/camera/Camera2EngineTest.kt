@@ -24,9 +24,11 @@ import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -243,6 +245,28 @@ class Camera2EngineTest {
         assertEquals(null, engine.readings.value)
     }
 
+    /** The camera still delivers what it had begun, which must not count for the next lens. */
+    @Test
+    fun noReadingComesAfterClosing() = runBlocking {
+        engine.open(photoOf(lenses().first(), StillFormat.JPEG))
+        withTimeout(5_000) { engine.readings.first { it != null } }
+        var closing: Job? = null
+        // Unconfined runs on the camera thread and holds it up, so that results are waiting when closing is asked
+        // for. Android passes each of them through the thread's queue twice, and closing comes in between.
+        val holdingUp = launch(Dispatchers.Unconfined) {
+            engine.readings.drop(1).first { it != null }
+            closing = launch(Dispatchers.Default) {
+                delay(200)
+                engine.close()
+            }
+            Thread.sleep(400)
+        }
+        withTimeout(5_000) { holdingUp.join() }
+        closing!!.join()
+        delay(300)
+        assertEquals(null, engine.readings.value)
+    }
+
     @Test
     fun yuvCaptureComesWithItsOwnResult() = runBlocking {
         val lens = lenses().first()
@@ -354,6 +378,21 @@ class Camera2EngineTest {
 
         engine.beforeStep = {}
         engine.cameraIsFree("another")
+        withTimeout(5_000) { engine.state.first { it == EngineState.Previewing } }
+    }
+
+    /** When Android's camera process dies, the camera is unknown for a moment. */
+    @Test
+    fun aCameraThatIsGoneStartsOnceItIsBack() = runBlocking<Unit> {
+        val lens = lenses().first()
+        engine.beforeStep = { step ->
+            if (step == Camera2Engine.Step.OPEN_DEVICE) throw IllegalArgumentException("Unknown device")
+        }
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        assertEquals(EngineState.Failed(FailureReason.DISCONNECTED), engine.state.value)
+
+        engine.beforeStep = {}
+        engine.cameraIsFree(lens.id.cameraId)
         withTimeout(5_000) { engine.state.first { it == EngineState.Previewing } }
     }
 

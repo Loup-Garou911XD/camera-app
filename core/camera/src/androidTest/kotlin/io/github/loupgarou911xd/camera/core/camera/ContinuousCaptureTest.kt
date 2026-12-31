@@ -4,9 +4,11 @@ package io.github.loupgarou911xd.camera.core.camera
 import android.Manifest
 import android.content.Context
 import android.graphics.ImageFormat
+import android.hardware.camera2.CaptureResult
 import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,6 +24,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.take
@@ -107,6 +110,65 @@ class ContinuousCaptureTest {
             }
             assertEquals(5, starts.size)
             assertEquals(starts.distinct().sorted(), starts)
+        }
+    }
+
+    private suspend fun openForMerging() {
+        assumeTrue("Cannot merge", lens.canMerge)
+        engine.open(SessionConfig(lens.id, CaptureMode.PHOTO, StillFormat.JPEG, video = null, forMerging = true))
+        assertTrue(engine.uncompressed.value)
+    }
+
+    @Test
+    fun shotsForMergingAreAlike() = runBlocking {
+        openForMerging()
+        val seen = mutableListOf<List<Any?>>()
+        val manual = ManualControls(ManualExposure(400, 40_000_000), whiteBalance = WhiteBalance.Locked)
+        withTimeout(20_000) {
+            engine.captureContinuously(StillRequest(0, manual, plain = true)).take(8).collect { frame ->
+                frame.use {
+                    val picture = (it.photo as ImageData.Yuv).image
+                    val result = it.result!!
+                    seen += listOf(
+                        picture.width,
+                        result[CaptureResult.SENSOR_SENSITIVITY],
+                        result[CaptureResult.SENSOR_EXPOSURE_TIME]!! / 1_000_000,
+                        result[CaptureResult.COLOR_CORRECTION_GAINS],
+                    )
+                }
+            }
+        }
+        assertEquals(8, seen.size)
+        assertEquals("$seen", 1, seen.distinct().size)
+        assertEquals(400, seen.first()[1])
+        assertEquals(40L, seen.first()[2])
+        withTimeout(3_000) { while (engine.openStillImages > 0) delay(20) }
+
+        open()
+        assertEquals(false, engine.uncompressed.value)
+    }
+
+    /** Automatic focus has already brought the lens there, so nothing has to be waited for. */
+    @Test
+    fun shotsAtTheDistanceOfThePreviewStartAtOnce() = runBlocking {
+        openForMerging()
+        val distance = withTimeout(5_000) { engine.readings.filterNotNull().first() }.focusDioptres
+        assumeTrue(distance != null)
+        delay(500)
+        val manual = ManualControls(ManualExposure(400, 40_000_000), focusDioptres = distance, WhiteBalance.Locked)
+        val start = SystemClock.elapsedRealtime()
+        engine.captureContinuously(StillRequest(0, manual, plain = true)).first().close()
+        val took = SystemClock.elapsedRealtime() - start
+        assertTrue("The first shot took $took ms", took < 1_300)
+    }
+
+    /** With a curve of our own, the OnePlus 10R gives almost black pictures. */
+    @Test
+    fun plainShotsAreNotSharpenedAndKeepTheCurveOfTheCamera() = runBlocking {
+        openForMerging()
+        engine.capture(StillRequest(0, plain = true)).use { frame ->
+            assertEquals(CaptureResult.EDGE_MODE_OFF, frame.result!![CaptureResult.EDGE_MODE])
+            assertTrue(frame.result!![CaptureResult.TONEMAP_MODE] != CaptureResult.TONEMAP_MODE_CONTRAST_CURVE)
         }
     }
 

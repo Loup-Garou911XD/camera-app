@@ -24,6 +24,7 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -39,8 +40,13 @@ internal class FakeSaver : PhotoSaver {
     val jobs = mutableListOf<PhotoJob>()
     var result: SaveResult = SaveResult.Saved("content://1", usedFallbackFolder = false)
 
+    /** When set, saves are not done until this completes. */
+    var pending: CompletableDeferred<Unit>? = null
+
     override suspend fun save(job: PhotoJob): SaveResult {
         jobs += job
+        val result = result
+        pending?.await()
         return result
     }
 }
@@ -112,6 +118,8 @@ internal class FakeShotContext(
 ) : ShotContext {
     override val cameras = MutableStateFlow(CameraSetup(mode, lens, isOpen = true))
     override val camera get() = cameras.value
+    override val deviceRotation = 0
+    override fun tiltForPhoto(): Float? = null
 
     /** Every photo that was asked for, with its own values and name. */
     val shots = mutableListOf<Pair<ManualControls?, String?>>()

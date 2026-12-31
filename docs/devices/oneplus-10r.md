@@ -28,4 +28,9 @@ Primary test phone. Read over adb with `dumpsys media.camera` on 2026-12-29.
 - Exposure and focus bracketing, and auto-level on the back camera, checked on 2026-12-31.
 - Star trails on 2026-12-31: 15 shots of 4 s, photo saved 0.4 s after Stop, camera ready after 5.7 s, about 160 to 180 MB of memory. Leaving the app keeps the picture so far.
 - After half an hour of camera use while charging, Android reported "severe" heat (45 C at the back).
+- Night shots recorded on 2026-12-31 in a very dark room: 15 of 1/15 s at ISO 6400 in the hand, 10 of 1 s at ISO 640 lying still. Merged, both are clearly better than one shot, and an arm moving through the picture leaves no trace.
+- Colour noise in the dark is far stronger than brightness noise, up to 50 times what brightness lets expect. The merging allows for it.
+- A custom tone curve is applied wrongly: pictures are nearly black, and the result reports a curve of zeros. Night photos therefore keep the camera's own curve.
+- Merging 12 shots of 12.6 megapixels took 5.5 s the first time and about 4 s after that, in a debug build.
+- An app is frozen soon after the screen turns off, so the screen must stay on while a device test runs.
 - Not checked on this phone: a wired headset, TalkBack in Pro, live peaking while focusing, exposures at night.

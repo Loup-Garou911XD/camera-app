@@ -19,6 +19,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     override val previewSize = MutableStateFlow<PixelSize?>(null)
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
     override val liveFrames = MutableStateFlow(false)
+    override val uncompressed = MutableStateFlow(false)
     override val readings = MutableStateFlow<CameraReadings?>(null)
     override val recentErrors = mutableListOf<String>()
 
@@ -44,8 +45,14 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     /** When set, photos are not ready until this completes. */
     var exposure: CompletableDeferred<Unit>? = null
 
+    /** When set, the camera is not open until this completes. */
+    var opening: CompletableDeferred<Unit>? = null
+
     /** Like a camera that cannot deliver live frames next to its other outputs. */
     var refusesLiveFrames = false
+
+    /** Like a camera that delivers only JPEG next to its other outputs. */
+    var refusesMerging = false
 
     private var owner: Any? = null
     private var sessions = 0
@@ -71,10 +78,11 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         sessions++
         this.config = config
         state.value = EngineState.Opening
-        yield()
+        opening?.await() ?: yield()
         val failure = nextFailure
         nextFailure = null
         if (failure != null) recentErrors += failure.name
+        uncompressed.value = failure == null && config.forMerging && !refusesMerging
         liveFrames.value = failure == null && config.liveFrames && !refusesLiveFrames
         state.value = failure?.let { EngineState.Failed(it) } ?: EngineState.Previewing
     }
@@ -176,6 +184,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         sessions++
         series?.close(EngineException(reason = null))
         liveFrames.value = false
+        uncompressed.value = false
         state.value = EngineState.Closed
     }
 

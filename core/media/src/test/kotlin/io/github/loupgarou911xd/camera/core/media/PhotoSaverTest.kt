@@ -357,4 +357,22 @@ class PhotoSaverTest {
         assertTrue(result.retryAsIs() is SaveResult.Saved)
         assertEquals(setOf("random.dng", "random.jpg"), storage.published.keys)
     }
+
+    @Test
+    fun `a merged photo that waits takes the room of two`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val saver = saver(FakeEncoder { gate.await(); picture })
+        fun merged() = job().copy(source = PhotoSource.Made(make = { error("Not needed") }, onClose = {}))
+
+        launch { saver.save(merged()) }
+        runCurrent()
+        assertFalse("The next one can be taken", saver.busy.value)
+        launch { saver.save(merged()) }
+        runCurrent()
+        assertTrue("A third would not fit", saver.busy.value)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(saver.busy.value)
+    }
 }

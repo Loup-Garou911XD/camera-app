@@ -27,6 +27,19 @@ Delete the photos and videos you took when you are done.
 - [ ] After Stop, star trails are saved at once, and the camera is ready again within a minute.
 - [ ] The button on a wired headset takes one photo. A double press takes none.
 
+## Night photos
+
+`NightModeTest` checks the moon, two photos in a row and the self-timer with made-up darkness on the emulator. The points below are for a real dark room.
+
+- [ ] With Auto, the moon lights up about a second after it gets dark, once, and goes out in light.
+- [ ] A night photo from the hand and one lying still are clearly better than ordinary photos of the same dark scene.
+- [ ] Someone walking through leaves no second outline.
+- [ ] The photo is saved within 4 seconds after the last shot, and the next one can be taken meanwhile.
+- [ ] With the self-timer, switching the light off during the countdown still gives a photo.
+- [ ] A lamp in a dark room keeps its shape and colour.
+- [ ] Stopping early, leaving the app and turning the phone away each still save one photo.
+- [ ] TalkBack reads the moon with its state, and "Hold still".
+
 ## Video
 
 - [ ] Every quality and format offered in settings records and plays with sound.

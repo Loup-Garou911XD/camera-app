@@ -19,10 +19,73 @@ So manual exposure, long exposures, RAW and all outputs together can be tested h
 - That focus distance, white balance and exposure change the picture as expected.
 - Exposures longer than 10 s, and the gaps between them.
 - That a phone maker's camera accepts all outputs together, and how it refuses them.
-- Colour and noise details in DNG files from a real sensor.
+- Colour and noise details in DNG files from a real sensor, and noise in night photos: the emulated pictures have none.
+- Custom brightness curves. The emulator ignores them but reports that it used them.
 - Peaking on real scenes, battery use and heat during star trails, and the headset button.
 
-## Feeding the cameras other pictures
+## Which camera for what
+
+| Start with | Shows | Has | Lacks |
+|---|---|---|---|
+| `-camera-back emulated` | A house of 20x20 tiles, with a shaking hand | ISO, shutter, RAW, Pro, night photos | Noise, focus, white balance, flash light, exposure that follows the scene |
+| `-camera-back environment` | Our own film, picture, panorama or colour, changed while it runs | Preview, photo, video, scan, histogram | ISO, shutter, RAW, Pro, night photos |
+
+## Our own films and pictures
+
+The emulator can change what the `environment` camera shows at any time, also without a window. It needs a file
+`environment.ini` in the AVD when it starts, or it refuses later changes. Delete the file afterwards.
+
+```sh
+scripts/emulator-feed.py draw count /tmp/count.mp4
+printf 'version=1\nscene.mode=color:#808080\nbackground.enabled=false\n' > ~/.android/avd/camera-test.avd/environment.ini
+# Start the emulator with the usual options, but with -camera-back environment -camera-front environment
+scripts/emulator-feed.py show videofile:/tmp/count.mp4     # also imagefile:, image360: and color:#000000
+scripts/emulator-feed.py pause                             # and play
+scripts/emulator-feed.py frames recording.mp4              # reads the number in every recorded frame
+```
+
+- Films play at 30 pictures a second and start again at the end. They have no sound for the microphone.
+- An upright phone shows only the left 900 of 1600 columns of a 1600x1200 picture, and 675 in video. The script draws
+  for that. In landscape the whole picture is seen.
+- White arrives as 235 and black as 16, so the zebra never shows. Test it on the sky of the house instead.
+- `draw code /tmp/code.png TEXT` makes a QR code, or a barcode from 13 digits.
+- `image360:` with `scripts/emulator-scene.py turn 0 Y 0` turns the phone to the side, for panoramas.
+- `emulator-feed.py` needs numpy, OpenCV, ffmpeg, curl, qrencode and zbarimg.
+- Never use `webcam` as a source: it shows the real room.
+
+Measured on 2026-12-31 with emulator 37.3.10: a recording of 9.8 s had 296 frames at 30.0 per second, of which 294 were
+new, one repeated and one skipped.
+
+## Night photos with noise, shake and somebody walking
+
+The `environment` camera cannot take night photos, so noisy shots are drawn and merged on the computer:
+
+```sh
+scripts/emulator-feed.py shots /tmp/clean clean; scripts/emulator-feed.py shots /tmp/noisy
+for s in clean noisy; do NIGHT_SHOTS=/tmp/$s ./gradlew :core:imaging:testDebugUnitTest --rerun --tests '*RealShotsTest'; done
+scripts/emulator-feed.py rest /tmp/clean/single.png /tmp/noisy/single.png /tmp/noisy/merged.png
+```
+
+Noise fell from 5.8 to 1.7, and the walker had one outline. `lamp` instead of `clean` turns up the light halfway. The
+noise is a model, not a recording of a sensor.
+
+## Light and movement in front of the camera with manual exposure
+
+`scripts/emulator-light.py` writes into the memory of the camera process of the `emulated` camera. It needs `adb root`,
+which this image allows. Everything is gone after a restart.
+
+```sh
+scripts/emulator-light.py sun 5000       # dusk at once; 100000 is the usual day
+scripts/emulator-light.py walk 12        # a pillar crosses the picture in 12 s, also during a night photo
+scripts/emulator-light.py tiles FILE     # our own picture of 20x20 tiles, from the next opening of a camera on
+scripts/emulator-light.py lenses two     # a second back lens instead of the front camera: a 0.5x button appears
+scripts/emulator-light.py restore        # also shows what the app does when the camera process dies
+```
+
+The automatic exposure of this camera ignores the picture and stays at ISO 100, so the moon never lights up by itself.
+Set night photos to On. Colours of `tiles` are only roughly right.
+
+## Panoramas and tilting the phone
 
 `-camera-back` and `-camera-front` also take `imagefile:<file>`, `videofile:<file>` and `image360:<file>` instead of `emulated`. These cameras have no manual control and no RAW, so Pro does not appear with them.
 
@@ -42,6 +105,22 @@ scripts/emulator-scene.py turn 0 0 -8; scripts/emulator-scene.py gravity 8; slee
 ```
 
 For Pro features, give pictures to the code directly. `StarTrailsPictureTest` stacks shots of a drawn, turning sky this way.
+
+## Darkness
+
+The emulated scene is always bright, but short exposures make it dark. `RecordShotsTest` takes the shots of a night photo that way, and `RealShotsTest` merges them on the computer:
+
+```sh
+T=io.github.loupgarou911xd.camera.feature.capture
+./gradlew :feature:capture:assembleDebugAndroidTest
+adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
+adb shell pm grant $T.test android.permission.CAMERA
+adb shell am instrument -w -e class $T.RecordShotsTest -e nightShots dark -e iso 100 -e shutterUs 60 $T.test/androidx.test.runner.AndroidJUnitRunner
+adb pull /sdcard/Android/data/$T.test/files/night/dark /tmp/
+NIGHT_SHOTS=/tmp/dark ./gradlew :core:imaging:testDebugUnitTest --rerun --tests '*RealShotsTest'
+```
+
+`about.txt` holds the brightening, which can be changed before merging. The scene shakes a little between shots, which shows whether merging leaves traces. `CompareSettingsTest` with `-e compareSettings true` logs how bright pictures get with each way of asking for plain shots.
 
 ## Faking the state of the phone
 

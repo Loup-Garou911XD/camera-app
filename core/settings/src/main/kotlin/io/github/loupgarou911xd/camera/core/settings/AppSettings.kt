@@ -32,6 +32,7 @@ data class AppSettings(
     val trailMinutes: Int = 30,
     val keepTrailShots: Boolean = false,
     val headsetShutter: Boolean = true,
+    val night: NightChoice = NightChoice.AUTO,
 ) {
     companion object {
         val EXPOSURE_SHOTS = listOf(3, 5, 7)

@@ -28,6 +28,19 @@ sealed interface PhotoSource : AutoCloseable {
         override fun close() = onClose()
     }
 
+    /** The pixels of a picture, one row at a time. */
+    interface Rows {
+        val width: Int
+        val height: Int
+
+        fun row(y: Int, argb: IntArray)
+    }
+
+    /** Not yet turned, and finished only when it is saved. [make] is called once. */
+    class Made(val make: suspend () -> Rows, private val onClose: () -> Unit = {}) : PhotoSource {
+        override fun close() = onClose()
+    }
+
     /** Made by the app and already upright, so it is neither turned nor straightened. */
     class Picture(val bitmap: Bitmap, private val onClose: () -> Unit = bitmap::recycle) : PhotoSource {
         override fun close() = onClose()

@@ -31,6 +31,9 @@ interface CameraEngine {
     /** Whether the analyzer receives frames. False if the camera refused them next to its other outputs. */
     val liveFrames: StateFlow<Boolean>
 
+    /** Whether photos come uncompressed, as a session for merging asks for. */
+    val uncompressed: StateFlow<Boolean>
+
     /** Updated a few times a second while the camera is open. */
     val readings: StateFlow<CameraReadings?>
 
@@ -109,6 +112,8 @@ data class SessionConfig(
     /** Only used in Pro mode, on lenses that have it. */
     val raw: RawChoice = RawChoice.OFF,
     val liveFrames: Boolean = false,
+    /** Photos then come uncompressed, whatever the format. Only used in Photo mode, on lenses that can do it. */
+    val forMerging: Boolean = false,
 )
 
 enum class FlashMode { OFF, AUTO, ON, TORCH }
@@ -126,9 +131,9 @@ data class CaptureControls(
 
 /**
  * [deviceRotation] is in degrees clockwise: 0, 90, 180 or 270. [manual] replaces the current manual controls
- * for this photo only.
+ * for this photo only. With [plain], the camera smooths and sharpens as little as it can.
  */
-data class StillRequest(val deviceRotation: Int, val manual: ManualControls? = null)
+data class StillRequest(val deviceRotation: Int, val manual: ManualControls? = null, val plain: Boolean = false)
 
 sealed interface ImageData : AutoCloseable {
     class Jpeg(val bytes: ByteArray) : ImageData {

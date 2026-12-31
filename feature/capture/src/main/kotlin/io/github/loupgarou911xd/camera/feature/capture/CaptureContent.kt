@@ -146,6 +146,7 @@ internal fun CaptureContent(
                 modifier = Modifier.align(Alignment.Center).background(SCRIM, CircleShape).padding(horizontal = 16.dp),
             )
         }
+        state.night.progress?.let { NightProgress(it, Modifier.align(Alignment.Center)) }
         state.countdown?.let {
             Text(
                 it.toString(),
@@ -421,34 +422,51 @@ private fun TopRow(
                 onSelect = actions::onTimer,
             )
         }
+        NightButton(state, actions.night)
         if (state.mode.takesPhotos) AidsButton(state, actions.aids)
         PrivacyButton(state.settings.privacy, actions::onPrivacy)
         if (onOpenSettings != null) {
-            PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onOpenSettings)
+            PictureButton(UiR.drawable.ic_settings, stringResource(R.string.settings), onClick = onOpenSettings)
         }
     }
 }
 
 @Composable
-private fun PictureButton(@DrawableRes icon: Int, label: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(48.dp).background(SCRIM, CircleShape)) {
-        Icon(painterResource(icon), contentDescription = label, tint = Color.White)
+private fun PictureButton(
+    @DrawableRes icon: Int,
+    label: String,
+    enabled: Boolean = true,
+    isLit: Boolean = false,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier
+            .size(48.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .background(if (isLit) Color.White else SCRIM, CircleShape),
+    ) {
+        Icon(painterResource(icon), contentDescription = label, tint = if (isLit) Color.Black else Color.White)
     }
 }
 
 @Composable
-private fun <T> ChoiceMenu(
+internal fun <T> ChoiceMenu(
     @DrawableRes icon: Int,
     @StringRes label: Int,
     options: List<T>,
     selected: T,
     name: @Composable (T) -> String,
     onSelect: (T) -> Unit,
+    enabled: Boolean = true,
+    /** Shows that it has an effect right now. */
+    isLit: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     val locale = LocalConfiguration.current.locales[0]
     Box {
-        PictureButton(icon, stringResource(label, name(selected).lowercase(locale))) { open = true }
+        PictureButton(icon, stringResource(label, name(selected).lowercase(locale)), enabled, isLit) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (option in options) {
                 DropdownMenuItem(
@@ -597,10 +615,10 @@ private fun ShutterRow(state: CaptureUiState, actions: CaptureActions, onOpenLas
                 PictureButton(
                     if (paused) R.drawable.ic_play else R.drawable.ic_pause,
                     stringResource(if (paused) R.string.resume_recording else R.string.pause_recording),
-                    actions::onPause,
+                    onClick = actions::onPause,
                 )
             } else if (state.canFlip && !state.isOccupied) {
-                PictureButton(R.drawable.ic_flip, stringResource(R.string.flip_camera), actions::onFlipCamera)
+                PictureButton(R.drawable.ic_flip, stringResource(R.string.flip_camera), onClick = actions::onFlipCamera)
             }
         }
     }
@@ -612,13 +630,13 @@ private fun Shutter(state: CaptureUiState, actions: CaptureActions) {
     val label = stringResource(
         when {
             counting -> R.string.stop_timer
-            state.series.isRunning -> R.string.stop_series
+            state.series.isRunning || state.night.isRunning -> R.string.stop_series
             state.isRecording -> R.string.stop_recording
             state.mode == CaptureMode.VIDEO -> R.string.record_video
             else -> R.string.take_photo
         },
     )
-    val showsStop = state.isRecording || state.series.isRunning
+    val showsStop = state.isRecording || state.series.isRunning || state.night.isRunning
     val shape = if (showsStop) MaterialTheme.shapes.small else CircleShape
     val fill = if (state.mode == CaptureMode.VIDEO) RECORD_RED else Color.White
     val enabled = state.shutterEnabled || counting

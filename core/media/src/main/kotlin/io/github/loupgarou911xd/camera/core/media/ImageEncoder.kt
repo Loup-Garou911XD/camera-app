@@ -55,7 +55,7 @@ class AndroidImageEncoder(
     override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
         withContext(Dispatchers.Default) { upright(source, rotation, mirrored) }
 
-    private fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap {
+    private suspend fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap {
         if (source is PhotoSource.Picture) return source.bitmap
         beforeDecoding()
         return turn(toBitmap(source), rotation, mirrored)
@@ -86,12 +86,23 @@ class AndroidImageEncoder(
         }
     }
 
-    private fun toBitmap(source: PhotoSource): Bitmap = when (source) {
+    private suspend fun toBitmap(source: PhotoSource): Bitmap = when (source) {
         is PhotoSource.Jpeg -> BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.size)
             ?: throw IOException("The camera returned an unreadable JPEG")
 
         is PhotoSource.Yuv -> yuvToBitmap(source)
         is PhotoSource.Picture -> source.bitmap
+        is PhotoSource.Made -> rowsToBitmap(source.make())
+    }
+
+    private fun rowsToBitmap(rows: PhotoSource.Rows): Bitmap {
+        val bitmap = Bitmap.createBitmap(rows.width, rows.height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(rows.width)
+        for (y in 0 until rows.height) {
+            rows.row(y, pixels)
+            bitmap.setPixels(pixels, 0, rows.width, 0, y, rows.width, 1)
+        }
+        return bitmap
     }
 
     /** Converts one row at a time to keep only a single full-size copy in memory. */

@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.core.camera
 
 import kotlin.math.log2
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,5 +67,27 @@ class ManualControlsTest {
 
     private fun assertEvenSteps(values: List<Double>) = values.zipWithNext { a, b ->
         assertTrue("$a then $b", b > a && log2(b / a) <= 0.36)
+    }
+
+    @Test
+    fun `amplification after the sensor counts as ISO`() {
+        assertEquals(800, effectiveIso(400, 200))
+        assertEquals(400, effectiveIso(400, 100))
+        assertEquals(400, effectiveIso(400, null))
+        assertEquals(null, effectiveIso(null, 200))
+    }
+
+    @Test
+    fun `the lens has arrived when it rests at the wanted distance`() {
+        // The preview was told to go there.
+        assertTrue(hasLensArrived(wanted = 1.5f, asked = 1.5f, isAutomatic = false, reported = 1.2f, isMoving = false))
+        assertFalse(hasLensArrived(wanted = 1.5f, asked = 1.5f, isAutomatic = false, reported = 1.5f, isMoving = true))
+        // The preview still shows an older distance.
+        assertFalse(hasLensArrived(wanted = 1.5f, asked = 3f, isAutomatic = false, reported = 1.5f, isMoving = false))
+        // Automatic focus brought it there by itself.
+        assertTrue(hasLensArrived(wanted = 1.5f, asked = 0f, isAutomatic = true, reported = 1.52f, isMoving = false))
+        assertFalse(hasLensArrived(wanted = 1.5f, asked = 0f, isAutomatic = true, reported = 4f, isMoving = false))
+        assertFalse(hasLensArrived(wanted = 1.5f, asked = 0f, isAutomatic = true, reported = 1.5f, isMoving = true))
+        assertFalse(hasLensArrived(wanted = 1.5f, asked = null, isAutomatic = true, reported = null, isMoving = false))
     }
 }

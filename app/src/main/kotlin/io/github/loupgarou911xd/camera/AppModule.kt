@@ -28,11 +28,14 @@ import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
 import io.github.loupgarou911xd.camera.feature.capture.AndroidLocationSource
 import io.github.loupgarou911xd.camera.feature.capture.AndroidSeriesHost
 import io.github.loupgarou911xd.camera.feature.capture.LocationSource
+import io.github.loupgarou911xd.camera.feature.capture.MergedShots
 import io.github.loupgarou911xd.camera.feature.capture.Microphone
 import io.github.loupgarou911xd.camera.feature.capture.SeriesHost
+import io.github.loupgarou911xd.camera.feature.capture.ShotMerge
 import java.io.File
 import java.time.Clock
 import javax.inject.Singleton
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -61,6 +64,12 @@ object AppModule {
 
     @Provides
     fun anyEncoder(encoder: AndroidImageEncoder): ImageEncoder = encoder
+
+    @Provides
+    fun shotMerge(): ShotMerge = MergedShots()
+
+    @Provides
+    fun time(): TimeSource = TimeSource.Monotonic
 
     @Provides
     fun seriesHost(@ApplicationContext context: Context): SeriesHost = AndroidSeriesHost(context)
