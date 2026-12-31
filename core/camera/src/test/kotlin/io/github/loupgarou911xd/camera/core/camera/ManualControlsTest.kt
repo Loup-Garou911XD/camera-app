@@ -46,7 +46,13 @@ class ManualControlsTest {
     fun `the lock is kept where the lens can lock`() {
         val locked = ManualControls(lock = true)
         assertEquals(locked, locked.limitedTo(back))
-        assertEquals(ManualControls(), locked.limitedTo(back.copy(canLockExposure = false)))
+        assertEquals(
+            "White balance is still held",
+            ManualControls(whiteBalance = WhiteBalance.Locked),
+            locked.limitedTo(back.copy(canLockExposure = false)),
+        )
+        val neither = back.copy(canLockExposure = false, canLockWhiteBalance = false)
+        assertEquals(ManualControls(), locked.limitedTo(neither))
         val simple = back.copy(manualSensor = false)
         val wanted = ManualControls(ManualExposure(200, 1_000_000), 2f, WhiteBalance.Preset(5), lock = true)
         assertEquals(wanted, wanted.limitedTo(back))

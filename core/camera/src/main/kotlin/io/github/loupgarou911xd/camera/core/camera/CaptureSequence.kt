@@ -12,13 +12,17 @@ class CaptureSequence(
     flash: FlashMode,
     canFocus: Boolean,
     manual: ManualControls = ManualControls(),
-    isFocusHeld: Boolean = false,
+    private val isFocusHeld: Boolean = false,
 ) {
     private val waitsForLens = manual.focusDioptres != null
 
     // Nothing is measured for values that the user has set, or that must stay as they are.
     private val flash = if (manual.exposure == null && !manual.lock) flash else FlashMode.OFF
     private val canFocus = canFocus && manual.focusDioptres == null
+
+    /** Held focus was waited for in vain. */
+    var hasGivenUpOnFocus = false
+        private set
 
     enum class Action { LOCK_FOCUS, PRECAPTURE, WAIT, SHOOT }
 
@@ -32,7 +36,11 @@ class CaptureSequence(
      * [lensArrived] tells whether the lens has come to rest where the user wants it.
      */
     fun next(af: Int?, ae: Int?, elapsedMs: Long, lensArrived: Boolean = true): Action = when {
-        elapsedMs >= TIMEOUT_MS -> Action.SHOOT
+        elapsedMs >= TIMEOUT_MS -> {
+            hasGivenUpOnFocus = isFocusHeld && !focused && !isFocusSettled(af)
+            Action.SHOOT
+        }
+
         waitsForLens && !lensArrived -> Action.WAIT
         !focused && !isFocusSettled(af) -> when {
             focusing || af == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> Action.WAIT

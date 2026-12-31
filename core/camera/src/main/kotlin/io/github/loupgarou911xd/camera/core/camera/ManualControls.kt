@@ -26,7 +26,8 @@ data class ManualControls(
     val whiteBalance: WhiteBalance = WhiteBalance.Auto,
     /**
      * Holds automatic exposure, white balance and focus where they are, until it is taken off. Values set above
-     * still count. Let them come to rest first, see [CameraEngine.settle].
+     * still count. Set it only once exposure has settled, see [CameraEngine.settle]. A session that is opened with
+     * it set may hold a bad exposure, because the camera has not measured anything yet.
      */
     val lock: Boolean = false,
 ) {
@@ -42,7 +43,9 @@ fun ManualControls.limitedTo(lens: LensCapabilities): ManualControls {
         is WhiteBalance.Temperature ->
             WhiteBalance.Temperature(whiteBalance.kelvin.coerceIn(TEMPERATURES)).takeIf { lens.canSetTemperature }
 
-        WhiteBalance.Auto, WhiteBalance.Locked -> whiteBalance
+        // Without a lock for exposure, white balance can still be held by its own.
+        WhiteBalance.Auto -> if (lock && !canLock && lens.canLockWhiteBalance) WhiteBalance.Locked else whiteBalance
+        WhiteBalance.Locked -> whiteBalance
     }
     return ManualControls(
         exposure = exposure?.let {

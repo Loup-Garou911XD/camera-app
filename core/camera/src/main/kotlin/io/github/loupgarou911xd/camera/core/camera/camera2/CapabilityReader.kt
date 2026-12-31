@@ -20,6 +20,7 @@ import io.github.loupgarou911xd.camera.core.camera.Facing
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.LensId
 import io.github.loupgarou911xd.camera.core.camera.VideoProfiles
+import io.github.loupgarou911xd.camera.core.camera.usedMm
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.VideoCodec
 import io.github.loupgarou911xd.camera.core.settings.VideoProfile
@@ -54,6 +55,10 @@ class CapabilityReader(private val manager: CameraManager) {
             iso != null && shutter != null
         val canFocusByHand = isManual && CameraMetadata.CONTROL_AF_MODE_OFF in autoFocus
 
+        val sensor = info[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]
+        val pixels = info[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE]
+        val active = info[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]
+
         val rawSize = streams.getOutputSizes(ImageFormat.RAW_SENSOR).toPixelSizes()
             .maxByOrNull { it.width.toLong() * it.height }
             ?.takeIf { CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW in features }
@@ -69,8 +74,9 @@ class CapabilityReader(private val manager: CameraManager) {
             isLogical = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA in features,
             physicalIds = info.physicalCameraIds,
             focalLengthMm = info[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]?.firstOrNull() ?: 0f,
-            sensorWidthMm = info[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]?.width ?: 0f,
-            sensorHeightMm = info[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]?.height ?: 0f,
+            // Android gives the size of all pixels, but photos come only from the active ones.
+            sensorWidthMm = usedMm(sensor?.width ?: 0f, active?.width() ?: 0, pixels?.width ?: 0),
+            sensorHeightMm = usedMm(sensor?.height ?: 0f, active?.height() ?: 0, pixels?.height ?: 0),
             sensorOrientation = info[CameraCharacteristics.SENSOR_ORIENTATION] ?: 0,
             jpegSizes = jpegSizes,
             yuvSizes = streams.getOutputSizes(ImageFormat.YUV_420_888).toPixelSizes(),
@@ -105,6 +111,7 @@ class CapabilityReader(private val manager: CameraManager) {
             raw = rawSize != null,
             rawSize = rawSize,
             canLockExposure = info[CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE] == true,
+            canLockWhiteBalance = info[CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE] == true,
             hasSensorClock = info[CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE] ==
                 CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME,
         )

@@ -151,6 +151,9 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         var heldUntil = 0L
         var focusTimeout: Job? = null
 
+        /** The lens does not tell that focus is locked, so waiting for it again would only cost time. */
+        var hasSilentFocus = false
+
         /** While it runs, the preview must stay off: its frames would leave gaps in the series. */
         var series: StillCapture.Series? = null
     }
@@ -186,8 +189,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         open?.device?.let { onDeviceLost(it, FailureReason.DISCONNECTED) }
     }
 
-    /** What the newest preview frame says about focus. */
-    internal val focusState: Int? get() = active?.latest?.value?.get(CaptureResult.CONTROL_AF_STATE)
+    /** Lets tests act out a lens that does not tell its focus state, or tells another one. */
+    @Volatile
+    internal var changeFocusState: (Int?) -> Int? = { it }
+
+    internal val previewResult: TotalCaptureResult? get() = active?.latest?.value
 
     internal val openStillImages: Int get() = active?.still?.openImages ?: 0
 
@@ -440,7 +446,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         manual: ManualControls,
         flash: FlashMode = if (current.lens.hasFlash) controls.flash else FlashMode.OFF,
     ) {
-        val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode), manual, current.isFocusLocked)
+        val canWaitForFocus = canFocus(current.lens, current.mode) && !current.hasSilentFocus
+        val sequence = CaptureSequence(flash, canWaitForFocus, manual, current.isFocusLocked)
         val started = SystemClock.elapsedRealtime()
         var seen = -1L
         var framesAtRest = 0
@@ -449,11 +456,16 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 current.latest.first { it != null && it.frameNumber > seen }
             }
             if (active !== current) throw EngineException(reason = null)
-            val af = result?.get(CaptureResult.CONTROL_AF_STATE)
+            val af = changeFocusState(result?.get(CaptureResult.CONTROL_AF_STATE))
             val ae = result?.get(CaptureResult.CONTROL_AE_STATE)
             framesAtRest = if (result != null && isLensAtRest(result, manual)) framesAtRest + 1 else 0
             when (sequence.next(af, ae, SystemClock.elapsedRealtime() - started, lensArrived = framesAtRest >= 2)) {
-                CaptureSequence.Action.SHOOT -> return
+                CaptureSequence.Action.SHOOT -> {
+                    // The lock may have been taken off meanwhile.
+                    if (sequence.hasGivenUpOnFocus && current.isFocusLocked) current.hasSilentFocus = true
+                    return
+                }
+
                 CaptureSequence.Action.WAIT -> Unit
                 CaptureSequence.Action.LOCK_FOCUS ->
                     trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
@@ -534,6 +546,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     /** Goes back to continuous focus, or to a [point] that was tapped at the same time. */
     private fun unlockFocus(current: ActiveSession, point: FocusPoint?) {
+        current.hasSilentFocus = false
         holdFocus(current, point)
         if (point == null) releaseFocusLock(current)
     }

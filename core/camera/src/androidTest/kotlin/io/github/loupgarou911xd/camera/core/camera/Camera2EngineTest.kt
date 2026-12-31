@@ -385,9 +385,13 @@ class Camera2EngineTest {
             }
         }
         assertEquals("$exposures", 1, exposures.toSet().size)
+        val preview = engine.previewResult!!
+        assertEquals("Preview", true, preview[CaptureResult.CONTROL_AE_LOCK])
+        assertEquals("Preview", true, preview[CaptureResult.CONTROL_AWB_LOCK])
     }
 
-    private val isFocusLocked get() = engine.focusState in LOCKED
+    private val focusState get() = engine.previewResult?.get(CaptureResult.CONTROL_AF_STATE)
+    private val isFocusLocked get() = focusState in LOCKED
 
     /** Takes photos for [ms] and looks at every preview frame meanwhile. Returns the focus distances of the photos. */
     private suspend fun turnWithHeldFocus(ms: Long): List<Float?> {
@@ -420,7 +424,7 @@ class Camera2EngineTest {
             CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED,
             CaptureResult.CONTROL_AF_STATE_PASSIVE_UNFOCUSED,
         )
-        while (engine.focusState !in continuous) delay(5)
+        while (focusState !in continuous) delay(5)
     }
 
     /** As on a lens whose focus cannot be set by hand: only the lock is used. */
@@ -455,6 +459,25 @@ class Camera2EngineTest {
 
         engine.update(CaptureControls())
         continuousFocusReturns()
+    }
+
+    @Test
+    fun aLensThatNeverReportsHeldFocusIsWaitedForOnce() = runBlocking {
+        engine.changeFocusState = { if (it in LOCKED) CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED else it }
+        engine.open(turnOf(turningLens { it.canLockExposure && it.canMeterFocus }))
+        engine.settle()
+        suspend fun photoMs(): Long {
+            val before = SystemClock.elapsedRealtime()
+            engine.capture(StillRequest(0)).close()
+            return SystemClock.elapsedRealtime() - before
+        }
+        repeat(2) { round ->
+            engine.update(CaptureControls(manual = ManualControls(lock = true)))
+            val times = List(3) { photoMs() }
+            assertTrue("Round $round: $times", times[0] >= 1_500 && times.drop(1).all { it < 1_000 })
+            // The next lock may be on another scene, so it gets its chance again.
+            engine.update(CaptureControls())
+        }
     }
 
     /** The camera may restart, for example for a new surface. */

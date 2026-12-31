@@ -141,6 +141,7 @@ class StreamPlannerTest {
         assertEquals(true, lens.copy(canLockExposure = false).canTurn)
         assertEquals(true, lens.copy(manualSensor = false).canTurn)
         assertEquals(false, lens.copy(manualSensor = false, canLockExposure = false).canTurn)
+        assertEquals("Colours would change", false, lens.copy(canLockWhiteBalance = false).canTurn)
         assertEquals(false, lens.copy(yuvSizes = listOf(PixelSize(640, 480))).canTurn)
         assertEquals(false, lens.copy(facing = Facing.FRONT).canTurn)
         assertEquals(false, lens.copy(facing = Facing.EXTERNAL).canTurn)
@@ -165,6 +166,14 @@ class StreamPlannerTest {
         assertEquals(2_500f, wide.focalPixels(PixelSize(2250, 2250)), 0.01f)
         assertEquals("Upright", 2_500f, wide.focalPixels(PixelSize(2250, 3000)), 0.01f)
         assertEquals("Square from 4:3", 2_500f, testLens().focalPixels(PixelSize(3000, 3000)), 0.01f)
+    }
+
+    @Test
+    fun `only a part of the sensor may be used for photos`() {
+        assertEquals(6f, usedMm(8f, used = 3000, total = 4000), 0.001f)
+        assertEquals(8f, usedMm(8f, used = 4000, total = 4000), 0.001f)
+        // Without usable numbers, the whole sensor is the best guess.
+        for ((used, total) in listOf(0 to 4000, 4000 to 0, 5000 to 4000)) assertEquals(8f, usedMm(8f, used, total), 0.001f)
     }
 
     @Test

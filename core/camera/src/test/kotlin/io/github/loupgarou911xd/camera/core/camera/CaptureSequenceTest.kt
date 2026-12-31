@@ -109,6 +109,23 @@ class CaptureSequenceTest {
     }
 
     @Test
+    fun `it tells when held focus was waited for in vain`() {
+        fun sequence(isHeld: Boolean) = CaptureSequence(FlashMode.OFF, canFocus = true, isFocusHeld = isHeld)
+        val silent = sequence(isHeld = true)
+        assertEquals(Action.WAIT, silent.next(passive, converged, 1_499))
+        assertEquals(false, silent.hasGivenUpOnFocus)
+        assertEquals(Action.SHOOT, silent.next(passive, converged, 1_500))
+        assertEquals(true, silent.hasGivenUpOnFocus)
+
+        val usual = sequence(isHeld = true)
+        assertEquals(Action.SHOOT, usual.next(locked, converged, 1_600))
+        assertEquals("It had just arrived", false, usual.hasGivenUpOnFocus)
+        val searchingAlone = sequence(isHeld = false)
+        searchingAlone.next(searching, converged, 1_500)
+        assertEquals("Nothing was held", false, searchingAlone.hasGivenUpOnFocus)
+    }
+
+    @Test
     fun `missing states count as ready`() {
         assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, null to null))
     }

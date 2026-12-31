@@ -31,6 +31,7 @@ data class LensCapabilities(
     val isLogical: Boolean,
     val physicalIds: Set<String>,
     val focalLengthMm: Float,
+    /** Only the part of the sensor that photos come from. */
     val sensorWidthMm: Float,
     val sensorHeightMm: Float,
     val sensorOrientation: Int,
@@ -67,6 +68,8 @@ data class LensCapabilities(
     val rawSize: PixelSize?,
     /** Automatic exposure can be held where it is. */
     val canLockExposure: Boolean,
+    /** White balance can be held where it is. */
+    val canLockWhiteBalance: Boolean,
     /** Frame times can be compared with those of the motion sensors. */
     val hasSensorClock: Boolean,
 ) {
@@ -81,8 +84,10 @@ data class LensCapabilities(
     val turnSize: PixelSize?
         get() = largestUncompressed(LEAST_FOR_TURN)
 
-    /** All photos of a turn need the same exposure, set by hand or held by the camera. */
-    val canTurn get() = facing == Facing.BACK && turnSize != null && (manualSensor || canLockExposure) && knowsAngle
+    /** All photos of a turn need the same exposure, set by hand or held by the camera, and the same colours. */
+    val canTurn
+        get() = facing == Facing.BACK && turnSize != null && (manualSensor || canLockExposure) &&
+            canLockWhiteBalance && knowsAngle
 
     /** Some cameras report 0 for what they do not know. */
     private val knowsAngle get() = focalLengthMm > 0 && sensorWidthMm > 0 && sensorHeightMm > 0
@@ -102,6 +107,10 @@ data class LensCapabilities(
         const val MOST_TO_MERGE = 16_800_000L
     }
 }
+
+/** The part of a sensor's [physicalMm] that [used] of [total] pixels take up, or all of it if the numbers make no sense. */
+internal fun usedMm(physicalMm: Float, used: Int, total: Int): Float =
+    if (used in 1..total) physicalMm * used / total else physicalMm
 
 /**
  * The focal length without zoom, measured in pixels of a photo of this [size]. A photo of another shape than the
