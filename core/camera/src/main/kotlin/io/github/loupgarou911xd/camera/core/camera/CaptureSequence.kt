@@ -7,11 +7,19 @@ import android.hardware.camera2.CaptureResult
  * Decides, one preview frame at a time, what must happen before a photo is taken: first focus,
  * then a flash measurement if the flash will fire. Create a new one for each photo.
  */
-class CaptureSequence(private val flash: FlashMode, private val canFocus: Boolean) {
+class CaptureSequence(
+    flash: FlashMode,
+    canFocus: Boolean,
+    manual: ManualControls = ManualControls(),
+) {
+    // Nothing is measured for values that the user has set.
+    private val flash = if (manual.exposure == null) flash else FlashMode.OFF
+    private val canFocus = canFocus && manual.focusDioptres == null
+
     enum class Action { LOCK_FOCUS, PRECAPTURE, WAIT, SHOOT }
 
     private var focusing = false
-    private var focused = !canFocus
+    private var focused = !this.canFocus
     private var measuring = false
     private var sawMeasurement = false
 

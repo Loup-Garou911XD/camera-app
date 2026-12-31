@@ -47,8 +47,12 @@ internal class StillCapture(size: PixelSize, format: Int, private val handler: H
     }
 
     /** The caller must pass the image to [release]. */
-    suspend fun take(session: CameraCaptureSession, request: CaptureRequest): Pair<Image, TotalCaptureResult> =
-        withTimeoutOrNull(TIMEOUT_MS) {
+    suspend fun take(
+        session: CameraCaptureSession,
+        request: CaptureRequest,
+        exposureMs: Long = 0,
+    ): Pair<Image, TotalCaptureResult> =
+        withTimeoutOrNull(exposureMs + TIMEOUT_MS) {
             val waiting = CompletableDeferred<TotalCaptureResult>()
             pending = waiting
             session.capture(request, Callback(waiting), handler)

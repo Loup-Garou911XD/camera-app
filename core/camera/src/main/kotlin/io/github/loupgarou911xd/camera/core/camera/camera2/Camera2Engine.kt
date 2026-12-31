@@ -15,8 +15,10 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
 import android.media.ImageReader
@@ -25,14 +27,16 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
+import android.util.Rational
 import android.util.Size
 import android.view.Surface
 import io.github.loupgarou911xd.camera.core.camera.Area
 import io.github.loupgarou911xd.camera.core.camera.CameraEngine
+import io.github.loupgarou911xd.camera.core.camera.CameraReadings
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
-import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.CaptureSequence
+import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.DeviceInfo
 import io.github.loupgarou911xd.camera.core.camera.EngineException
 import io.github.loupgarou911xd.camera.core.camera.EngineState
@@ -42,6 +46,7 @@ import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.FocusPoint
 import io.github.loupgarou911xd.camera.core.camera.ImageData
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.PreviewTarget
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
 import io.github.loupgarou911xd.camera.core.camera.RecordingResult
@@ -50,11 +55,17 @@ import io.github.loupgarou911xd.camera.core.camera.SessionConfig
 import io.github.loupgarou911xd.camera.core.camera.StillRequest
 import io.github.loupgarou911xd.camera.core.camera.StopCause
 import io.github.loupgarou911xd.camera.core.camera.StreamPlanner
+import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
+import io.github.loupgarou911xd.camera.core.camera.WhiteBalanceMath
 import io.github.loupgarou911xd.camera.core.camera.focusToSensor
+import io.github.loupgarou911xd.camera.core.camera.limitedTo
 import io.github.loupgarou911xd.camera.core.camera.meteringArea
 import io.github.loupgarou911xd.camera.core.camera.outputRotation
+import io.github.loupgarou911xd.camera.core.camera.previewExposure
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import java.io.IOException
+import kotlin.coroutines.resumeWithException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -76,7 +87,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resumeWithException
 
 /**
  * The Camera2 implementation. All private state is touched only on [thread], and [mutex] keeps
@@ -97,11 +107,14 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private val _previewSize = MutableStateFlow<PixelSize?>(null)
     private val errors = ArrayDeque<String>()
     private val previewTarget = MutableStateFlow<PreviewTarget?>(null)
+    private val _readings = MutableStateFlow<CameraReadings?>(null)
+    private var nextReadingAt = 0L
 
     override val state = _state.asStateFlow()
     override val lenses = _lenses.asStateFlow()
     override val previewSize: StateFlow<PixelSize?> = _previewSize.asStateFlow()
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
+    override val readings = _readings.asStateFlow()
     override val recentErrors: List<String> get() = synchronized(errors) { errors.toList() }
 
     private class OpenDevice(val device: CameraDevice, val closed: CompletableDeferred<Unit>)
@@ -256,9 +269,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val current = active
         val still = current?.still
         if (still == null || _state.value != EngineState.Previewing) throw EngineException(reason = null)
+        val manual = manualFor(current, request.manual ?: controls.manual)
         try {
-            prepareStill(current)
-            val (image, result) = still.take(current.session, stillRequest(current, still))
+            prepareStill(current, manual)
+            val exposureMs = (manual.exposure?.shutterNs ?: 0) / 1_000_000
+            val (image, result) = still.take(current.session, stillRequest(current, still, manual), exposureMs)
             releaseFocusLock(current)
             val rotation = outputRotation(current.lens.sensorOrientation, request.deviceRotation, current.lens.facing)
             if (image.format != ImageFormat.JPEG) {
@@ -281,9 +296,9 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     }
 
     /** Focuses and measures the flash if needed, giving up on both after a short while. */
-    private suspend fun prepareStill(current: ActiveSession) {
+    private suspend fun prepareStill(current: ActiveSession, manual: ManualControls) {
         val flash = if (current.lens.hasFlash) controls.flash else FlashMode.OFF
-        val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode))
+        val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode), manual)
         val started = SystemClock.elapsedRealtime()
         var seen = -1L
         while (true) {
@@ -309,11 +324,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         }
     }
 
-    private fun stillRequest(current: ActiveSession, still: StillCapture): CaptureRequest {
+    /** Scanning and video stay automatic. */
+    private fun manualFor(current: ActiveSession, wanted: ManualControls) =
+        if (current.mode == CaptureMode.PHOTO) wanted.limitedTo(current.lens) else ManualControls()
+
+    private fun stillRequest(current: ActiveSession, still: StillCapture, manual: ManualControls): CaptureRequest {
         val device = open?.device ?: throw EngineException(reason = null)
         return device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(still.surface)
-            applyControls(current)
+            applyControls(current, manual)
             // The app turns the picture itself; cameras disagree on how they apply this.
             set(CaptureRequest.JPEG_ORIENTATION, 0)
             set(CaptureRequest.JPEG_QUALITY, JPEG_QUALITY)
@@ -348,7 +367,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         current.heldFocus = point
         startPreview(current)
         if (point == null) return
-        if (current.lens.canMeterFocus) {
+        if (current.lens.canMeterFocus && !current.isFocusManual) {
             trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
         }
         current.focusTimeout = scope.launch {
@@ -624,19 +643,33 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 result: TotalCaptureResult,
             ) {
                 session.latest.value = result
+                publish(result)
             }
         }
         session.session.setRepeatingRequest(request.build(), callback, handler)
     }
 
+    private fun publish(result: TotalCaptureResult) {
+        val now = SystemClock.elapsedRealtime()
+        if (now < nextReadingAt) return
+        nextReadingAt = now + READING_INTERVAL_MS
+        _readings.value = CameraReadings(
+            result[CaptureResult.SENSOR_SENSITIVITY],
+            result[CaptureResult.SENSOR_EXPOSURE_TIME],
+            result[CaptureResult.LENS_FOCUS_DISTANCE],
+        )
+    }
+
     private fun previewRequest(session: ActiveSession): CaptureRequest.Builder? {
         val device = open?.device ?: return null
+        val manual = manualFor(session, controls.manual)
+        val shown = manual.copy(exposure = manual.exposure?.let { previewExposure(it, session.lens) })
         val template =
             if (session.mode == CaptureMode.VIDEO) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
         return device.createCaptureRequest(template).apply {
             session.previewSurfaces.forEach { addTarget(it) }
             session.recorder?.takeIf { it.takesFrames }?.let { addTarget(it.surface) }
-            applyControls(session)
+            applyControls(session, shown)
         }
     }
 
@@ -651,7 +684,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         return modes != null && continuousFocus(mode) in modes
     }
 
-    private fun CaptureRequest.Builder.applyControls(current: ActiveSession) {
+    private fun CaptureRequest.Builder.applyControls(current: ActiveSession, manual: ManualControls) {
         val lens = current.lens
         val info = manager.getCameraCharacteristics(lens.id.cameraId)
         if (canFocus(lens, current.mode)) set(CaptureRequest.CONTROL_AF_MODE, continuousFocus(current.mode))
@@ -671,6 +704,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         )
         if (flash == FlashMode.TORCH) set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_TORCH)
         set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, controls.evIndex.coerceIn(lens.evMin, lens.evMax))
+        applyManual(manual, info, flash)
 
         val sensor = info[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE] ?: return
         var visible = Area(0, 0, sensor.width(), sensor.height())
@@ -693,13 +727,53 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 meteringArea(onSensor, visible, aspect).toRect(),
                 MeteringRectangle.METERING_WEIGHT_MAX,
             )
-            if (lens.canMeterFocus) {
+            if (lens.canMeterFocus && manual.focusDioptres == null) {
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
                 set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(area))
             }
             if (lens.canMeterExposure) set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(area))
         }
     }
+
+    /** Comes after the automatic settings, which it replaces where the user has taken over. */
+    private fun CaptureRequest.Builder.applyManual(
+        manual: ManualControls,
+        info: CameraCharacteristics,
+        flash: FlashMode,
+    ) {
+        manual.exposure?.let {
+            set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+            set(CaptureRequest.SENSOR_SENSITIVITY, it.iso)
+            set(CaptureRequest.SENSOR_EXPOSURE_TIME, it.shutterNs)
+            if (info[CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE]?.contains(NO_BOOST) == true) {
+                set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, NO_BOOST)
+            }
+            val isPhoto = get(CaptureRequest.CONTROL_CAPTURE_INTENT) == CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+            // Without automatic exposure, the flash has to be asked for directly.
+            if (flash == FlashMode.ON && isPhoto) set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_SINGLE)
+        }
+        manual.focusDioptres?.let {
+            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+            set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
+        }
+        when (val balance = manual.whiteBalance) {
+            WhiteBalance.Auto -> Unit
+            WhiteBalance.Locked -> set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            is WhiteBalance.Preset -> set(CaptureRequest.CONTROL_AWB_MODE, balance.awbMode)
+            is WhiteBalance.Temperature -> {
+                val calibration = info.colorCalibration() ?: return
+                val (red, green, blue) = WhiteBalanceMath.gains(balance.kelvin, calibration)
+                val matrix = WhiteBalanceMath.toSrgb(balance.kelvin, calibration)
+                set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
+                set(CaptureRequest.COLOR_CORRECTION_MODE, CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+                set(CaptureRequest.COLOR_CORRECTION_GAINS, RggbChannelVector(red, green, green, blue))
+                val rationals = Array(9) { Rational((matrix[it] * MATRIX_SCALE).roundToInt(), MATRIX_SCALE) }
+                set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, ColorSpaceTransform(rationals))
+            }
+        }
+    }
+
+    private val ActiveSession.isFocusManual get() = manualFor(this, controls.manual).focusDioptres != null
 
     private fun CaptureRequest.Builder.applyVideo(current: ActiveSession, info: CameraCharacteristics) {
         val fps = current.config.video?.fps ?: return
@@ -723,6 +797,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val current = active ?: return
         endRecording(current, StopCause.INTERRUPTED)
         active = null
+        _readings.value = null
+        nextReadingAt = 0
         current.focusTimeout?.cancel()
         current.session.close()
         current.still?.close()
@@ -767,6 +843,9 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val RETRY_WHEN_FREE = setOf(FailureReason.IN_USE, FailureReason.DISCONNECTED)
         const val JPEG_QUALITY: Byte = 97
         const val FRAME_TIMEOUT_MS = 500L
+        const val READING_INTERVAL_MS = 200L
+        const val NO_BOOST = 100
+        const val MATRIX_SCALE = 10_000
         const val FOCUS_HOLD_MS = 5_000L
 
         // Focusing itself changes the picture, which must not count as a new scene.

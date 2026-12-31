@@ -42,5 +42,15 @@ data class LensCapabilities(
     val evStep: Float,
     val videoStabilization: Boolean,
     val manualSensor: Boolean,
+    /** The limits of manual exposure. All zero without [manualSensor]. */
+    val isoMin: Int,
+    val isoMax: Int,
+    val shutterMinNs: Long,
+    val shutterMaxNs: Long,
+    /** 0 means that focus is fixed. */
+    val closestFocusDioptres: Float,
+    /** White balance presets, without automatic and off. */
+    val awbModes: List<Int>,
+    val canSetTemperature: Boolean,
     val raw: Boolean,
 )

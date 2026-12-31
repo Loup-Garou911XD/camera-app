@@ -51,5 +51,12 @@ fun testLens(
     evStep = 1 / 6f,
     videoStabilization = true,
     manualSensor = true,
+    isoMin = 100,
+    isoMax = 3_200,
+    shutterMinNs = 100_000,
+    shutterMaxNs = 30_000_000_000,
+    closestFocusDioptres = 10f,
+    awbModes = listOf(2, 3, 5, 6),
+    canSetTemperature = true,
     raw = true,
 )

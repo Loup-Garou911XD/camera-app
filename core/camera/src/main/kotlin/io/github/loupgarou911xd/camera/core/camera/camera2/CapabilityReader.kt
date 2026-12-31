@@ -48,6 +48,11 @@ class CapabilityReader(private val manager: CameraManager) {
             if (Build.VERSION.SDK_INT >= 30) info[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE] else null
         val exposure = info[CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE]
         val autoFocus = info[CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES] ?: IntArray(0)
+        val iso = info[CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE]
+        val shutter = info[CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE]
+        val isManual = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in features &&
+            iso != null && shutter != null
+        val canFocusByHand = isManual && CameraMetadata.CONTROL_AF_MODE_OFF in autoFocus
 
         return LensCapabilities(
             id = LensId(id),
@@ -82,7 +87,16 @@ class CapabilityReader(private val manager: CameraManager) {
             evStep = info[CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP]?.toFloat() ?: 0f,
             videoStabilization = CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON in
                 (info[CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES] ?: IntArray(0)),
-            manualSensor = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR in features,
+            manualSensor = isManual,
+            isoMin = iso?.lower?.takeIf { isManual } ?: 0,
+            isoMax = iso?.upper?.takeIf { isManual } ?: 0,
+            shutterMinNs = shutter?.lower?.takeIf { isManual } ?: 0,
+            shutterMaxNs = shutter?.upper?.takeIf { isManual } ?: 0,
+            closestFocusDioptres =
+                info[CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE]?.takeIf { canFocusByHand } ?: 0f,
+            awbModes = info[CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES].orEmpty()
+                .filter { it != CameraMetadata.CONTROL_AWB_MODE_OFF && it != CameraMetadata.CONTROL_AWB_MODE_AUTO },
+            canSetTemperature = info.colorCalibration() != null,
             raw = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW in features,
         )
     }
@@ -125,6 +139,8 @@ class CapabilityReader(private val manager: CameraManager) {
             all.filter { mime in it.supportedTypes }.mapNotNull { it.getCapabilitiesForType(mime).videoCapabilities }
         }.filterValues { it.isNotEmpty() }
     }
+
+    private fun IntArray?.orEmpty() = this ?: IntArray(0)
 
     private fun CameraCharacteristics.count(key: Key<Int>) = this[key] ?: 0
 

@@ -14,7 +14,11 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     override val lenses = MutableStateFlow(lenses)
     override val previewSize = MutableStateFlow<PixelSize?>(null)
     override val recordingEnded = MutableSharedFlow<RecordingResult>(extraBufferCapacity = 1)
+    override val readings = MutableStateFlow<CameraReadings?>(null)
     override val recentErrors = mutableListOf<String>()
+
+    /** Every photo that was asked for, oldest first. */
+    val requests = mutableListOf<StillRequest>()
 
     var captures = 0
         private set
@@ -89,6 +93,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     override suspend fun capture(request: StillRequest): CapturedFrame {
         requirePreview()
         captures++
+        requests += request
         val session = sessions
         exposure?.await()
         // Like the real camera, which drops a photo when its session is replaced.

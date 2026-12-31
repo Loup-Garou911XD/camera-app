@@ -173,6 +173,75 @@ class Camera2EngineTest {
         }
     }
 
+    private fun manualLens(): LensCapabilities {
+        val lens = lenses().firstOrNull { it.manualSensor }
+        assumeTrue("No lens with manual control", lens != null)
+        return lens!!
+    }
+
+    @Test
+    fun photoUsesTheManualExposure() = runBlocking {
+        val lens = manualLens()
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        for (wanted in listOf(ManualExposure(400, 5_000_000), ManualExposure(200, 250_000_000))) {
+            engine.update(CaptureControls(manual = ManualControls(wanted)))
+            engine.capture(StillRequest(0)).use { frame ->
+                assertEquals(wanted.iso.toFloat(), frame.result!![CaptureResult.SENSOR_SENSITIVITY]!!.toFloat(), wanted.iso * 0.05f)
+                val shutter = frame.result!![CaptureResult.SENSOR_EXPOSURE_TIME]!!
+                assertEquals(wanted.shutterNs.toFloat(), shutter.toFloat(), wanted.shutterNs * 0.05f)
+            }
+        }
+    }
+
+    @Test
+    fun focusDistanceReachesThePhoto() = runBlocking {
+        val lens = manualLens()
+        assumeTrue("Focus is fixed", lens.closestFocusDioptres > 0)
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        for (distance in listOf(0f, lens.closestFocusDioptres / 2)) {
+            engine.update(CaptureControls(manual = ManualControls(focusDioptres = distance)))
+            engine.capture(StillRequest(0)).use { frame ->
+                assertEquals(distance, frame.result!![CaptureResult.LENS_FOCUS_DISTANCE]!!, lens.closestFocusDioptres * 0.05f)
+            }
+        }
+    }
+
+    @Test
+    fun oneRequestCanReplaceTheControls() = runBlocking {
+        engine.open(photoOf(manualLens(), StillFormat.JPEG))
+        val usual = ManualControls(ManualExposure(100, 10_000_000))
+        engine.update(CaptureControls(manual = usual))
+        val special = ManualControls(ManualExposure(800, 2_000_000))
+        val isos = listOf(special, null).map { manual ->
+            engine.capture(StillRequest(0, manual)).use { it.result!![CaptureResult.SENSOR_SENSITIVITY] }
+        }
+        assertEquals(listOf(800, 100), isos)
+    }
+
+    @Test
+    fun whiteBalanceTemperatureReachesThePhoto() = runBlocking {
+        val lens = manualLens()
+        assumeTrue("No temperature control", lens.canSetTemperature)
+        engine.open(photoOf(lens, StillFormat.JPEG))
+        val gains = listOf(3_000, 8_000).map { kelvin ->
+            val manual = ManualControls(whiteBalance = WhiteBalance.Temperature(kelvin))
+            engine.capture(StillRequest(0, manual)).use { it.result!![CaptureResult.COLOR_CORRECTION_GAINS]!! }
+        }
+        assertTrue("$gains", gains[1].red / gains[1].blue > gains[0].red / gains[0].blue)
+    }
+
+    @Test
+    fun readingsFollowTheCamera() = runBlocking {
+        engine.open(photoOf(manualLens(), StillFormat.JPEG))
+        engine.update(CaptureControls(manual = ManualControls(ManualExposure(300, 8_000_000))))
+        withTimeout(3_000) { engine.readings.first { it?.iso == 300 } }
+        // The preview stays quick during a long exposure.
+        engine.update(CaptureControls(manual = ManualControls(ManualExposure(100, 300_000_000))))
+        withTimeout(3_000) { engine.readings.first { it?.iso == 300 && it.shutterNs!! in 95_000_000L..105_000_000L } }
+        engine.close()
+        assertEquals(null, engine.readings.value)
+    }
+
     @Test
     fun yuvCaptureComesWithItsOwnResult() = runBlocking {
         val lens = lenses().first()

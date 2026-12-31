@@ -70,6 +70,18 @@ class CaptureSequenceTest {
     }
 
     @Test
+    fun `manual focus skips focusing`() {
+        val sequence = CaptureSequence(FlashMode.OFF, canFocus = true, ManualControls(focusDioptres = 1f))
+        assertEquals(Action.SHOOT, sequence.next(searching, converged, 0))
+    }
+
+    @Test
+    fun `manual exposure skips measuring the flash`() {
+        val sequence = CaptureSequence(FlashMode.ON, canFocus = true, ManualControls(ManualExposure(100, 1_000_000)))
+        assertEquals(Action.SHOOT, sequence.next(passive, dark, 0))
+    }
+
+    @Test
     fun `missing states count as ready`() {
         assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, null to null))
     }

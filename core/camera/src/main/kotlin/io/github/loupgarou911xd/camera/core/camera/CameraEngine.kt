@@ -23,6 +23,9 @@ interface CameraEngine {
     /** Recordings that ended without [stopRecording], for example because another app took the camera. */
     val recordingEnded: SharedFlow<RecordingResult>
 
+    /** Updated a few times a second while the camera is open. */
+    val readings: StateFlow<CameraReadings?>
+
     /** Failure names only, for the device report. */
     val recentErrors: List<String>
 
@@ -100,10 +103,14 @@ data class CaptureControls(
     val flash: FlashMode = FlashMode.OFF,
     val focus: FocusPoint? = null,
     val evIndex: Int = 0,
+    val manual: ManualControls = ManualControls(),
 )
 
-/** [deviceRotation] is in degrees clockwise: 0, 90, 180 or 270. */
-data class StillRequest(val deviceRotation: Int)
+/**
+ * [deviceRotation] is in degrees clockwise: 0, 90, 180 or 270. [manual] replaces the current manual controls
+ * for this photo only.
+ */
+data class StillRequest(val deviceRotation: Int, val manual: ManualControls? = null)
 
 sealed interface ImageData {
     class Jpeg(val bytes: ByteArray) : ImageData
