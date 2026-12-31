@@ -779,7 +779,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 result: TotalCaptureResult,
             ) {
                 session.latest.value = result
-                publish(result)
+                // Results still arrive after closing, and would count for the next lens.
+                if (session === active) publish(result)
             }
         }
         session.session.setRepeatingRequest(request.build(), callback, handler)
