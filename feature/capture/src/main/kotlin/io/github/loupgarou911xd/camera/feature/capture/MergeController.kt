@@ -227,7 +227,7 @@ class MergeController internal constructor(
             coroutineContext.cancelChildren()
         }
         if (lacksMemory) {
-            if (context.shoot()) context.report(CaptureMessage.Note(R.string.night_not_merged))
+            if (context.shoot()) context.report(CaptureMessage.Note(R.string.merge_no_memory))
             return true
         }
         return hasShots

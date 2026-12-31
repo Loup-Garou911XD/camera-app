@@ -126,7 +126,7 @@ class SoakTest {
 
     /** Chooses when night photos are taken. The button also tells the current choice. */
     private fun chooseNight(name: String) {
-        val moon = hasContentDescription("Night photos", substring = true) and isEnabled()
+        val moon = hasContentDescription("Night and HDR", substring = true) and isEnabled()
         compose.waitUntil("The moon can be tapped", 10_000) { compose.onAllNodes(moon).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(moon).performClick()
         tap(name)
@@ -135,12 +135,12 @@ class SoakTest {
     @Test
     fun twentyNightPhotosInARowAreAllReadable() {
         ActivityScenario.launch(MainActivity::class.java).use {
-            val moon = hasContentDescription("Night photos", substring = true)
+            val moon = hasContentDescription("Night and HDR", substring = true)
             compose.waitUntil(15_000) { compose.onAllNodes(hasContentDescription("Take photo") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             assumeTrue("No night photos", compose.onAllNodes(moon).fetchSemanticsNodes().isNotEmpty())
-            chooseNight("On")
+            chooseNight("Night")
             try {
-                val lit = hasContentDescription("The next photo will be one", substring = true)
+                val lit = hasContentDescription("will be a night photo", substring = true)
                 compose.waitUntil(15_000) { compose.onAllNodes(lit).fetchSemanticsNodes().isNotEmpty() }
                 repeat(NIGHT_SHOTS) { taken ->
                     takePhoto()

@@ -324,7 +324,7 @@ class MergeControllerTest {
         shots(1)
         assertEquals(1, engine.captures)
         assertEquals(1, saver.jobs.size)
-        assertEquals(CaptureMessage.Note(R.string.night_not_merged), viewModel.state.value.message)
+        assertEquals(CaptureMessage.Note(R.string.merge_no_memory), viewModel.state.value.message)
         assertEquals(1, merge.discarded)
     }
 

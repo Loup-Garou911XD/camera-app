@@ -462,11 +462,13 @@ internal fun <T> ChoiceMenu(
     enabled: Boolean = true,
     /** Shows that it has an effect right now. */
     isLit: Boolean = false,
+    /** For names that are not ordinary words within the label. */
+    keepsCase: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
     val locale = LocalConfiguration.current.locales[0]
     Box {
-        PictureButton(icon, stringResource(label, name(selected).lowercase(locale)), enabled, isLit) { open = true }
+        PictureButton(icon, stringResource(label, name(selected).let { if (keepsCase) it else it.lowercase(locale) }), enabled, isLit) { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             for (option in options) {
                 DropdownMenuItem(

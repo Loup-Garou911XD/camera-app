@@ -13,14 +13,18 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
@@ -92,38 +96,55 @@ class MergeViewTest {
         }
     }
 
-    private fun moon() = compose.onNode(hasContentDescription("Night photos", substring = true))
+    private fun button() = compose.onNode(hasContentDescription("Night and HDR", substring = true))
 
     private fun boundsOf(label: String): Rect = compose.onNode(hasContentDescription(label, substring = true))
         .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
     @Test
-    fun theMoonTellsTheChoiceAndWhetherItIsLit() {
-        compose.onNodeWithContentDescription("Night photos: auto").assertIsDisplayed()
+    fun theButtonTellsTheChoiceAndWhatTheNextPhotoWillBe() {
+        compose.onNodeWithContentDescription("Night and HDR: Auto").assertIsDisplayed()
+        val plain = picture()
         state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
-        compose.onNodeWithContentDescription("Night photos: auto. The next photo will be one.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Night and HDR: Auto. The next photo will be a night photo.").assertIsDisplayed()
+        val night = picture()
+        state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.HDR))
+        compose.onNodeWithContentDescription("Night and HDR: Auto. The next photo will be an HDR photo.").assertIsDisplayed()
+        val hdr = picture()
+        assertTrue("Each looks different", !plain.contentEquals(night) && !night.contentEquals(hdr) && !plain.contentEquals(hdr))
+    }
+
+    private fun picture(): IntArray = button().captureToImage().let { image ->
+        IntArray(image.width * image.height).also { image.readPixels(it) }
     }
 
     @Test
-    fun itIsChosenFromAMenu() {
-        for ((name, choice) in listOf("On" to MergeChoice.NIGHT, "Off" to MergeChoice.OFF, "Auto" to MergeChoice.AUTO)) {
-            moon().performClick()
-            compose.onNodeWithText(name).performClick()
-            compose.waitForIdle()
-            assertEquals(choice, state.settings.merge)
+    fun everyChoiceIsReachableOnASmallScreenWithTheLargestText() {
+        fontScale = 2f
+        for ((screen, degrees) in listOf(DpSize(320.dp, 640.dp) to 0, DpSize(640.dp, 320.dp) to 90, DpSize(640.dp, 320.dp) to 270)) {
+            size = screen
+            displayDegrees = degrees
+            for ((name, choice) in listOf("Night" to MergeChoice.NIGHT, "HDR" to MergeChoice.HDR, "Off" to MergeChoice.OFF, "Auto" to MergeChoice.AUTO)) {
+                button().performClick()
+                compose.onAllNodesWithContentDescription("Selected").assertCountEquals(1)
+                compose.onNodeWithText(name).performScrollTo().assertIsDisplayed().performClick()
+                compose.waitForIdle()
+                assertEquals("$degrees", choice, state.settings.merge)
+                compose.onNodeWithContentDescription("Night and HDR: $name").assertIsDisplayed()
+            }
         }
     }
 
     @Test
-    fun thereIsNoMoonWhereItDoesNotWork() {
+    fun thereIsNoButtonWhereItDoesNotWork() {
         state = state.copy(merge = MergeState())
-        moon().assertDoesNotExist()
+        button().assertDoesNotExist()
     }
 
     @Test
     fun sixButtonsFitOnASmallScreenWithTheLargestText() {
         fontScale = 2f
-        val labels = listOf("Flash", "Timer", "Night photos", "Live aids", "Privacy", "Settings")
+        val labels = listOf("Flash", "Timer", "Night and HDR", "Live aids", "Privacy", "Settings")
         for ((screen, degrees) in listOf(DpSize(320.dp, 640.dp) to 0, DpSize(640.dp, 320.dp) to 90, DpSize(640.dp, 320.dp) to 270)) {
             size = screen
             displayDegrees = degrees
@@ -145,13 +166,19 @@ class MergeViewTest {
         compose.waitForIdle()
         val shutter = boundsOf("Take photo")
         val settings = boundsOf("Settings")
+        compose.mainClock.autoAdvance = false
         state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT, progress = 0.4f))
+        // Most HDR photos are ready before anybody could read it.
+        compose.mainClock.advanceTimeBy(400)
+        compose.onNodeWithText("Hold still").assertDoesNotExist()
+        compose.mainClock.advanceTimeBy(200)
+        compose.mainClock.autoAdvance = true
         val message = compose.onNodeWithText("Hold still").assertIsDisplayed().fetchSemanticsNode()
         assertEquals(LiveRegionMode.Assertive, message.config[SemanticsProperties.LiveRegion])
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo(0.4f, 0f..1f))).assertIsDisplayed()
         assertEquals(shutter, boundsOf("Stop"))
         assertEquals(settings, boundsOf("Settings"))
-        moon().assertIsNotEnabled()
+        button().assertIsNotEnabled()
         state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
         compose.onNodeWithText("Hold still").assertDoesNotExist()
     }
