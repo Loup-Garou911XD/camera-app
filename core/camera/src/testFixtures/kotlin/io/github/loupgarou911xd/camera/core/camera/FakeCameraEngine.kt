@@ -54,6 +54,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     /** Like a camera that delivers only JPEG next to its other outputs. */
     var refusesMerging = false
 
+    /** When set, makes the photos, or fails to. */
+    var photo: (suspend (StillRequest) -> CapturedFrame)? = null
+
     private var owner: Any? = null
     private var sessions = 0
     private var nextFailure: FailureReason? = null
@@ -113,9 +116,13 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         requests += request
         val session = sessions
         exposure?.await()
+        val made = photo?.invoke(request)
         // Like the real camera, which drops a photo when its session is replaced.
-        if (session != sessions) throw EngineException(reason = null)
-        return CapturedFrame(
+        if (session != sessions) {
+            made?.close()
+            throw EngineException(reason = null)
+        }
+        return made ?: CapturedFrame(
             photo = if (config?.raw == RawChoice.ONLY) null else ImageData.Jpeg(ByteArray(0)),
             raw = null,
             request.deviceRotation,
