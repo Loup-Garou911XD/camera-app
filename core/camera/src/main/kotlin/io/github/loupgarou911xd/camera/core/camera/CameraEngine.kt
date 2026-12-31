@@ -4,7 +4,6 @@ package io.github.loupgarou911xd.camera.core.camera
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
-import android.hardware.camera2.params.TonemapCurve
 import android.location.Location
 import android.media.Image
 import android.os.ParcelFileDescriptor
@@ -132,8 +131,7 @@ data class CaptureControls(
 
 /**
  * [deviceRotation] is in degrees clockwise: 0, 90, 180 or 270. [manual] replaces the current manual controls
- * for this photo only. With [plain], the camera smooths and sharpens as little as it can and uses a simple curve
- * for brightness, which [CapturedFrame.curve] tells.
+ * for this photo only. With [plain], the camera smooths and sharpens as little as it can.
  */
 data class StillRequest(val deviceRotation: Int, val manual: ManualControls? = null, val plain: Boolean = false)
 
@@ -178,11 +176,6 @@ class CapturedFrame(
     /** When the exposure began, on a clock that only serves to compare frames. */
     val startedNs: Long? = result?.get(CaptureResult.SENSOR_TIMESTAMP),
     val exposureNs: Long? = result?.get(CaptureResult.SENSOR_EXPOSURE_TIME),
-    /**
-     * How light became brightness: pairs of both from 0 to 1, one after the other. Null if the camera used a
-     * curve of its own, which it does not tell.
-     */
-    val curve: FloatArray? = result?.requestedCurve(),
 ) : AutoCloseable {
     override fun close() {
         photo?.close()
@@ -200,11 +193,3 @@ data class RecordingTarget(
 enum class StopCause { USER, NO_SPACE, INTERRUPTED }
 
 data class RecordingResult(val durationMs: Long, val cause: StopCause, val hasContent: Boolean)
-
-private fun TotalCaptureResult.requestedCurve(): FloatArray? {
-    if (this[CaptureResult.TONEMAP_MODE] != CaptureResult.TONEMAP_MODE_CONTRAST_CURVE) return null
-    val curve = this[CaptureResult.TONEMAP_CURVE] ?: return null
-    val points = FloatArray(curve.getPointCount(TonemapCurve.CHANNEL_GREEN) * TonemapCurve.POINT_SIZE)
-    curve.copyColorCurve(TonemapCurve.CHANNEL_GREEN, points, 0)
-    return points
-}

@@ -146,20 +146,13 @@ class ContinuousCaptureTest {
         assertEquals(false, engine.uncompressed.value)
     }
 
+    /** With a curve of our own, the OnePlus 10R gives almost black pictures. */
     @Test
-    fun plainShotsUseTheRequestedCurve() = runBlocking {
-        assumeTrue("No curve of our own", lens.plainCurve)
+    fun plainShotsAreNotSharpenedAndKeepTheCurveOfTheCamera() = runBlocking {
         openForMerging()
-        for (plain in listOf(true, false)) {
-            engine.capture(StillRequest(0, plain = plain)).use { frame ->
-                val points = frame.curve
-                assertEquals(plain, points != null)
-                if (points == null) return@use
-                // Half the brightness stands for about a fifth of the light.
-                val middle = (points.indices step 2).minBy { kotlin.math.abs(points[it + 1] - 0.5f) }
-                assertEquals(0.218f, points[middle], 0.03f)
-                assertEquals(CaptureResult.EDGE_MODE_OFF, frame.result!![CaptureResult.EDGE_MODE])
-            }
+        engine.capture(StillRequest(0, plain = true)).use { frame ->
+            assertEquals(CaptureResult.EDGE_MODE_OFF, frame.result!![CaptureResult.EDGE_MODE])
+            assertTrue(frame.result!![CaptureResult.TONEMAP_MODE] != CaptureResult.TONEMAP_MODE_CONTRAST_CURVE)
         }
     }
 

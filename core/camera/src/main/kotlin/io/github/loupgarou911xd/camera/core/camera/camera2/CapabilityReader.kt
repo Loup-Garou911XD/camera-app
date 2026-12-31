@@ -103,9 +103,6 @@ class CapabilityReader(private val manager: CameraManager) {
             canSetTemperature = info.colorCalibration() != null,
             raw = rawSize != null,
             rawSize = rawSize,
-            plainCurve = CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING in features &&
-                CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE in
-                info[CameraCharacteristics.TONEMAP_AVAILABLE_TONE_MAP_MODES].orEmpty(),
         )
     }
 

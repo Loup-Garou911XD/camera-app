@@ -41,7 +41,6 @@ class MergedShots : ShotMerge {
         private val waiting = mutableListOf<Shot>()
         private var merger: Merger? = null
         private var spare: Pyramid? = null
-        private var curve: FloatArray? = null
 
         override val shots get() = waiting.size + (merger?.shots ?: 0)
 
@@ -56,7 +55,6 @@ class MergedShots : ShotMerge {
                     current.add(picture, pyramid)
                     spare = pyramid
                 } else {
-                    curve = frame.curve
                     waiting += Shot(frame, picture, pyramid)
                     isKept = true
                     if (waiting.size == CHOICE) start()
@@ -84,8 +82,7 @@ class MergedShots : ShotMerge {
                     val merged = (merger ?: start()).finish()
                     merger = null
                     spare = null
-                    val points = curve
-                    val brightness = Brightness(merged, if (points == null) ToneCurve.gamma(USUAL_GAMMA) else ToneCurve(points), gain)
+                    val brightness = Brightness(merged, ToneCurve.gamma(USUAL_GAMMA), gain)
                     object : PhotoSource.Rows {
                         override val width = merged.width
                         override val height = merged.height
@@ -112,7 +109,7 @@ class MergedShots : ShotMerge {
     private companion object {
         const val CHOICE = 3
 
-        /** Cameras that keep their curve to themselves use about this one. */
+        /** Cameras do not tell their curve reliably, but all of them are close to this one. */
         const val USUAL_GAMMA = 2.2f
 
         fun ImageData.Yuv.picture(): YuvPicture {

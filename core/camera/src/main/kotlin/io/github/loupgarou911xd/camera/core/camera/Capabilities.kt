@@ -63,8 +63,6 @@ data class LensCapabilities(
     val raw: Boolean,
     /** The full sensor picture, or null without [raw]. */
     val rawSize: PixelSize?,
-    /** Whether the app can tell the camera how to turn light into brightness. */
-    val plainCurve: Boolean,
 ) {
     /** The largest uncompressed photos that several can be merged of, or null if the lens has none. */
     val mergeSize: PixelSize?

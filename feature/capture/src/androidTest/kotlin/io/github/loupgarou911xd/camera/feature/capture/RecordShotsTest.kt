@@ -18,6 +18,7 @@ import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.ImageData
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
+import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.PreviewTarget
 import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
 import io.github.loupgarou911xd.camera.core.camera.SessionConfig
@@ -109,7 +110,10 @@ class RecordShotsTest {
             engine.readings.filterNotNull().first()
         }
         val plan = NightPlanner.plan(readings, isStill = arguments.getString("lyingStill") == "true", lens)!!
-        val fixed = ManualControls(plan.exposure, readings.focusDioptres, WhiteBalance.Locked)
+        // The emulator's scene is always bright, so there the exposure is given: `-e iso 100 -e shutterUs 60`.
+        val iso = arguments.getString("iso")?.toInt() ?: plan.exposure.iso
+        val shutterNs = arguments.getString("shutterUs")?.let { it.toLong() * 1_000 } ?: plan.exposure.shutterNs
+        val fixed = ManualControls(ManualExposure(iso, shutterNs), readings.focusDioptres, WhiteBalance.Locked)
         var number = 0
         withTimeout(60_000) {
             engine.captureContinuously(StillRequest(0, fixed, plain = true)).take(plan.shots).collect { frame ->
@@ -139,7 +143,6 @@ class RecordShotsTest {
         iso=${plan.exposure.iso}
         shutterNs=${plan.exposure.shutterNs}
         gain=${plan.gain}
-        curve=${frame.curve?.joinToString(" ").orEmpty()}
     """.trimIndent()
 
     /** All of the brightness, then all of U, then all of V, without gaps. */
