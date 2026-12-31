@@ -67,6 +67,17 @@ interface SeriesHost {
     /** Where photos are saved. */
     val freeBytes: Long
 
-    /** True once the phone asks apps to stop working hard. */
-    val isTooHot: Flow<Boolean>
+    /** Starts with the present state. */
+    val heat: Flow<Heat>
+    val heatNow: Heat
+}
+
+enum class Heat {
+    FINE,
+
+    /** The phone slows itself down, and feels it. */
+    HOT,
+
+    /** The phone has done what it can. Apps have to stop. */
+    CRITICAL,
 }

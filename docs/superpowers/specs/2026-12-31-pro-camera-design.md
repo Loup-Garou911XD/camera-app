@@ -115,8 +115,8 @@ One exposure cannot show long trails, because lenses stop at a fixed time: 32 s 
 - Each exposure is requested before the one before it ends, so that gaps stay too short to see. The live preview pauses, because its frames would cause gaps. The screen shows the picture so far, the time and the number of shots.
 - The result is one photo in the chosen format, saved under the usual privacy rules. Keeping the separate shots, with RAW if chosen, is an option and off by default. The app shows the space they need first.
 - The picture so far is written to the app's private storage every 10 shots. After a crash or an empty battery, the next start offers to save or discard it.
-- Stop, leaving the app, a lost camera, low space, a battery below 5 percent while not charging, and severe heat all end the series and save the picture so far. The message gives the reason.
-- Before the start, the app checks battery and free space and suggests a tripod and a charger. The screen dims while the series runs, and a touch brightens it again.
+- Stop, leaving the app, a lost camera, low space, a battery below 5 percent while not charging, and critical heat all end the series and save the picture so far. The message gives the reason.
+- Before the start, the app checks battery, free space and heat, warns if one of them may end the series early, and suggests a tripod and a charger. The screen dims while the series runs, and a touch brightens it again.
 - Bright specks from sensor noise can remain. Removing them belongs to step 6.
 
 ## Headset shutter

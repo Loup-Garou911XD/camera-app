@@ -273,16 +273,58 @@ class StarTrailsTest {
                 context.cameras.value = context.camera.copy(isOpen = false)
             },
             R.string.trails_lost_camera to { engine.interruptSeries(FailureReason.DISCONNECTED) },
-            R.string.trails_hot to { host.isTooHot.value = true },
+            R.string.trails_hot to { host.heat.value = Heat.CRITICAL },
         )
         for ((message, end) in ends) {
-            host.isTooHot.value = false
+            host.heat.value = Heat.FINE
             val run = start()
             shots(2)
             end()
             run.join()
             assertEquals(listOf(note(message, 2)), context.messages)
             assertEquals(1, context.saved.size)
+        }
+    }
+
+    @Test
+    fun `a hot phone goes on until it is critical`() = runTest {
+        val run = start()
+        shots(1)
+        host.heat.value = Heat.HOT
+        shots(2)
+        assertTrue(run.isActive)
+        host.heat.value = Heat.CRITICAL
+        run.join()
+        assertEquals(listOf(note(R.string.trails_hot, 3)), context.messages)
+    }
+
+    @Test
+    fun `a phone that is hot already is mentioned before the start`() = runTest {
+        host.heat.value = Heat.HOT
+        val run = start()
+        assertEquals(listOf(TrailWarning.HEAT), series.state.value.question)
+        series.onAnswer(start = true)
+        runCurrent()
+        shots(1)
+        series.stop()
+        run.join()
+        assertEquals(1, context.saved.size)
+    }
+
+    @Test
+    fun `the reason is given even if there is nothing to save`() = runTest {
+        val ends = listOf<Pair<Int, () -> Unit>>(
+            R.string.trails_nothing to { series.stop() },
+            R.string.trails_nothing_hot to { host.heat.value = Heat.CRITICAL },
+            R.string.trails_nothing_camera to { engine.interruptSeries(FailureReason.DEVICE_ERROR) },
+        )
+        for ((message, end) in ends) {
+            host.heat.value = Heat.FINE
+            val run = start()
+            end()
+            run.join()
+            assertEquals(listOf(note(message)), context.messages)
+            assertEquals(0, context.saved.size)
         }
     }
 
@@ -322,13 +364,17 @@ class StarTrailsTest {
 
     @Test
     fun `without a finished shot nothing is saved`() = runTest {
-        for (end in listOf({ series.stop() }, { engine.interruptSeries(FailureReason.DEVICE_ERROR) })) {
+        val ends = listOf<Pair<Int, () -> Unit>>(
+            R.string.trails_nothing to { series.stop() },
+            R.string.trails_nothing_camera to { engine.interruptSeries(FailureReason.DEVICE_ERROR) },
+        )
+        for ((message, end) in ends) {
             store.events.clear()
             val run = start()
             end()
             run.join()
             assertEquals(emptyList<Any>(), context.saved)
-            assertEquals(listOf(note(R.string.trails_nothing)), context.messages)
+            assertEquals(listOf(note(message)), context.messages)
             assertEquals(listOf("discard"), store.events)
         }
     }

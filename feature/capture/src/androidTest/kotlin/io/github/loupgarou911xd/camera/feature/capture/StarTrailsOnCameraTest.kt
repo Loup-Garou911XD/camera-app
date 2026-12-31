@@ -69,7 +69,8 @@ class StarTrailsOnCameraTest {
         override val batteryPercent = 100
         override val isCharging = true
         override val freeBytes = Long.MAX_VALUE
-        override val isTooHot = MutableStateFlow(false)
+        override val heat = MutableStateFlow(Heat.FINE)
+        override val heatNow = Heat.FINE
     }
 
     private val context = ApplicationProvider.getApplicationContext<Context>()

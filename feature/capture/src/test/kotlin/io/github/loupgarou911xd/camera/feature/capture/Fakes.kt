@@ -96,7 +96,8 @@ internal class FakeSeriesHost(override val folder: File = File("unused")) : Seri
     override var batteryPercent: Int? = 80
     override var isCharging = false
     override var freeBytes = Long.MAX_VALUE
-    override val isTooHot = MutableStateFlow(false)
+    override val heat = MutableStateFlow(Heat.FINE)
+    override val heatNow get() = heat.value
 }
 
 /** The rest of the capture screen, for testing one of its parts alone. */

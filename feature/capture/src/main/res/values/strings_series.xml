@@ -40,6 +40,8 @@
     <string name="trails_hot">Star trails ended because your phone got too hot. The picture is saved. Shots: %1$d.</string>
     <string name="trails_failed">Star trails ended because a shot could not be used. The picture is saved. Shots: %1$d.</string>
     <string name="trails_nothing">Star trails ended before the first shot was finished, so nothing was saved.</string>
+    <string name="trails_nothing_hot">Star trails ended before the first shot was finished, because your phone is too hot. Let it cool down first.</string>
+    <string name="trails_nothing_camera">Star trails ended before the first shot was finished, because the camera stopped.</string>
     <string name="trails_need_photo">Star trails cannot be made from RAW files alone. Choose photo, or RAW and photo.</string>
     <string name="trails">Star trails</string>
     <string name="trails_summary">Many long exposures that become one photo of moving stars.</string>
@@ -62,6 +64,7 @@
         <item quantity="other">%1$d shots need about %2$s every hour.</item>
     </plurals>
     <string name="trails_question">Start anyway?</string>
+    <string name="trails_already_hot">Your phone is hot. Let it cool down first, or the series may end early.</string>
     <string name="trails_low_battery">The battery is low and may not last. Plug in a charger, or choose a shorter time.</string>
     <string name="trails_low_space">Your phone may not have enough space for this series.</string>
     <string name="trails_start_anyway">Start anyway</string>

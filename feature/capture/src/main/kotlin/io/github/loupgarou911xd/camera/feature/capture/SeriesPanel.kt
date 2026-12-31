@@ -202,6 +202,7 @@ private fun TrailQuestion(warnings: List<TrailWarning>, onAnswer: (Boolean) -> U
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (warning in warnings) {
                     val text = when (warning) {
+                        TrailWarning.HEAT -> R.string.trails_already_hot
                         TrailWarning.BATTERY -> R.string.trails_low_battery
                         TrailWarning.SPACE -> R.string.trails_low_space
                     }

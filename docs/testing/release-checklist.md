@@ -23,6 +23,7 @@ Delete the photos and videos you took when you are done.
 - [ ] Auto-level straightens photos from both cameras, in all four positions, and the right way round.
 - [ ] Exposure bracketing gives evenly darker and brighter photos. Focus bracketing moves from near to far.
 - [ ] 15 minutes of star trails give unbroken lines. Leaving the app halfway keeps the picture so far.
+- [ ] On the emulator: star trails warn about a hot phone and a low battery, end at critical heat (`cmd thermalservice override-status 4`) and at 4 percent (`adb emu power capacity 4`), and are offered again after a crash.
 - [ ] After Stop, star trails are saved at once, and the camera is ready again within a minute.
 - [ ] The button on a wired headset takes one photo. A double press takes none.
 

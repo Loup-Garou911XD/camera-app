@@ -122,16 +122,20 @@ data class TrailProgress(
 )
 
 /** What the user should know before a long series starts. */
-enum class TrailWarning { BATTERY, SPACE }
+enum class TrailWarning { HEAT, BATTERY, SPACE }
 
-private enum class TrailEnd(@StringRes val message: Int) {
+private enum class TrailEnd(
+    @StringRes val message: Int,
+    /** Said if there was no shot yet. */
+    @StringRes val nothing: Int = R.string.trails_nothing,
+) {
     TIME(R.string.trails_saved),
     STOPPED(R.string.trails_saved),
     LEFT(R.string.trails_left),
-    CAMERA(R.string.trails_lost_camera),
+    CAMERA(R.string.trails_lost_camera, R.string.trails_nothing_camera),
     SPACE(R.string.trails_space),
     BATTERY(R.string.trails_battery),
-    HEAT(R.string.trails_hot),
+    HEAT(R.string.trails_hot, R.string.trails_nothing_hot),
     FAILED(R.string.trails_failed),
 }
 
@@ -168,7 +172,7 @@ internal class StarTrails(
         val work = launch {
             launch { showTime(started) }
             launch {
-                context.host.isTooHot.first { it }
+                context.host.heat.first { it == Heat.CRITICAL }
                 ending.complete(TrailEnd.HEAT)
             }
             takeShots(request, started)
@@ -250,7 +254,7 @@ internal class StarTrails(
         val job = description
         if (source == null || job == null) {
             picture.discard()
-            return context.report(CaptureMessage.Note(R.string.trails_nothing))
+            return context.report(CaptureMessage.Note(end.nothing))
         }
         val result = context.save(job.copy(source = source, name = names.base(settings.privacy)))
         // With a copy of everything, the picture is offered again at the next start.
@@ -298,6 +302,7 @@ internal fun trailWarnings(
     shutterNs: Long,
     host: SeriesHost,
 ): List<TrailWarning> = buildList {
+    if (host.heatNow != Heat.FINE) add(TrailWarning.HEAT)
     val battery = host.batteryPercent
     if (battery != null && battery < LOW_PERCENT && !host.isCharging) add(TrailWarning.BATTERY)
     if (host.freeBytes - spaceToFinish(lens) < trailNeeds(settings, lens, shutterNs).bytes) add(TrailWarning.SPACE)

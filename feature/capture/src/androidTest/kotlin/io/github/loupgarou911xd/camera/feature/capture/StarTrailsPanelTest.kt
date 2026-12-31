@@ -119,7 +119,8 @@ class StarTrailsPanelTest {
 
     @Test
     fun warningsHaveToBeAccepted() {
-        state = state.copy(series = SeriesState(isRunning = true, question = listOf(TrailWarning.BATTERY, TrailWarning.SPACE)))
+        state = state.copy(series = SeriesState(isRunning = true, question = TrailWarning.entries))
+        compose.onNodeWithText("Your phone is hot", substring = true).assertIsDisplayed()
         compose.onNodeWithText("The battery is low", substring = true).assertIsDisplayed()
         compose.onNodeWithText("may not have enough space", substring = true).assertIsDisplayed()
         compose.onNodeWithText("Start anyway").performClick()
