@@ -358,6 +358,7 @@ class ProPanelTest {
     private class Actions(override val pro: ProActions) : CaptureActions {
         override val aids = object : AidActions {}
         override val series = object : SeriesActions {}
+        override val night = object : NightActions {}
 
         override fun onShutter() = Unit
         override fun onPause() = Unit

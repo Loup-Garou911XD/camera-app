@@ -87,6 +87,7 @@ class SeriesPanelTest {
         override val pro = object : ProActions {}
         override val aids = object : AidActions {}
         override val series = this@SeriesPanelTest.series
+        override val night = object : NightActions {}
         override fun onMessageShown() = Unit
     }
 

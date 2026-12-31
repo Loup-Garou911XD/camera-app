@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.loupgarou911xd.camera.feature.capture
+
+import androidx.lifecycle.viewModelScope
+import io.github.loupgarou911xd.camera.core.camera.CameraReadings
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
+import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
+import io.github.loupgarou911xd.camera.core.camera.EngineState
+import io.github.loupgarou911xd.camera.core.camera.FailureReason
+import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
+import io.github.loupgarou911xd.camera.core.camera.FlashMode
+import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
+import io.github.loupgarou911xd.camera.core.camera.testLens
+import io.github.loupgarou911xd.camera.core.media.PhotoSource
+import io.github.loupgarou911xd.camera.core.media.SaveResult
+import io.github.loupgarou911xd.camera.core.settings.AppSettings
+import io.github.loupgarou911xd.camera.core.settings.NightChoice
+import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
+import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class NightControllerTest {
+    private val dark = CameraReadings(iso = 3_200, shutterNs = 62_500_000, focusDioptres = 1.5f)
+    private val bright = CameraReadings(iso = 100, shutterNs = 5_000_000, focusDioptres = 1.5f)
+    private val lens = testLens()
+    private val engine = FakeCameraEngine(listOf(lens))
+    private val saver = FakeSaver()
+    private val settings = FakeSettings()
+    private val merge = FakeMerge()
+
+    /** Counts shots instead of merging them. */
+    private class FakeMerge : ShotMerge {
+        var stacks = 0
+        var closed = 0
+        var discarded = 0
+        var fails = false
+        var adding: CompletableDeferred<Unit>? = null
+
+        override fun begin() = object : ShotStack {
+            init {
+                stacks++
+            }
+
+            override var shots = 0
+
+            override suspend fun add(frame: CapturedFrame) {
+                adding?.await()
+                frame.close()
+                closed++
+                if (fails) throw OutOfMemoryError("test")
+                shots++
+            }
+
+            override fun picture(gain: Float) = PhotoSource.Jpeg(byteArrayOf(shots.toByte()))
+
+            override fun discard() {
+                discarded++
+            }
+        }
+    }
+
+    @Before
+    fun setUp() = Dispatchers.setMain(StandardTestDispatcher())
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun TestScope.started(
+        engine: FakeCameraEngine = this@NightControllerTest.engine,
+        forOtherApp: Boolean = false,
+        settings: SettingsRepository = this@NightControllerTest.settings,
+    ): CaptureViewModel {
+        val viewModel = CaptureViewModel(
+            engine, saver, FakeVideoSaver(), settings, FakeLocation(), { true }, FakeEncoder, FakeSeriesHost(), merge, testScheduler.timeSource,
+        )
+        backgroundScope.launch { viewModel.state.collect {} }
+        if (forOtherApp) viewModel.useOnly(CaptureMode.PHOTO)
+        viewModel.onStart()
+        runCurrent()
+        return viewModel
+    }
+
+    private fun TestScope.see(readings: CameraReadings, ms: Long = 1_100) {
+        engine.readings.value = readings
+        runCurrent()
+        advanceTimeBy(ms)
+        runCurrent()
+    }
+
+    private fun TestScope.shots(count: Int, everyMs: Long = 70) = repeat(count) {
+        advanceTimeBy(everyMs)
+        if (engine.seriesRequest != null) engine.emitFrame()
+        runCurrent()
+    }
+
+    private val PhotoSource?.mergedShots get() = (this as PhotoSource.Jpeg).bytes.single().toInt()
+
+    @Test
+    fun `the moon lights up after a second of darkness and goes out in light`() = runTest {
+        val viewModel = started()
+        assertTrue(viewModel.state.value.night.isOffered)
+        see(dark, ms = 900)
+        assertFalse(viewModel.state.value.night.isActive)
+        assertFalse(engine.config!!.forMerging)
+        see(dark, ms = 200)
+        assertTrue(viewModel.state.value.night.isActive)
+        assertTrue(engine.config!!.forMerging)
+        see(bright)
+        assertFalse(viewModel.state.value.night.isActive)
+        assertFalse(engine.config!!.forMerging)
+    }
+
+    @Test
+    fun `flickering light does not restart the camera`() = runTest {
+        started()
+        val before = engine.config
+        repeat(10) {
+            see(dark, ms = 600)
+            see(bright, ms = 300)
+        }
+        assertTrue("The camera was restarted", engine.config === before)
+    }
+
+    @Test
+    fun `on and off do not ask for darkness`() = runTest {
+        val viewModel = started()
+        viewModel.night.onNight(NightChoice.ON)
+        runCurrent()
+        assertTrue(viewModel.state.value.night.isActive && engine.config!!.forMerging)
+        viewModel.night.onNight(NightChoice.OFF)
+        see(dark, ms = 3_000)
+        assertFalse(viewModel.state.value.night.isActive || engine.config!!.forMerging)
+        assertEquals(NightChoice.OFF, settings.settings.value.night)
+    }
+
+    @Test
+    fun `flash that is on wins and automatic flash gives way`() = runTest {
+        settings.settings.value = AppSettings(night = NightChoice.ON)
+        val viewModel = started()
+        for ((flash, isActive) in listOf(FlashMode.AUTO to true, FlashMode.ON to false, FlashMode.TORCH to false, FlashMode.OFF to true)) {
+            viewModel.onFlash(flash)
+            runCurrent()
+            assertEquals("$flash", isActive, viewModel.state.value.night.isActive)
+        }
+    }
+
+    @Test
+    fun `it is offered only where it works`() = runTest {
+        settings.settings.value = AppSettings(night = NightChoice.ON)
+        val viewModel = started()
+        viewModel.onMode(CaptureMode.PRO)
+        runCurrent()
+        assertFalse(viewModel.state.value.night.isOffered || viewModel.state.value.night.isActive)
+        assertFalse(started(FakeCameraEngine(listOf(lens.copy(manualSensor = false)))).state.value.night.isOffered)
+        assertFalse(started(FakeCameraEngine(listOf(lens)), forOtherApp = true).state.value.night.isOffered)
+    }
+
+    private fun TestScope.nightPhoto(choice: NightChoice = NightChoice.ON, readings: CameraReadings = dark): CaptureViewModel {
+        settings.settings.value = settings.settings.value.copy(night = choice)
+        val viewModel = started()
+        see(readings)
+        viewModel.onShutter()
+        runCurrent()
+        return viewModel
+    }
+
+    @Test
+    fun `one press takes all shots alike and saves one photo`() = runTest {
+        val viewModel = nightPhoto()
+        val request = engine.seriesRequest!!
+        val plan = NightPlanner.plan(dark, isStill = false, lens)!!
+        assertEquals(plan.exposure, request.manual!!.exposure)
+        assertEquals(1.5f, request.manual!!.focusDioptres)
+        assertEquals(WhiteBalance.Locked, request.manual!!.whiteBalance)
+        assertTrue(request.plain)
+        shots(plan.shots - 1)
+        assertTrue(viewModel.state.value.night.isRunning)
+        assertTrue(viewModel.state.value.night.progress!! in 0.5f..1f)
+        assertEquals(0, saver.jobs.size)
+        shots(1)
+        assertFalse(viewModel.state.value.night.isRunning)
+        assertEquals(plan.shots, saver.jobs.single().source.mergedShots)
+        assertNull(engine.seriesRequest)
+        assertNull(viewModel.state.value.message)
+        assertTrue(viewModel.state.value.shutterEnabled)
+    }
+
+    @Test
+    fun `it ends after three seconds even if the shots come slowly`() = runTest {
+        nightPhoto()
+        shots(5, everyMs = 700)
+        assertEquals(4, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `whatever ends it early, the shots so far become the photo`() = runTest {
+        val ends = listOf<Pair<String, (CaptureViewModel) -> Unit>>(
+            "press" to { it.onShutter() },
+            "leaving" to { it.onStop() },
+            "camera" to { engine.interruptSeries(FailureReason.DISCONNECTED) },
+            "movement" to { viewModel -> viewModel.night.onGyroscope(2f, 0f, 0f, 1_000_000_000) },
+        )
+        for ((name, end) in ends) {
+            saver.jobs.clear()
+            val viewModel = nightPhoto()
+            shots(2)
+            end(viewModel)
+            advanceTimeBy(500)
+            runCurrent()
+            assertEquals(name, 2, saver.jobs.single().source.mergedShots)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `the photo survives a screen that is gone for good`() = runTest {
+        settings.settings.value = AppSettings(night = NightChoice.ON)
+        // The real settings come from a file and never answer at once.
+        val slow = object : SettingsRepository by settings {
+            override val settings = this@NightControllerTest.settings.settings.onEach { delay(5) }
+        }
+        val viewModel = started(settings = slow)
+        see(dark)
+        viewModel.onShutter()
+        advanceTimeBy(20)
+        shots(2)
+        viewModel.onStop()
+        viewModel.viewModelScope.cancel()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(2, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `without a single shot an ordinary photo is tried`() = runTest {
+        val viewModel = nightPhoto()
+        engine.interruptSeries(FailureReason.DEVICE_ERROR)
+        runCurrent()
+        assertEquals("The camera still works", 1, engine.captures)
+        assertEquals(1, saver.jobs.size)
+        assertFalse(viewModel.state.value.night.isRunning)
+        assertEquals(1, merge.discarded)
+    }
+
+    @Test
+    fun `pressing at once still gives a photo`() = runTest {
+        val viewModel = nightPhoto()
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+    }
+
+    @Test
+    fun `too little memory gives an ordinary photo and says so`() = runTest {
+        merge.fails = true
+        val viewModel = nightPhoto()
+        shots(1)
+        assertEquals(1, engine.captures)
+        assertEquals(1, saver.jobs.size)
+        assertEquals(CaptureMessage.Note(R.string.night_not_merged), viewModel.state.value.message)
+        assertEquals(1, merge.discarded)
+    }
+
+    @Test
+    fun `an ordinary photo is taken if the camera cannot deliver for merging`() = runTest {
+        engine.refusesMerging = true
+        nightPhoto()
+        assertNull(engine.seriesRequest)
+        assertEquals(1, engine.captures)
+        assertEquals(1, saver.jobs.size)
+    }
+
+    @Test
+    fun `the next photo can follow while the last one is being saved`() = runTest {
+        saver.pending = CompletableDeferred()
+        val viewModel = nightPhoto()
+        shots(15)
+        assertTrue(viewModel.state.value.shutterEnabled)
+        viewModel.onShutter()
+        runCurrent()
+        assertTrue(engine.seriesRequest != null)
+        saver.result = SaveResult.Saved("content://2", usedFallbackFolder = false)
+        shots(15)
+        saver.pending!!.complete(Unit)
+        runCurrent()
+        assertEquals(2, saver.jobs.size)
+        assertEquals(2, viewModel.state.value.shots.size)
+        saver.busy.value = true
+        runCurrent()
+        assertFalse(viewModel.state.value.shutterEnabled)
+    }
+
+    @Test
+    fun `nothing else can restart the camera meanwhile`() = runTest {
+        val viewModel = nightPhoto()
+        shots(2)
+        val config = engine.config
+        viewModel.onMode(CaptureMode.VIDEO)
+        viewModel.onFlipCamera()
+        viewModel.onZoom(3f)
+        engine.readings.value = bright
+        settings.settings.value = settings.settings.value.copy(histogram = true)
+        advanceTimeBy(300)
+        runCurrent()
+        assertTrue(engine.config === config)
+        assertEquals(1f, viewModel.state.value.controls.zoom)
+        assertEquals(EngineState.Previewing, engine.state.value)
+    }
+
+    @Test
+    fun `details add up the exposure and leave nothing when private`() = runTest {
+        settings.settings.value = AppSettings(privacy = PrivacyLevel.STANDARD)
+        nightPhoto()
+        val exposure = NightPlanner.plan(dark, isStill = false, lens)!!.exposure
+        repeat(15) {
+            advanceTimeBy(70)
+            if (engine.seriesRequest != null) {
+                engine.emitFrame(
+                    CapturedFrame(
+                        ImageData.Jpeg(ByteArray(0)), null, 90, mirrored = false, result = null, exposureNs = exposure.shutterNs,
+                    ),
+                )
+            }
+            runCurrent()
+        }
+        val job = saver.jobs.single()
+        assertEquals(exposure.shutterNs * job.source.mergedShots, job.metadata!!.exposureNs)
+        assertEquals(90, job.rotation)
+    }
+
+    @Test
+    fun `a phone lying still takes longer shots`() = runTest {
+        settings.settings.value = AppSettings(night = NightChoice.ON)
+        val viewModel = started()
+        see(dark)
+        repeat(40) { viewModel.night.onGyroscope(0.005f, 0f, 0f, testScheduler.currentTime * 1_000_000 - 800_000_000L + it * 20_000_000L) }
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(NightPlanner.plan(dark, isStill = true, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+    }
+}

@@ -451,10 +451,11 @@ class CaptureContentTest {
         assertEquals(1, openedSettings)
     }
 
-    private class RecordedActions : CaptureActions {
+    internal open class RecordedActions : CaptureActions {
         override val pro = object : ProActions {}
         override val aids = object : AidActions {}
         override val series = object : SeriesActions {}
+        override val night = object : NightActions {}
         var shutter = 0
         var pause = 0
         val mode = mutableListOf<CaptureMode>()

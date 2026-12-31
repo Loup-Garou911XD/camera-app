@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The choice, such as "Night photos: auto" -->
+    <string name="night_label">Night photos: %1$s</string>
+    <string name="night_label_active">Night photos: %1$s. The next photo will be one.</string>
+    <string name="night_auto">Auto</string>
+    <string name="night_on">On</string>
+    <string name="night_hold_still">Hold still</string>
+    <string name="night_not_merged">There was not enough memory for a night photo, so an ordinary one was taken.</string>
+</resources>

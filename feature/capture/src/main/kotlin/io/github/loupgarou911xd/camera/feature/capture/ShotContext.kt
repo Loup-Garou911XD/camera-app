@@ -24,6 +24,8 @@ data class CameraSetup(
     val isOpen: Boolean = false,
     /** Someone may be using the phone without having unlocked it. */
     val isLocked: Boolean = false,
+    /** Another app waits for the photo. */
+    val isForOtherApp: Boolean = false,
 )
 
 /** What the parts of the capture screen may use of the rest of it. */
@@ -35,6 +37,12 @@ interface ShotContext {
     val host: SeriesHost
 
     val camera: CameraSetup
+
+    /** How the phone is held, in degrees clockwise. */
+    val deviceRotation: Int
+
+    /** How far a photo taken now should turn to be level, or null. */
+    fun tiltForPhoto(): Float?
 
     /** Starts with [camera] and follows every change. */
     val cameras: Flow<CameraSetup>

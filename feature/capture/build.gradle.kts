@@ -19,6 +19,7 @@ android {
 
 dependencies {
     implementation(project(":core:camera"))
+    implementation(project(":core:imaging"))
     implementation(project(":core:media"))
     implementation(project(":core:ui"))
     implementation(libs.androidx.activity.compose)
@@ -38,4 +39,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(testFixtures(project(":core:camera")))
+    androidTestImplementation(testFixtures(project(":core:imaging")))
 }
