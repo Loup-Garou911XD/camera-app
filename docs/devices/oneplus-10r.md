@@ -22,3 +22,4 @@ Primary test phone. Read over adb with `dumpsys media.camera` on 2026-12-29.
 - Scan mode checked on 2026-12-30 with a QR link, QR text and an EAN-13 barcode.
 - Lock screen camera checked on 2026-12-30: only the session's photo is shown, and Settings and opening a photo need an unlock.
 - Checked on 2026-12-30: flash on, automatic, off and always lit; focus near and far; a photo taken just before locking the phone or switching cameras is kept; photos are upright in every rotation.
+- Checked on 2026-12-31: the controls stay at the same end of the phone in reverse landscape, TalkBack announces and works every control, and the device report holds nothing personal.
