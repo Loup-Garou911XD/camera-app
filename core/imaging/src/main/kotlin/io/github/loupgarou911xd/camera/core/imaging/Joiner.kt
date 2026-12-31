@@ -10,26 +10,17 @@ import kotlin.math.roundToInt
  * less towards the end of the overlap. Their difference in brightness and colour is spread over the whole overlap: the
  * canvas takes on more and more of it up to the seam, and the piece less and less of the rest from there on.
  */
-internal class Joiner(
+internal class Joiner private constructor(
     private val canvas: Canvas,
     private val piece: Piece,
     private val direction: Int,
     private val pixelsPerRadian: Float,
-) {
-    /** Bending needs a few pixels around each place. */
-    private val usable = Spans.of(piece.known, piece.luma.width, piece.luma.height).without(BORDER)
-
+    /** Where the piece is known with a few pixels around, which bending needs. */
+    private val usable: Spans,
     /** What both show, in columns of the cylinder. */
-    private val area = overlap()
+    private val area: Area,
+) {
     private lateinit var seam: Seam
-
-    private fun overlap(): Area {
-        val from = maxOf(canvas.left, piece.left)
-        val to = minOf(canvas.left + canvas.width, piece.left + piece.luma.width)
-        val both = canvas.spans.shared(usable, piece.left - canvas.left, from - canvas.left until to - canvas.left)
-        val area = checkNotNull(both.largestArea()) { "Nothing in common" }
-        return Area(from + area.left, area.top, from + area.right, area.bottom)
-    }
 
     /** Decides everything, and leaves the canvas alone. */
     suspend fun prepare() {
@@ -152,10 +143,26 @@ internal class Joiner(
         canvas.spans.bottom[c] = if (isApart) bottom else maxOf(bottom, before.bottom[c])
     }
 
-    private companion object {
-        const val BORDER = 2
+    companion object {
+        private const val BORDER = 2
 
         /** Details change over within this many pixels. */
-        const val CROSSING = 4f
+        private const val CROSSING = 4f
+
+        /** A seam needs an area at least this wide and high. */
+        private const val LEAST = 32
+
+        /** Null if the two have too little in common for a seam. */
+        fun of(canvas: Canvas, piece: Piece, direction: Int, pixelsPerRadian: Float): Joiner? {
+            val usable = Spans.of(piece.known, piece.luma.width, piece.luma.height).without(BORDER)
+            val from = maxOf(canvas.left, piece.left)
+            val to = minOf(canvas.left + canvas.width, piece.left + piece.luma.width)
+            if (from >= to) return null
+            val both = canvas.spans.shared(usable, piece.left - canvas.left, from - canvas.left until to - canvas.left)
+            val area = both.largestArea() ?: return null
+            if (area.width < LEAST || area.height < LEAST) return null
+            val place = Area(from + area.left, area.top, from + area.right, area.bottom)
+            return Joiner(canvas, piece, direction, pixelsPerRadian, usable, place)
+        }
     }
 }

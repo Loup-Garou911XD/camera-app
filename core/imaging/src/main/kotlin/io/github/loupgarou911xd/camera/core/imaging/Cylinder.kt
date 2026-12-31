@@ -61,7 +61,7 @@ class Cylinder(val pixelsPerRadian: Float, val height: Int, val pitch: Float) {
     }
 
     /** The height above the horizon at a [row], for something at a distance of 1. */
-    private fun heightAt(row: Double) = tan(Math.toRadians(pitch.toDouble())) + ((height - 1) / 2.0 - row) / pixelsPerRadian
+    internal fun heightAt(row: Double) = tan(Math.toRadians(pitch.toDouble())) + ((height - 1) / 2.0 - row) / pixelsPerRadian
 
     /**
      * Where the photo is looked at for each column of the cylinder. A direction in the room becomes one in the picture

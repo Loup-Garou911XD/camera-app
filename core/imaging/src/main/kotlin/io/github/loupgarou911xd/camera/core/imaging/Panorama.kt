@@ -36,10 +36,15 @@ class Panorama(
     private var canvas: Canvas? = null
     private var newest: Newest? = null
     private var first: First? = null
+    private val horizon = Horizon()
     private var focal = Fitted(View(LEVEL, focalPixels), 1 / (LENS_ERROR * LENS_ERROR))
 
     /** 1 to the right, -1 to the left, 0 as long as nobody knows. */
     private var direction = 0
+
+    /** How the photos were drawn, with the yaw counted from the first, and the focal length in the end. */
+    internal val found = mutableListOf<Attitude>()
+    internal val focalFound get() = focal.view.focalPixels
 
     internal val cylinder get() = checkNotNull(turn).cylinder
 
@@ -81,7 +86,7 @@ class Panorama(
 
         val whole = if (shots > 1) canvas else firstPiece(turn, canvas, newest, view.focalPixels).onto(left, turn.columns)
         val piece = turn.cylinder.project(picture, view.focalPixels, view.attitude)
-        val joiner = Joiner(whole, piece, direction, turn.cylinder.pixelsPerRadian)
+        val joiner = Joiner.of(whole, piece, direction, turn.cylinder.pixelsPerRadian) ?: return false
         joiner.prepare()
         // From here on the canvas changes, so it must not be left halfway.
         withContext(NonCancellable) {
@@ -90,6 +95,8 @@ class Panorama(
             this@Panorama.newest = Newest(view, said)
             this@Panorama.direction = direction
             focal = placed
+            found += view.attitude
+            horizon.add(view.attitude, said)
             first = null
             shots++
         }
@@ -114,6 +121,8 @@ class Panorama(
         newest = Newest(View(said, focalPixels), said)
         this.turn = turn
         shots = 1
+        found += said
+        horizon.add(said, said)
         return true
     }
 
@@ -175,10 +184,21 @@ class Panorama(
         return Strip(width, height, argb)
     }
 
-    /** The largest part without empty borders. Nothing should be added as long as it is in use, since it is no copy. */
+    /**
+     * The largest part without empty borders, with a level horizon. Nothing should be added as long as it is in use,
+     * since it is no copy.
+     */
     suspend fun finish(): JoinedPicture {
         val canvas = checkNotNull(canvas) { "No photo yet" }
-        return JoinedPicture(canvas, withContext(Dispatchers.Default) { checkNotNull(canvas.spans.largestArea()) })
+        return withContext(Dispatchers.Default) {
+            val levelling = Levelling.of(canvas, cylinder, horizon.up())
+            val area = levelling?.spans()?.largestArea()
+            if (area != null) {
+                JoinedPicture(canvas, area, levelling)
+            } else {
+                JoinedPicture(canvas, checkNotNull(canvas.spans.largestArea()), null)
+            }
+        }
     }
 
     private fun Int.even() = this - (this and 1)
@@ -205,7 +225,11 @@ class Panorama(
 class Strip(val width: Int, val height: Int, val argb: IntArray)
 
 /** The finished panorama. Its rows may be read at the same time. */
-class JoinedPicture internal constructor(private val canvas: Canvas, private val area: Area) : Finish {
+class JoinedPicture internal constructor(
+    private val canvas: Canvas,
+    private val area: Area,
+    private val levelling: Levelling?,
+) : Finish {
     val width get() = area.width
     val height get() = area.height
 
@@ -214,16 +238,24 @@ class JoinedPicture internal constructor(private val canvas: Canvas, private val
     internal val top get() = area.top
 
     override fun row(y: Int, argb: IntArray) {
-        for (x in 0 until width) argb[x] = canvas.colourAt(area.left + x, area.top + y)
+        if (levelling != null) {
+            levelling.draw(area.top + y, area.left, width, argb)
+        } else {
+            for (x in 0 until width) argb[x] = canvas.colourAt(area.left + x, area.top + y)
+        }
     }
 }
 
-/** Full range, as cameras deliver it. */
 private fun Canvas.colourAt(column: Int, row: Int): Int {
-    val y = luma[row * width + column].toInt() and 0xFF
     val c = row / 2 * (width / 2) + column / 2
-    val cb = (u[c].toInt() and 0xFF) - 128
-    val cr = (v[c].toInt() and 0xFF) - 128
+    return colourOf(luma[row * width + column], u[c], v[c])
+}
+
+/** Full range, as cameras deliver it. */
+internal fun colourOf(luma: Byte, u: Byte, v: Byte): Int {
+    val y = luma.toInt() and 0xFF
+    val cb = (u.toInt() and 0xFF) - 128
+    val cr = (v.toInt() and 0xFF) - 128
     val red = (y + (cr * 359 + 128 shr 8)).coerceIn(0, 255)
     val green = (y - (cb * 88 + cr * 183 + 128 shr 8)).coerceIn(0, 255)
     val blue = (y + (cb * 454 + 128 shr 8)).coerceIn(0, 255)

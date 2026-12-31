@@ -3,11 +3,12 @@ package io.github.loupgarou911xd.camera.core.imaging
 
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.tan
 
 /**
  * Finds where a photo belongs, by comparing small copies of it and of what it has to fit. The motion data say where to
- * begin, and decide wherever nothing can be recognised.
+ * begin, and decide wherever nothing can be recognised or where several places fit alike.
  */
 internal class Placer(private val cylinder: Cylinder) {
     /** Copies are this many times smaller. */
@@ -82,9 +83,9 @@ internal class Placer(private val cylinder: Cylinder) {
     }
 
     /**
-     * The view of a [photo] that fits [base], or null if too little of it is shared. [base] draws what the photo has to
-     * fit, for a focal length, and [before] tells how the photo before was drawn for that. [guess] is what the motion
-     * data say, and [focalSureness] how sure its focal length is.
+     * The view of a [photo] that fits [base], or null if too little of it is shared or if it fits nowhere. [base] draws
+     * what the photo has to fit, for a focal length, and [before] tells how the photo before was drawn for that. [guess]
+     * is what the motion data say, and [focalSureness] how sure its focal length is.
      */
     suspend fun place(
         photo: SmallPhoto,
@@ -93,38 +94,79 @@ internal class Placer(private val cylinder: Cylinder) {
         before: (Float) -> View,
         base: suspend (Float) -> Copy,
     ): Fitted? {
-        var best = Fitted(guess, focalSureness)
-        var pair = compare(photo, guess, base, ENOUGH / 2) ?: return null
-        // First over large distances. Without a clear gain, only noise was followed, and the motion data are better.
-        val shifts = Aligner.align(pair.there, pair.here)
-        val far = fit(pair, shifts, Structure.of(pair.there, shifts), before(guess.focalPixels), guess, focalSureness)
-        if (isPossible(far.view, guess)) {
-            val moved = compare(photo, far.view, base, ENOUGH / 2)
-            if (moved != null && moved.difference < pair.difference * CLEARLY) {
-                best = far
-                pair = moved
-            }
+        suspend fun from(start: View): Place? {
+            val pair = compare(photo, start, base, ENOUGH / 2) ?: return null
+            return improve(photo, Place(Fitted(start, focalSureness), pair), guess, focalSureness, before, base)
         }
+        // Where other places fit about as well, the motion data know the right one.
+        val near = from(guess)
+        var best = near
+        // If it fits well, no other place could be clearly better.
+        if (near == null || near.cost(guess) > CLEARLY) {
+            val far = farPlaces(photo, guess, base(guess.focalPixels)).mapNotNull { from(it) }.minByOrNull { it.cost(guess) }
+            if (near == null || far != null && far.cost(guess) < near.cost(guess) - CLEARLY) best = far
+            // Coming from far away can take more steps.
+            best = best?.let { improve(photo, it, guess, focalSureness, before, base) }
+        }
+        // Lines would break if something else is there. A little of it may be somebody who has moved.
+        if (best == null || best.pair.mismatch > MOST_MISMATCH) return null
+        return best.fitted.takeIf { compare(photo, it.view, base, ENOUGH) != null }
+    }
+
+    /** Somewhere to draw the photo, and how it looks there. */
+    private class Place(val fitted: Fitted, val pair: Pair) {
+        fun cost(guess: View) = pair.mismatch + FAR * distance(fitted.view, guess) / FURTHEST
+    }
+
+    /** Where else the photo could belong, in the whole range in which motion data can be wrong. */
+    private suspend fun farPlaces(photo: SmallPhoto, guess: View, there: Copy): List<View> {
+        val tried = ROLLS.map { roll ->
+            View(Attitude.of(guess.attitude.yaw, guess.attitude.pitch, guess.attitude.roll + roll), guess.focalPixels)
+        }
+        val drawn = tried.map { draw(photo, it) }
+        val degree = Math.toRadians(1.0).toFloat() * small.pixelsPerRadian
+        val moves = FarSearch(there, FarSearch.shrinkFor(small.pixelsPerRadian)).find(drawn, (FURTHEST * degree).toInt(), PLACES)
+        val flat = cos(Math.toRadians(guess.attitude.pitch.toDouble())).toFloat()
+        return moves.map { move ->
+            val was = tried[move.photo].attitude
+            View(Attitude.of(was.yaw + move.dx / degree, was.pitch - move.dy / degree * flat * flat, was.roll), guess.focalPixels)
+        }.filter { isPossible(it, guess) }
+    }
+
+    /** Moves the photo in small steps, as long as none makes it fit worse. */
+    private suspend fun improve(
+        photo: SmallPhoto,
+        start: Place,
+        guess: View,
+        focalSureness: Double,
+        before: (Float) -> View,
+        base: suspend (Float) -> Copy,
+    ): Place {
+        var best = start
+        suspend fun moveTo(next: Fitted): Boolean {
+            if (!isPossible(next.view, guess)) return false
+            val pair = compare(photo, next.view, base, ENOUGH / 2) ?: return false
+            // Near the best place the mismatch hardly changes, but the focal length still gets better.
+            if (pair.mismatch >= best.pair.mismatch + ALIKE) return false
+            best = Place(next, pair)
+            return true
+        }
+        // First over large distances.
+        val pair = start.pair
+        val shifts = Aligner.align(pair.there, pair.here)
+        val view = start.fitted.view
+        moveTo(fit(pair, shifts, Structure.of(pair.there, shifts), before(view.focalPixels), view, guess, focalSureness))
         // Then the last bit, in small steps.
         repeat(STEPS) {
-            val view = best.view
-            val next = fit(pair, FineShifts.of(pair.there, pair.here), before(view.focalPixels), view, guess, focalSureness)
-            if (!isPossible(next.view, guess)) return@repeat
-            pair = compare(photo, next.view, base, ENOUGH / 2) ?: return@repeat
-            best = next
+            val now = best.fitted.view
+            val fine = FineShifts.of(best.pair.there, best.pair.here)
+            if (!moveTo(fit(best.pair, fine, before(now.focalPixels), now, guess, focalSureness))) return best
         }
-        return best.takeIf { compare(photo, it.view, base, ENOUGH) != null }
+        return best
     }
 
     /** What the photo and the panorama show of the same [area], in columns of the [small] cylinder. */
-    private class Pair(val area: Area, val there: Pyramid, val here: Pyramid) {
-        val difference = there.levels[0].data.let { a ->
-            val b = here.levels[0].data
-            var sum = 0L
-            for (i in a.indices) sum += abs((a[i].toInt() and 0xFF) - (b[i].toInt() and 0xFF))
-            sum.toFloat() / a.size
-        }
-    }
+    private class Pair(val area: Area, val there: Pyramid, val here: Pyramid, val mismatch: Float)
 
     /** Null if less than [enough] of the photo's width is shared. */
     private suspend fun compare(photo: SmallPhoto, view: View, base: suspend (Float) -> Copy, enough: Float): Pair? {
@@ -132,18 +174,14 @@ internal class Placer(private val cylinder: Cylinder) {
         val here = draw(photo, view)
         if (share(there, here) < enough) return null
         val area = overlap(there, here) ?: return null
-        return Pair(
-            area,
-            Pyramid.of(there.luma.cut(area, area.left - there.left)),
-            Pyramid.of(here.luma.cut(area, area.left - here.left)),
-        )
+        val a = there.luma.cut(area, area.left - there.left)
+        val b = here.luma.cut(area, area.left - here.left)
+        return Pair(area, Pyramid.of(a), Pyramid.of(b), Mismatch.of(a, b, NoiseModel.estimate(a)))
     }
 
     /** Motion data are never very wrong. */
     private fun isPossible(view: View, guess: View) =
-        abs(turnBetween(view.attitude.yaw, guess.attitude.yaw)) < FURTHEST &&
-            abs(view.attitude.pitch - guess.attitude.pitch) < FURTHEST &&
-            abs(turnBetween(view.attitude.roll, guess.attitude.roll)) < FURTHEST &&
+        distance(view, guess) < FURTHEST &&
             abs(view.focalPixels / guess.focalPixels - 1) < MOST_ZOOM
 
     private fun columns(there: Copy, here: Copy): IntRange {
@@ -180,7 +218,15 @@ internal class Placer(private val cylinder: Cylinder) {
         },
     )
 
-    private fun fit(pair: Pair, shifts: TileShifts, structure: Structure, before: View, guess: View, focalSureness: Double): Fitted {
+    private fun fit(
+        pair: Pair,
+        shifts: TileShifts,
+        structure: Structure,
+        before: View,
+        drawn: View,
+        guess: View,
+        focalSureness: Double,
+    ): Fitted {
         val fit = TurnFit(shifts.dx.size)
         for (i in shifts.dx.indices) {
             // The last points lie beyond the border, but what was compared for them does not.
@@ -191,7 +237,7 @@ internal class Placer(private val cylinder: Cylinder) {
             fit.xy[i] = -structure.xy[i] * ROUGHLY
             fit.yy[i] = structure.yy[i] * ROUGHLY
         }
-        return fit.fit(before, guess, guess, focalSureness, 1.0 / small.pixelsPerRadian, LOOSE)
+        return fit.fit(before, drawn, guess, focalSureness, 1.0 / small.pixelsPerRadian, LOOSE)
     }
 
     private fun fit(pair: Pair, shifts: FineShifts, before: View, drawn: View, guess: View, focalSureness: Double): Fitted {
@@ -200,9 +246,9 @@ internal class Placer(private val cylinder: Cylinder) {
             val x = FineShifts.FIRST + i % shifts.columns * FineShifts.TILE
             val y = FineShifts.FIRST + i / shifts.columns * FineShifts.TILE
             fit.put(i, pair.area.left + x, pair.area.top + y, shifts.dx[i], shifts.dy[i])
-            fit.xx[i] = shifts.xx[i].toDouble()
-            fit.xy[i] = -shifts.xy[i].toDouble()
-            fit.yy[i] = shifts.yy[i].toDouble()
+            fit.xx[i] = CAREFULLY * shifts.xx[i].toDouble()
+            fit.xy[i] = -CAREFULLY * shifts.xy[i].toDouble()
+            fit.yy[i] = CAREFULLY * shifts.yy[i].toDouble()
         }
         return fit.fit(before, drawn, guess, focalSureness, 1.0 / small.pixelsPerRadian, CLOSE)
     }
@@ -229,11 +275,34 @@ internal class Placer(private val cylinder: Cylinder) {
         private const val FURTHEST = 6f
         private const val MOST_ZOOM = 0.08f
 
-        /** The share of the difference that may be left after a real improvement. */
-        private const val CLEARLY = 0.97f
+        /** The turns in roll that are tried at first, in degrees, and how many places are looked at closely. */
+        private val ROLLS = listOf(-4f, -2f, 0f, 2f, 4f)
+        private const val PLACES = 3
+
+        /** A place at the furthest distance must fit better by this much than one where the motion data see the photo. */
+        private const val FAR = 0.05f
+
+        /** What another place must fit better by than the one that is found from where the motion data see the photo. */
+        private const val CLEARLY = 0.08f
+
+        /** Differences in the [Mismatch] below this say nothing. */
+        private const val ALIKE = 0.01f
+
+        /** With more [Mismatch] than this, a photo shows something else. */
+        private const val MOST_MISMATCH = 0.4f
+
+        /** The largest of the angles between two views, in degrees. */
+        private fun distance(a: View, b: View) = maxOf(
+            abs(turnBetween(a.attitude.yaw, b.attitude.yaw)),
+            abs(a.attitude.pitch - b.attitude.pitch),
+            abs(turnBetween(a.attitude.roll, b.attitude.roll)),
+        )
 
         /** The sureness of a point that the aligner has found, which is usually off by half a pixel. */
         private const val ROUGHLY = 4.0
+
+        /** The squares of [FineShifts] err together where the lens bends straight lines, so all of them prove less. */
+        private const val CAREFULLY = 0.1
 
         /** Where points begin to count less, in pixels, over large distances and over small ones. */
         private const val LOOSE = 12.0

@@ -109,7 +109,7 @@ internal class FineShifts private constructor(val columns: Int, val rows: Int) {
 
         /** In pixels: the error that every square may have, however clear it is. */
         private const val BEST = 0.4
-        private const val MORE_THAN_NOISE = 1.3
+        private const val MORE_THAN_NOISE = 3.0
         private const val FAINT = 0.05
         private const val LEAST_ERROR = 0.2
 

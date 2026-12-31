@@ -16,10 +16,15 @@ import kotlin.math.tan
 
 /**
  * Drawn surroundings of a camera that turns, known in every direction: soft texture, dark [posts] from top to
- * bottom, a bright level line at a pitch of 0, and an area without posts and texture, with even sky above the line
- * and even wall below it. [viewDegrees] is the angle of view across [width]. All angles are in degrees.
+ * bottom, a bright level line at each pitch of [lines], and an area without posts and texture, with even sky above the
+ * horizon and even wall below it. [viewDegrees] is the angle of view across [width]. All angles are in degrees.
  */
-class Turns(val width: Int = 640, val height: Int = 480, val viewDegrees: Double = 60.0) {
+class Turns(
+    val width: Int = 640,
+    val height: Int = 480,
+    val viewDegrees: Double = 60.0,
+    val lines: List<Double> = listOf(0.0),
+) {
     val focalPixels = width / 2 / tan(Math.toRadians(viewDegrees / 2))
 
     /** The yaw of the middle of each post. Their distances differ, so that none is mistaken for its neighbour. */
@@ -29,7 +34,7 @@ class Turns(val width: Int = 640, val height: Int = 480, val viewDegrees: Double
     /** Brightness in a direction, without a walker or a near object. */
     fun trueLuma(yaw: Double, pitch: Double): Double {
         val around = around(yaw)
-        if (abs(pitch) < LINE / 2) return 235.0
+        if (lines.any { abs(pitch - it) < LINE / 2 }) return 235.0
         if (around in PLAIN) return if (pitch > 0) SKY else WALL
         val post = posts.indexOfFirst { abs(around - it) < POST / 2 }
         if (post >= 0) return 14.0 + 4 * (post % 5)

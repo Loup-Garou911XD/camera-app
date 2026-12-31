@@ -6,6 +6,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -27,7 +28,7 @@ class JoinerTest {
 
     private fun joined(direction: Int, lower: Int, share: Double = 1.0): Canvas {
         val canvas = Canvas(piece(0, 0)).onto(if (direction > 0) 0 else -STEP, WIDTH + STEP)
-        val joiner = Joiner(canvas, piece(direction * STEP, lower, share), direction, pixelsPerRadian = 550f)
+        val joiner = checkNotNull(Joiner.of(canvas, piece(direction * STEP, lower, share), direction, pixelsPerRadian = 550f))
         runBlocking {
             joiner.prepare()
             joiner.draw()
@@ -36,6 +37,14 @@ class JoinerTest {
     }
 
     private fun Canvas.level(x: Int, y: Int) = luma[y * width + x].toInt() and 0xFF
+
+    @Test
+    fun `without a common area there is no seam`() {
+        for (left in listOf(WIDTH, WIDTH + 40, WIDTH - 20)) {
+            val canvas = Canvas(piece(0, 0)).onto(0, WIDTH * 2)
+            assertNull("Piece at $left", Joiner.of(canvas, piece(left, 0), 1, pixelsPerRadian = 550f))
+        }
+    }
 
     @Test
     fun `what is still apart meets at the seam`() {
