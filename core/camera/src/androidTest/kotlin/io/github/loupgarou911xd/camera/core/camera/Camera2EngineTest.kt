@@ -5,6 +5,7 @@ import android.Manifest
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.hardware.camera2.CameraAccessException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureResult
@@ -158,6 +159,17 @@ class Camera2EngineTest {
                 assertEquals(planned, PixelSize(bounds.outWidth, bounds.outHeight))
                 assertEquals(outputRotation(lens.sensorOrientation, 0, lens.facing), frame.rotationDegrees)
             }
+        }
+    }
+
+    @Test
+    fun photoIsKeptWhenReleasingFocusFails() = runBlocking {
+        engine.open(photoOf(lenses().first(), StillFormat.JPEG))
+        engine.beforeStep = { step ->
+            if (step == Camera2Engine.Step.RELEASE_FOCUS) throw CameraAccessException(CameraAccessException.CAMERA_ERROR)
+        }
+        engine.capture(StillRequest(0)).use { frame ->
+            assertTrue((frame.image as ImageData.Jpeg).bytes.isNotEmpty())
         }
     }
 

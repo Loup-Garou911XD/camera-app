@@ -147,6 +147,12 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     internal var openCameraId: String? = null
         private set
 
+    /** Lets tests make a step fail that a healthy camera always completes. */
+    internal enum class Step { RELEASE_FOCUS, SHOW_RECORDING }
+
+    @Volatile
+    internal var beforeStep: (Step) -> Unit = {}
+
     internal val openStillImages: Int get() = active?.still?.openImages ?: 0
 
     private val availability = object : CameraManager.AvailabilityCallback() {
@@ -318,8 +324,15 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
 
     /** Continuous focus stays locked after a photo unless it is told to move on. */
     private fun releaseFocusLock(current: ActiveSession) {
-        if (active !== current || current.heldFocus != null || !canFocus(current.lens, current.mode)) return
-        trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+        try {
+            beforeStep(Step.RELEASE_FOCUS)
+            if (active !== current || current.heldFocus != null || !canFocus(current.lens, current.mode)) return
+            trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+        } catch (_: CameraAccessException) {
+            // The photo is already there. The device callback reports the loss.
+        } catch (_: IllegalStateException) {
+            // The session is being replaced, which releases the focus too.
+        }
     }
 
     /** Triggers belong in a single frame, not in the repeating preview. */
@@ -367,6 +380,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         val rotation = outputRotation(current.lens.sensorOrientation, target.deviceRotation, current.lens.facing)
         try {
             recorder.start(target, rotation) { cause -> if (active === current) endRecording(current, cause) }
+            beforeStep(Step.SHOW_RECORDING)
             startPreview(current)
             _state.value = EngineState.Recording(paused = false)
         } catch (_: IOException) {
@@ -374,6 +388,10 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         } catch (e: CameraAccessException) {
             recorder.stop(StopCause.INTERRUPTED)
             throw EngineException(reasonFor(e))
+        } catch (_: IllegalStateException) {
+            // The session was replaced while the recorder was starting.
+            if (recorder.isRecording) recorder.stop(StopCause.INTERRUPTED)
+            throw EngineException(FailureReason.DEVICE_ERROR)
         }
     }
 

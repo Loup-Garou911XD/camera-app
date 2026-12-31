@@ -165,4 +165,17 @@ class RecordingTest {
         val error = runCatching { start() }.exceptionOrNull()
         assertTrue("$error", error is EngineException && error.reason == null)
     }
+
+    @Test
+    fun recorderThatCannotStartReportsAFailure() = runBlocking {
+        engine.beforeStep = { step -> check(step != Camera2Engine.Step.SHOW_RECORDING) }
+        val error = runCatching { start() }.exceptionOrNull()
+        assertTrue("$error", error is EngineException && error.reason == FailureReason.DEVICE_ERROR)
+        assertEquals(EngineState.Previewing, engine.state.value)
+
+        engine.beforeStep = {}
+        start()
+        delay(1_000)
+        assertTrue(engine.stopRecording().hasContent)
+    }
 }
