@@ -3,6 +3,8 @@ package io.github.loupgarou911xd.camera.core.imaging
 
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.sqrt
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -90,6 +92,57 @@ class PanoramaLinesTest {
                 assertEquals(name, 0f, turnBetween(found[i - 1].roll, found[i].roll), 1f)
             }
         }
+    }
+
+    /**
+     * How far each join is from the true turn, and how far the motion data are from it, for a turn in every way. The
+     * first photo may be tilted and everything else with it, so whole turns are compared and not their three angles.
+     */
+    private fun joins(turns: Turns, most: Float): List<Pair<Float, Float>> {
+        val joins = mutableListOf<Pair<Float, Float>>()
+        turns.everyWay { way, yaws, roll ->
+            val real = yaws.map { Attitude.of(it, 0f, roll) }
+            val said = real.map(wrong(most, 300 + joins.size))
+            val found = turns.join(shots(turns, yaws, roll), said).found
+            assertEquals(way, yaws.size, found.size)
+            for (i in 1 until yaws.size) {
+                fun off(turn: List<Attitude>) = angle(between(turn[i - 1], turn[i]), between(real[i - 1], real[i]))
+                joins += off(found) to off(said)
+            }
+        }
+        return joins
+    }
+
+    /** The turn from [a] to [b], as the photo at [a] sees it. */
+    private fun between(a: Attitude, b: Attitude) = FloatArray(9) { i ->
+        (0 until 3).map { a.matrix[it * 3 + i / 3] * b.matrix[it * 3 + i % 3] }.sum()
+    }
+
+    /** In degrees. Small angles would be lost in the rounding of a cosine. */
+    private fun angle(a: FloatArray, b: FloatArray): Float {
+        val apart = sqrt(a.indices.map { (a[it] - b[it]) * (a[it] - b[it]) }.sum() / 8)
+        return Math.toDegrees(2.0 * asin(minOf(apart, 1f))).toFloat()
+    }
+
+    @Test
+    fun `blinds are joined at the right line`() {
+        for ((count, apart) in listOf(9 to 3.0, 7 to 4.0)) for (most in listOf(1f, 2f)) {
+            val joins = joins(Turns(lines = (-count..count).map { it * apart }), most)
+            val wrong = joins.count { it.first > 0.5f }
+            assertEquals("$apart degrees apart, off by $most, of ${joins.size}", 0, wrong)
+        }
+    }
+
+    @Test
+    fun `motion data decide where hardly anything can be recognised`() {
+        val joins = listOf(3.0, 6.5, 30.0).flatMap { spacing ->
+            val lines = (-9..9).map { it * spacing }.filter { abs(it) < 28 }
+            joins(Turns(lines = lines, texture = 0.1, hasPosts = false), 2f)
+        }
+        val worse = joins.map { it.first - it.second }.sorted()
+        // Now and then the motion data themselves are nearer to the next line, and nothing else tells the lines apart.
+        val name = "Worse by ${worse[worse.size / 2]}, at most ${worse.takeLast(10)} of ${worse.size}"
+        assertTrue(name, worse[worse.size * 95 / 100] <= 1f && worse[worse.size / 2] <= 0f)
     }
 
     @Test

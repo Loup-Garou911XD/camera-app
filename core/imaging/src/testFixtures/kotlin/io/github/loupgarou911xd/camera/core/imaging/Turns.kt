@@ -17,19 +17,22 @@ import kotlin.math.tan
 /**
  * Drawn surroundings of a camera that turns, known in every direction: soft texture, dark [posts] from top to
  * bottom, a bright level line at each pitch of [lines], and an area without posts and texture, with even sky above the
- * horizon and even wall below it. [viewDegrees] is the angle of view across [width]. All angles are in degrees.
+ * horizon and even wall below it. [viewDegrees] is the angle of view across [width], and [texture] the strength of the
+ * texture. All angles are in degrees.
  */
 class Turns(
     val width: Int = 640,
     val height: Int = 480,
     val viewDegrees: Double = 60.0,
     val lines: List<Double> = listOf(0.0),
+    val texture: Double = 1.0,
+    val hasPosts: Boolean = true,
 ) {
     val focalPixels = width / 2 / tan(Math.toRadians(viewDegrees / 2))
 
     /** The yaw of the middle of each post. Their distances differ, so that none is mistaken for its neighbour. */
     val posts = (0 until 24).map { -172.0 + it * 15 + 8 * (corner(it, 7, 24) - 0.5) }
-        .filter { it + POST < PLAIN.start || it - POST > PLAIN.endInclusive }
+        .filter { hasPosts && (it + POST < PLAIN.start || it - POST > PLAIN.endInclusive) }
 
     /** Brightness in a direction, without a walker or a near object. */
     fun trueLuma(yaw: Double, pitch: Double): Double {
@@ -38,7 +41,8 @@ class Turns(
         if (around in PLAIN) return if (pitch > 0) SKY else WALL
         val post = posts.indexOfFirst { abs(around - it) < POST / 2 }
         if (post >= 0) return 14.0 + 4 * (post % 5)
-        return 55 + 50 * noise(around, pitch, 6.0) + 30 * noise(around, pitch + 200, 2.0) + 20 * noise(around, pitch + 400, 0.75)
+        val soft = 50 * noise(around, pitch, 6.0) + 30 * noise(around, pitch + 200, 2.0) + 20 * noise(around, pitch + 400, 0.75)
+        return 105 + (soft - 50) * texture
     }
 
     fun trueU(yaw: Double, pitch: Double) = around(yaw).let { if (it in PLAIN) 140.0 else 108 + 40 * noise(it, pitch + 600, 9.0) }

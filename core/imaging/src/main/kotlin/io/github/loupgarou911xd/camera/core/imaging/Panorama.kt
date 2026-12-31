@@ -109,7 +109,7 @@ class Panorama(
         val best = Cylinder.sizeFor(
             focalPixels, width, height, isUpright = isWidthUpright == (width >= height), mostPixels, attitude.pitch,
         )
-        val whole = 2 * Placer.shrinkFor(best.pixelsPerRadian)
+        val whole = 4 * Placer.shrinkFor(best.pixelsPerRadian)
         val cylinder = Cylinder(best.pixelsPerRadian, best.height / whole * whole, best.pitch)
         val columns = minOf((PI * cylinder.pixelsPerRadian).toInt(), mostPixels / cylinder.height).even()
         val turn = Turn(attitude.yaw, cylinder, columns)
@@ -134,7 +134,7 @@ class Panorama(
             was.pitch + said.pitch - newest.said.pitch,
             was.roll + turnBetween(newest.said.roll, said.roll),
         )
-        val sureness = if (shots <= PAIRS_FOR_LENS) focal.focalSureness else FIXED
+        val sureness = if (shots <= PAIRS_FOR_LENS) focal.focalSureness else Placer.FIXED
         val view = View(guess, focal.view.focalPixels)
         first?.let { first ->
             return turn.placer.place(photo, view, sureness, { View(was, it) }) { turn.placer.draw(first.small, View(was, it)) }
@@ -213,7 +213,6 @@ class Panorama(
         /** The usual error of the focal length, as a share, and how many pairs of photos correct it. */
         const val LENS_ERROR = 0.02
         const val PAIRS_FOR_LENS = 3
-        const val FIXED = 1e12
 
         /** Along each side of a pixel of the strip. */
         const val SAMPLES = 3
