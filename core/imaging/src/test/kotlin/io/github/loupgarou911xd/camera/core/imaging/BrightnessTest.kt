@@ -97,4 +97,24 @@ class BrightnessTest {
         assertEquals(1f, given.toLinear(255f), 0.001f)
         assertEquals(0.625f, given.toLinear(191.25f), 0.01f)
     }
+
+    /** Wide areas, because not every pixel is looked at. */
+    private fun grey(vararg values: Float) = merged(List(values.size * 64) { values[it / 64] })
+
+    @Test
+    fun `dark pictures are brightened as far as they need it`() {
+        // An ordinary evening picture keeps the brightness the camera wanted.
+        assertEquals(2f, suitableGain(grey(20f, 60f, 120f, 80f), curve, least = 2f, most = 12f), 0.01f)
+        // A nearly black one gets all that is allowed.
+        assertEquals(12f, suitableGain(grey(0f, 2f, 5f, 10f), curve, least = 2f, most = 12f), 0.01f)
+        // In between, darker pictures get more.
+        val gains = listOf(30f, 24f, 18f, 14f).map { suitableGain(grey(it), curve, least = 1f, most = 28f) }
+        assertTrue("$gains", gains.zipWithNext().all { (a, b) -> b > a } && gains.first() > 1f && gains.last() < 28f)
+    }
+
+    @Test
+    fun `a lamp does not keep a dark picture dark`() {
+        val withLamp = merged(List(640) { if (it < 13) 250f else 4f })
+        assertEquals(12f, suitableGain(withLamp, curve, least = 2f, most = 12f), 0.01f)
+    }
 }

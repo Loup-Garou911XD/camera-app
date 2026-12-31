@@ -9,8 +9,8 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** [shots] of the same [exposure], merged and then brightened by [gain]. */
-internal data class NightPlan(val exposure: ManualExposure, val shots: Int, val gain: Float)
+/** [shots] of the same [exposure], merged and then brightened by [gain], or by up to [mostGain] if still very dark. */
+internal data class NightPlan(val exposure: ManualExposure, val shots: Int, val gain: Float, val mostGain: Float)
 
 /** Decides from what the automatic exposure uses. A brightness correction by the user is part of that. */
 internal object NightPlanner {
@@ -30,6 +30,10 @@ internal object NightPlanner {
     /** So many stops below the limit, everything that helps is used. */
     private const val DEEP = 3.0
     private const val MOST_GAIN = 4f
+
+    /** Chosen by eye from real shots of a very dark room. Long shots have less noise that could show. */
+    private const val HELD_GAIN = 12f
+    private const val STILL_GAIN = 28f
 
     private val CameraReadings.needed: Double?
         get() = iso?.let { iso -> shutterNs?.let { iso.toDouble() * it / SECOND } }
@@ -54,7 +58,8 @@ internal object NightPlanner {
         // Deep darkness may look a little brighter than the camera would show it.
         val given = iso.toDouble() * shutter / SECOND
         val gain = (needed / given * 2.0.pow(depth)).toFloat().coerceIn(1f, MOST_GAIN)
-        return NightPlan(ManualExposure(iso, shutter), shots, gain)
+        val mostGain = gain * ((if (isStill) STILL_GAIN else HELD_GAIN) / gain).pow(depth.toFloat())
+        return NightPlan(ManualExposure(iso, shutter), shots, gain, mostGain)
     }
 }
 

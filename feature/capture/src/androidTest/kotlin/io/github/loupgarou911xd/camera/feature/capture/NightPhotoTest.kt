@@ -94,7 +94,7 @@ class NightPhotoTest {
         for (shot in shots) stack.add(frame(shot))
         assertEquals(shots.size, stack.shots)
         val job = PhotoJob(
-            stack.picture(gain = 1f), 0, mirrored = false, metadata = null, format, quality = 95, PrivacyLevel.PRIVATE, folderUri = null, tilt = tilt,
+            stack.picture(gain = 1f, mostGain = 1f), 0, mirrored = false, metadata = null, format, quality = 95, PrivacyLevel.PRIVATE, folderUri = null, tilt = tilt,
         )
         val result = saver.save(job)
         assertTrue("$format: $result", result is SaveResult.Saved)

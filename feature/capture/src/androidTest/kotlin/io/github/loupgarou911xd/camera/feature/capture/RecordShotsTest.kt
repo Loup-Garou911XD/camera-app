@@ -143,6 +143,7 @@ class RecordShotsTest {
         iso=${plan.exposure.iso}
         shutterNs=${plan.exposure.shutterNs}
         gain=${plan.gain}
+        mostGain=${plan.mostGain}
     """.trimIndent()
 
     /** All of the brightness, then all of U, then all of V, without gaps. */

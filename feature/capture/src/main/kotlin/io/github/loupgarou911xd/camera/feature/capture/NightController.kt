@@ -195,7 +195,7 @@ class NightController internal constructor(
                     stack.discard()
                 } else {
                     val metadata = job.metadata?.copy(exposureNs = exposureNs, takenAt = pressed)
-                    save(job.copy(source = stack.picture(plan.gain), metadata = metadata, tilt = tilt))
+                    save(job.copy(source = stack.picture(plan.gain, plan.mostGain), metadata = metadata, tilt = tilt))
                 }
             }
             coroutineContext.cancelChildren()

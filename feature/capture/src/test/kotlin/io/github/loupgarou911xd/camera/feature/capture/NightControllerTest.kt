@@ -73,7 +73,7 @@ class NightControllerTest {
                 shots++
             }
 
-            override fun picture(gain: Float) = PhotoSource.Jpeg(byteArrayOf(shots.toByte()))
+            override fun picture(gain: Float, mostGain: Float) = PhotoSource.Jpeg(byteArrayOf(shots.toByte()))
 
             override fun discard() {
                 discarded++

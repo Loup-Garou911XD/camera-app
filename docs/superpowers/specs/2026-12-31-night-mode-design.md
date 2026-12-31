@@ -50,7 +50,7 @@ HDR for bright scenes, panorama, RAW output from night photos, night video, shar
 2. **Alignment:** every other shot is compared with the base in small tiles, from a coarse to a fine copy of the picture, to at least half a pixel. Small rotations are covered because each tile moves by itself.
 3. **Averaging:** a tile counts fully if it differs from the base only as much as noise explains. The more it differs, the less it counts. Where something moved, only the base remains, so there are no ghosts. The change between areas is gradual.
 4. **Noise that is left:** areas that rest on few shots are smoothed lightly, colour more than brightness, so that they do not stand out.
-5. **Brightness:** the picture is brightened by a smooth curve that keeps black dark and lights unclipped. The result should look like the scene at night, not like day.
+5. **Brightness:** the picture is brightened by a smooth curve that keeps black dark and lights unclipped. The result should look like the scene at night, not like day. If the picture is still very dark, it is brightened further, in the deepest darkness up to 12 times in the hand and 28 times lying still. The owner chose these limits from real shots.
 
 - Shots are merged as they arrive, so that no more than four are in memory. Sums are kept with 16 bits.
 - Pictures above 16 megapixels use the lens's next smaller size.

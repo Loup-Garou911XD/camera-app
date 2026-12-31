@@ -93,4 +93,17 @@ class NightPlannerTest {
         assertFalse("No sensor", Steadiness().isStill(second))
         assertFalse("The sensor went silent", steadiness(*calm(1.0, 1.6).toTypedArray()).isStill(3 * second))
     }
+
+    @Test
+    fun `pictures may be brightened further only in deep darkness, most of all lying still`() {
+        val held = NightPlanner.plan(darker(4.0), isStill = false, lens)!!
+        val still = NightPlanner.plan(darker(4.0), isStill = true, lens)!!
+        assertEquals(12f, held.mostGain, 0.1f)
+        assertEquals(28f, still.mostGain, 0.1f)
+        for (isStill in listOf(false, true)) {
+            val atLimit = NightPlanner.plan(darker(0.0), isStill, lens)!!
+            assertEquals(atLimit.gain, atLimit.mostGain, 0.01f)
+            for (stops in -2..6) NightPlanner.plan(darker(stops.toDouble()), isStill, lens)!!.let { assertTrue("$it", it.mostGain >= it.gain) }
+        }
+    }
 }

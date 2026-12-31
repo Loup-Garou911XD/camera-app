@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.core.imaging
 
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * How a camera turned light into brightness: pairs of light and brightness, each from 0 to 1 and rising, one
@@ -33,6 +34,35 @@ class ToneCurve(private val points: FloatArray) {
             },
         )
     }
+}
+
+/** The average brightness, from 0 to 255, that a dark picture is brought up to if it may be brightened enough. */
+private const val NIGHT = 40.0
+
+/**
+ * How many times brighter [merged] should get: at least [least], and up to [most] if it would still be very dark.
+ * A scene that the camera could expose well stays as it is.
+ */
+fun suitableGain(merged: MergedPicture, curve: ToneCurve, least: Float, most: Float): Float {
+    val counts = IntArray(256)
+    for (y in 0 until merged.height step 8) for (x in 0 until merged.width step 8) {
+        counts[(merged.y[y * merged.width + x].toInt() and 0xFFFF) shr 8]++
+    }
+    val light = FloatArray(256) { curve.toLinear(it + 0.5f) }
+    val total = counts.sum()
+
+    fun average(gain: Float) =
+        counts.indices.sumOf { counts[it] * 255.0 * Brightness.brightened(light[it], gain).pow(1 / 2.2f) } / total
+
+    if (most <= least || average(least) >= NIGHT) return least
+    if (average(most) <= NIGHT) return most
+    var low = least
+    var high = most
+    repeat(16) {
+        val middle = sqrt(low * high)
+        if (average(middle) < NIGHT) low = middle else high = middle
+    }
+    return low
 }
 
 /**
@@ -70,16 +100,16 @@ class Brightness(private val merged: MergedPicture, curve: ToneCurve, gain: Floa
 
     private fun shown(light: Float) = SHOWN[light.toInt().coerceIn(0, LIGHT)].toInt() and 0xFF
 
-    private companion object {
-        const val FINE = 4_096
-        const val LIGHT = 65_535
-        const val MIDDLE = 128 * 256
+    internal companion object {
+        private const val FINE = 4_096
+        private const val LIGHT = 65_535
+        private const val MIDDLE = 128 * 256
 
         /** Up to here everything rises by the full gain. */
-        const val KNEE = 0.4f
+        private const val KNEE = 0.4f
 
         /** Screens expect about this curve. */
-        val SHOWN = ByteArray(LIGHT + 1) { ((it / LIGHT.toFloat()).pow(1 / 2.2f) * 255).roundToInt().toByte() }
+        private val SHOWN = ByteArray(LIGHT + 1) { ((it / LIGHT.toFloat()).pow(1 / 2.2f) * 255).roundToInt().toByte() }
 
         fun brightened(light: Float, gain: Float): Float {
             val wanted = light * gain

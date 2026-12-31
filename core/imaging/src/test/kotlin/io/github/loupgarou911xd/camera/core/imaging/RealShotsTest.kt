@@ -23,6 +23,7 @@ class RealShotsTest {
         val width = about.getProperty("width").toInt()
         val height = about.getProperty("height").toInt()
         val gain = about.getProperty("gain").toFloat()
+        val mostGain = about.getProperty("mostGain")?.toFloat() ?: gain
         val curve = ToneCurve.gamma(2.2f)
         val files = folder!!.listFiles { file -> file.extension == "yuv" }!!.sorted()
 
@@ -36,7 +37,9 @@ class RealShotsTest {
         }
 
         fun save(merged: MergedPicture, name: String) {
-            val brightness = Brightness(merged, curve, gain)
+            val suitable = suitableGain(merged, curve, gain, mostGain)
+            println("$name is brightened $suitable times")
+            val brightness = Brightness(merged, curve, suitable)
             val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
             val row = IntArray(width)
             for (y in 0 until height) {

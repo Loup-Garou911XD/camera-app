@@ -9,6 +9,7 @@ import io.github.loupgarou911xd.camera.core.imaging.Pyramid
 import io.github.loupgarou911xd.camera.core.imaging.ToneCurve
 import io.github.loupgarou911xd.camera.core.imaging.YuvPicture
 import io.github.loupgarou911xd.camera.core.imaging.sharpness
+import io.github.loupgarou911xd.camera.core.imaging.suitableGain
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -24,8 +25,8 @@ interface ShotStack {
     /** Takes over [frame] and closes it as soon as it is no longer needed. */
     suspend fun add(frame: CapturedFrame)
 
-    /** The merged photo, [gain] times as bright. The rest of the work is done when it is saved. */
-    fun picture(gain: Float): PhotoSource
+    /** The merged photo, [gain] times as bright, or up to [mostGain] times if it is still very dark. The rest of the work is done when it is saved. */
+    fun picture(gain: Float, mostGain: Float): PhotoSource
 
     /** Lets go of everything if there will be no photo. */
     fun discard()
@@ -76,13 +77,14 @@ class MergedShots : ShotMerge {
             return merger
         }
 
-        override fun picture(gain: Float) = PhotoSource.Made(
+        override fun picture(gain: Float, mostGain: Float) = PhotoSource.Made(
             make = {
                 withContext(Dispatchers.Default) {
                     val merged = (merger ?: start()).finish()
                     merger = null
                     spare = null
-                    val brightness = Brightness(merged, ToneCurve.gamma(USUAL_GAMMA), gain)
+                    val curve = ToneCurve.gamma(USUAL_GAMMA)
+                    val brightness = Brightness(merged, curve, suitableGain(merged, curve, gain, mostGain))
                     object : PhotoSource.Rows {
                         override val width = merged.width
                         override val height = merged.height
