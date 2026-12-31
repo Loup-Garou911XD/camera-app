@@ -20,6 +20,7 @@ rootProject.name = "camera-app"
 include(
     ":app",
     ":core:camera",
+    ":core:imaging",
     ":core:media",
     ":core:settings",
     ":core:ui",
