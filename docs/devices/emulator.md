@@ -136,8 +136,6 @@ python3 -I scene.py off                     # the usual camera again
   emulated camera begins to expose about 2 seconds later, which depends on the computer. Take ordinary photos (`Off`)
   at the same times to see where the walker then is. On 2027-01-01 an ordinary photo had him in the
   middle at 0 and gone at 1.4, and a night photo lying still showed him as a ghost at 3, 3.5 and 4.
-  Since most shots decide there, he has vanished without a trace in 24 photos at 3 to 4.5. Look at bright things he
-  passes, such as the white car: rounding once left dark squares there.
 
 ### What is real, a model or a guess
 

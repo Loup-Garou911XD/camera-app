@@ -33,9 +33,7 @@ Delete the photos and videos you took when you are done.
 
 - [ ] With Auto, the moon lights up about a second after it gets dark, once, and goes out in light.
 - [ ] A night photo from the hand and one lying still are clearly better than ordinary photos of the same dark scene.
-- [ ] In the hand, somebody walking through leaves one outline or none.
-- [ ] On a table or tripod, somebody who walks through vanishes without a trace, also near the edge of the picture. Somebody who stays for most of the shots looks solid.
-- [ ] On a table, somebody close to the phone who stays or moves a little looks no worse than in an ordinary photo, without patches. Write down how much of the picture they fill: above about a sixth, a ghost can stay.
+- [ ] Someone walking through leaves no second outline.
 - [ ] In the hand, a night photo is at least as bright as an ordinary one of the same scene. Try it ever darker, and write down from where on it is brighter and whether its noise is acceptable.
 - [ ] The button shows about the time that the shots take, in the hand and on a table. The second photo shows it better than the first.
 - [ ] On a table, press the shutter with a finger, then with the self-timer. If the button showed the longer time but the photo took the shorter one, the press shook the phone: write it down.

@@ -4,9 +4,9 @@ Covers part 6d of the overall plan. It builds on `2026-12-31-night-mode-design.m
 
 ## Outcome
 
-Auto takes HDR where a person would want it. Night photos have no ghosts when the phone lies still, and in the hand they are not darker than an ordinary photo. Lamps leave no bands where the camera can tell that there are lamps.
+Auto takes HDR where a person would want it. Night photos in the hand are not darker than an ordinary photo, and the button says how long a night photo will take. Lamps leave no bands where the camera can tell that there are lamps.
 
-Three of these are faults found with realistic scenes on the emulator. Their causes were confirmed by computing the same scenes through the app's own merging code. The numbers below come from there and do not predict a particular phone.
+Two of these are faults found with realistic scenes on the emulator. Their causes were confirmed by computing the same scenes through the app's own merging code. The numbers below come from there and do not predict a particular phone.
 
 ### Not in this spec
 
@@ -14,6 +14,7 @@ Three of these are faults found with realistic scenes on the emulator. Their cau
 - **More than 15 shots**, which would need coarser sums, and photos from before the press, which would need too much memory.
 - **A shorter wait before the shots.** Built and measured, it saves at most one preview picture, 0.07 seconds or less, and would need much state in the engine.
 - **Another way to damp Auto.** Separate limits for on and off and several readings in a row exist already.
+- **Letting most shots decide where something moved, when the phone lies still.** It was built and measured. Passers-by vanished in 24 of 24 photos, but somebody who stays and moves arms or legs was torn in 6 of 8, and in none without it. A second rule cured that but left most walkers over real backgrounds. It waits for merging of raw pictures.
 
 ## 1. Auto finds strong contrast
 
@@ -22,17 +23,9 @@ Three of these are faults found with realistic scenes on the emulator. Their cau
 - Of 90 views that are not dark, this finds 13 instead of 4, including both that were missed, and no ordinary street view.
 - **Price:** a dull white sky may also bring HDR, where it gains little.
 
-## 2. No ghosts when the phone lies still
+## 2. Ghosts stay as they are
 
-The ghost is in the base shot itself: somebody who walks through a long exposure is half transparent there, and the base alone counts where something moved.
-
-- When the phone lies still, the majority decides for each small block of the picture. A shot that disagrees with the base there starts a second group, later shots join the group they agree with, and the larger group is used. At a tie, the base stays.
-- Passers-by vanish. Somebody who stays for most of the shots remains.
-- With fewer than three shots, everything stays as it is today.
-- A shot that differs from the base in more than a quarter of the picture takes no part in this, as when a car's headlights pass. If the base is the odd one, everything stays as it is today. So does somebody close to the phone who fills more than about a sixth to a quarter of the base.
-- At most a quarter of the picture can be in dispute at once, which takes about 15 MB at 12.6 megapixels and 18 MB at 16. Further blocks follow the rule of today. If memory for it is missing, the whole picture does.
-- The change between groups is gradual, as between other areas.
-- In the hand nothing changes, because the shots are short and people are solid in them.
+Where something moved, the base shot alone counts, as in night mode. Somebody who walks through a long exposure is half transparent in the base itself, so a night photo taken lying still shows them as a ghost. See "Not in this spec".
 
 ## 3. Night in the hand is bright enough
 
@@ -71,7 +64,6 @@ Lamps on mains pulse 100 or 120 times a second. A shutter time that is no multip
 
 ## Structure
 
-- `core:imaging`: the majority lives in its own file beside `Merger`.
 - `core:camera`: `CameraReadings` gets the kind of lamps. One shared function in plain Kotlin picks the shutter time.
 - `feature:capture`: `HdrPlanner`, `ContrastWatch`, `NightPlanner`, `TurnGuide` and `MergeController` get the new rules.
 - `scripts`: the scripts that show realistic scenes to the emulated camera and measure the photos move into the repository. The scene pictures and the changed camera setup stay outside.
@@ -81,24 +73,23 @@ Lamps on mains pulse 100 or 120 times a second. A shutter time that is no multip
 
 All testing is done on the emulator and the JVM.
 
-- **JVM:** the shares of blown-out and dark picture measured in the scenes, and readings around the limits that must not flip. A half transparent person in 3 of 10 shots, in 6 of 10, and overlapping themselves. Memory with everything in dispute. Missing light for all exposures up to 1/3 s. Middle tones in the drawn room. Shutter times for both kinds of lamps, and a drawn series with moving bands.
+- **JVM:** the shares of blown-out and dark picture measured in the scenes, and readings around the limits that must not flip. Missing light for all exposures up to 1/3 s. Middle tones in the drawn room. Shutter times for both kinds of lamps, and a drawn series with moving bands.
 - **Fake camera:** lamps reported, not reported and changing, the expected time, stopping early, leaving, a lost camera.
 - **Emulator:** the realistic scenes before and after, photos compared with ordinary ones. Lamps are given to the test if the emulated camera does not report them.
 
 ## Done when
 
 - Auto takes HDR for both scenes that it missed and stays ordinary for the street views.
-- Lying still, a person who walks through leaves no visible trace in the test scenes, and one who stays for most of the shots looks as before.
 - Night in the hand gives middle tones at least as bright as the ordinary photo in the darkest test scene.
 - HDR middle tones in the drawn room are within 0.20, 0.36 and 0.52 stops of the ordinary photo at 10, 20 and 30 percent of white, and less than 1 percent of its window is blown out.
 - Under reported lamps, every fixed shutter time is a multiple of the pulse, except where section 6 says otherwise.
-- Merging a night photo with nobody moving takes no longer than now and stays within the same memory plus 18 MB.
+- Merging a night photo takes no longer than before and no more memory.
 - Everything that worked before still does, and 20 night and 20 HDR photos in a row lose none.
 
 ## What stays unknown without a phone
 
-Whether the phone reports lamps, how many shots it merges in 6 seconds, how dark it must be for section 3 to matter, how its preview changes the shares in section 1, and how noise and ghosts look with a real sensor. The release checklist will list these.
+Whether the phone reports lamps, how many shots it merges in 6 seconds, how dark it must be for section 3 to matter, how its preview changes the shares in section 1, and how noise looks with a real sensor. The release checklist will list these.
 
 ## To look at before a public release
 
-The same patent check as for night mode and HDR, now including the majority of shots.
+The same patent check as for night mode and HDR.

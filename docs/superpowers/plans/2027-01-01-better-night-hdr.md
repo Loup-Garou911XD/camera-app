@@ -58,6 +58,8 @@ Taken back on 2027-01-01: the owner compared pictures and kept the limit of 0.35
 
 ### Task 2: The majority decides
 
+Taken out on 2027-01-02: it was built and measured, and the owner decided to leave it out of this step (see "Not in this spec" of the design).
+
 **Files:**
 - Create: `core/imaging/src/main/kotlin/.../core/imaging/Rivals.kt`
 - Modify: `core/imaging/src/main/kotlin/.../core/imaging/Merger.kt`
@@ -167,6 +169,8 @@ Taken back on 2027-01-01: the owner compared pictures and kept the limit of 0.35
 - [ ] **Step 4:** correct the line on lamps in `docs/testing/release-checklist.md`. Commit `feat: use shutter times that suit lamps`.
 
 ### Task 8: No ghosts lying still, and the expected time
+
+On 2027-01-02 the part about ghosts was taken out again with task 2: no majority is asked for. The expected time stays.
 
 **Files:**
 - Modify: `MergedShots.kt`, `MergeController.kt`, `MergeView.kt`, `res/values/strings_merge.xml`, and `ChoiceMenu` if it cannot show a short text with its icon

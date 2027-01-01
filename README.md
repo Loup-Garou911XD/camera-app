@@ -39,7 +39,7 @@ What it cannot do:
 - Phone makers can hide lenses from other apps. The app can only offer the lenses that Android shows it.
 - Since Android 11, other apps offer only the preinstalled camera when they need a photo or video, unless they ask for this app by name.
 - Each lens sets its own longest shutter time. Star trails go beyond it by combining many shots.
-- Night photos need a lens with manual control. The shots take up to 6 seconds in the hand and 10 seconds lying still. What moves meanwhile keeps the noise of a single shot. Lying still, somebody who walks through usually vanishes, unless they stay for most of the shots or fill a large part of the picture.
+- Night photos need a lens with manual control. The shots take up to 6 seconds in the hand and 10 seconds lying still, and what moves meanwhile keeps the noise of a single shot.
 - HDR photos need such a lens too. Automatic HDR also needs live pictures next to the photo; without them, HDR can still be chosen by hand.
 - Panoramas need a lens that can hold its exposure, and motion sensors. Turn slowly and around the phone, not around yourself: close things can break at the joins, and a turn that is too fast ends early. Somebody who crosses it appears once or not at all. Somebody who walks along with it can appear more than once, and in front of a plain wall or sky can end it early or make it a few degrees too narrow.
 - Live aids need an extra picture stream. A camera that refuses it next to RAW and a photo shows no aids for that combination, and the app says why.
