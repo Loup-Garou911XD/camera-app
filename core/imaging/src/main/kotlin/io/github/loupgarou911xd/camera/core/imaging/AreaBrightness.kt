@@ -148,8 +148,12 @@ class AreaBrightness private constructor(
             return level + 0.5f
         }
 
-        /** How bright dark areas may become, so that room is left for the bright ones. */
-        private const val CEILING = 0.35f
+        /**
+         * How bright dark areas may become, so that room is left for the bright ones. With 0.35, middle tones were
+         * a quarter of a stop too dark instead of a sixth, but windows and skies had a sixth more fine texture.
+         * From 0.65 on, bright windows lose detail.
+         */
+        private const val CEILING = 0.55f
 
         suspend fun of(merged: MergedPicture, curve: ToneCurve, stops: Int) =
             AreaBrightness(merged, curve, stops, LightMap.of(merged, curve))
