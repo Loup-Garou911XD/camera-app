@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.imaging
 
+import java.nio.ByteBuffer
 import java.util.Random
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -180,6 +181,34 @@ class MajorityTest {
             val left = trace(List(walking) { walker.copy(x = walker.x + it * step) } + nobody(all - walking))
             assertTrue("Walk $number, $walking of $all shots: $left levels are left", left <= 2)
         }
+    }
+
+    /** Far from the base, and with so little noise that hardly any difference is allowed. */
+    @Test
+    fun `somebody dark before something bright leaves no trace, nor the other way round`() {
+        for (noise in listOf(0.0, 0.15, 0.3)) {
+            val scene = List(10) { scenes.shot(seed = 300L + it, noise = noise) }
+            for ((wall, person) in listOf(150 to 20, 200 to 40, 230 to 30, 245 to 60, 12 to 230, 40 to 245)) {
+                // Passes through the first three of ten shots.
+                val merged = lumaOf(merge(scene.mapIndexed { i, shot -> shot.before(wall, person.takeIf { i < 3 }, 290 + i * 60, noise, i) }))
+                val nobody = lumaOf(merge(scene.mapIndexed { i, shot -> shot.before(wall, null, 0, noise, i) }))
+                val left = places(8).maxOf { (x, y) -> abs(average(x, y, merged) - average(x, y, nobody)) }
+                // Up to 2.5 where the edge of the area cuts through a block, which is where the change to the base begins.
+                assertTrue("$person before $wall, noise $noise: $left levels are left", left <= 3)
+            }
+        }
+    }
+
+    /** With an even area in the middle, and somebody 90 pixels wide in front of it from [left] on. */
+    private fun YuvPicture.before(wall: Int, person: Int?, left: Int, noise: Double, seed: Int): YuvPicture {
+        val random = Random(seed + 999L)
+        val luma = ByteBuffer.allocate(y.capacity()).put(y.duplicate())
+        for (row in 150 until 400) for (x in 250 until 570) {
+            val level = (if (person != null && x in left until left + 90) person else wall).toDouble()
+            val seen = level + random.nextGaussian() * Scenes.deviation(level) * noise
+            luma.put(row * yStride + x, Math.round(seen).toInt().coerceIn(0, 255).toByte())
+        }
+        return YuvPicture(width, height, luma, yStride, u, v, uvStride, uvPixelStride)
     }
 
     /** Faint rests stay if a block is judged without what is next to it. */
