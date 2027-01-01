@@ -106,8 +106,8 @@ noise that follows light and ISO, and the results can be measured against what t
 `show` writes into the memory of the camera process of the running emulator. While a scene is shown, adb runs as root,
 SELinux is Permissive, the camera's largest JPEG is raised, and the phone's turning sensor reports a shake. So do not
 run device tests then. `off` puts all of it back, and a restart of the emulator does too, since nothing is written to
-its disk. Close the app before the first `show`, which restarts the camera process. Do not use `emulator-light.py` at
-the same time.
+its disk. `off` also looks whether the turning sensor is at rest again, and resets it if not. Close the app before the
+first `show`, which restarts the camera process. Do not use `emulator-light.py` at the same time.
 
 The shell scripts use `emulator-5554` only and take `emulator.lock` in the folder above `$SCENES`, unless the caller
 holds it and sets `EMULATOR_LOCKED`. `scene.py` takes `ANDROID_SERIAL` and no lock. The shell scripts find buttons by
@@ -143,7 +143,7 @@ python3 -I scene.py off                     # the usual camera again
 - Models: noise from light and ISO, vignetting, distortion, stray light, rolling shutter, motion blur, hand shake,
   automatic exposure, and the drawn person.
 - Guesses: how bright each place is in absolute terms, the strength of the noise (full at 2000 electrons at ISO 100),
-  vignetting, distortion and shake. None was measured on a phone.
+  vignetting, distortion, stray light, rolling shutter and shake. None was measured on a phone.
 
 So compare two photos of one scene, and do not read noise or colour as what a phone would give. Also: photos have 2.6
 megapixels, white is slightly pink, ordinary photos are about 0.15 stops too dark, the JPEGs are compressed strongly,

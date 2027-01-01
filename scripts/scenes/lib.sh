@@ -17,4 +17,4 @@ photo() { # photo NAME: presses the shutter, waits for a finished file and pulls
   $A pull "/sdcard/DCIM/Camera/$n" "$OUT/$1.${n##*.}" >/dev/null 2>&1; echo "$OUT/$1.${n##*.}"; }
 mode() { tap "Night and HDR[^\"]*"; sleep 1; tap "$1"; sleep ${2:-2}; } # mode Off|Auto|Night|HDR
 label() { ui | grep -oE 'content-desc="Night and HDR[^"]*"'; }
-scene() { python3 -I $S/scene.py "$@"; }
+scene() { python3 -I "$S/scene.py" "$@"; }

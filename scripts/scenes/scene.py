@@ -22,6 +22,7 @@ The emulator must run with "-camera-back emulated" and an image without the Play
 is written to its disk: all is gone after a restart. Needs gcc, numpy and OpenCV. The pictures are downloaded by
 fetch.py into $SCENES/downloads; SCENES is ~/android-build/real-scenes if it is not set. See docs/devices/emulator.md.
 """
+import glob
 import hashlib
 import json
 import os
@@ -76,12 +77,31 @@ def restart_camera():
     sys.exit("The camera process did not come back")
 
 
-def refuse_others():
-    """Looks before it changes anything."""
+def emulator_details():
+    """What the running emulator with this serial wrote about itself, among it how to control it."""
+    found = []
+    for path in glob.glob(f"/run/user/{os.getuid()}/avd/running/pid_*.ini"):
+        with open(path) as file:
+            details = dict(line.strip().split("=", 1) for line in file if "=" in line)
+        if f"emulator-{details.get('port.serial')}" == ADB[2]:
+            found.append((os.path.getmtime(path), details))
+    if not found:
+        sys.exit(f"Refused: no running emulator on this computer has the serial {ADB[2]}")
+    return max(found, key=lambda one: one[0])[1]
+
+
+def check_emulator():
+    """Only asks. Every command that touches a device comes through here first."""
     if subprocess.run([*ADB, "get-state"], capture_output=True, text=True).stdout.strip() != "device":
         sys.exit("Refused: no emulator " + ADB[2])
     if shell("getprop ro.boot.qemu").strip() != "1":
         sys.exit("Refused: this is not an emulator")
+    emulator_details()
+
+
+def refuse_others():
+    """Looks before it changes anything."""
+    check_emulator()
     if shell("getprop ro.debuggable").strip() != "1":
         sys.exit("Refused: this image does not allow adb root")
     was_root = shell("id -u").strip() == "0"
@@ -176,6 +196,11 @@ def off(was_root):
     names = " ".join(f"{FOLDER}/{name}" for name in ("scene.bin", "head", "back.json", "front.json", "unroot"))
     shell(f"rm -f {names}; rmdir {FOLDER}; setenforce 1", False)
     model(0, 0, 0)
+    time.sleep(1)
+    if not at_rest():
+        feel(0)
+        if not at_rest():
+            print("The turning sensor is not at rest; a restart of the emulator puts that right")
     if os.path.exists(STATE):
         os.remove(STATE)
     if back:
@@ -185,9 +210,7 @@ def off(was_root):
 
 def model(yaw, pitch, roll):
     """Turns the emulator's phone, so that its sensors agree with the picture."""
-    import glob
-    with open(max(glob.glob(f"/run/user/{os.getuid()}/avd/running/pid_*.ini"), key=os.path.getmtime)) as file:
-        details = dict(line.strip().split("=", 1) for line in file if "=" in line)
+    details = emulator_details()
     angles = struct.pack("<3f", pitch, -yaw, -roll)
     message = b"\x08\x01\x1a" + bytes([len(angles) + 2]) + b"\x0a" + bytes([len(angles)]) + angles
     subprocess.run(["curl", "-s", "-m", "5", "--http2-prior-knowledge", "-o", os.devnull, "--data-binary", "@-",
@@ -201,6 +224,12 @@ def feel(shake):
     """The turning sensor of a held phone never rests. A steady value is enough for the app to see that."""
     v = 0.04 * shake
     subprocess.run([*ADB, "emu", "sensor", "set", "gyroscope", f"{v}:{v / 2}:{v / 4}"], capture_output=True)
+
+
+def at_rest():
+    said = subprocess.run([*ADB, "emu", "sensor", "get", "gyroscope"], capture_output=True, text=True).stdout
+    value = re.search(r"gyroscope = (\S+)", said)
+    return bool(value) and all(abs(float(v)) < 1e-4 for v in value[1].split(":"))
 
 
 def head(state):
@@ -243,10 +272,15 @@ def show(name, yaw, options):
         sys.exit("Unknown scene. There are: " + ", ".join(scenes.SCENES))
     if set(options) - set(USUAL):
         sys.exit("Unknown option: " + ", ".join(set(options) - set(USUAL)))
-    if install(refuse_others()):
-        print("The camera process was changed")
+    # All that can be wrong without the emulator is looked at before the camera is changed.
+    missing = [picture for picture in scenes.SCENES[name][:2]
+               if picture and not os.path.isfile(f"{BASE}/downloads/{picture}")]
+    if missing:
+        sys.exit(f"Missing in {BASE}/downloads: {', '.join(missing)}. Run python3 -I {HERE}/fetch.py first.")
     state = {**USUAL, **{k: float(v) for k, v in options.items()}, "scene": name, "yaw": yaw}
     state.update(start=0., seconds=1., turn=0.)
+    if install(refuse_others()):
+        print("The camera process was changed")
     strip = scenes.strip(name)
     gain, table = scenes.exposure(name, strip, state["pitch"], state["roll"], FULL)
     state["gain"] = gain / 2 ** state["dim"]
@@ -265,8 +299,8 @@ def show(name, yaw, options):
             sys.exit("The scene is too large")
         # The first time, the file gets its full size. Later it is changed in place.
         shell(f"[ -e {FOLDER}/scene.bin ] || truncate -s {SIZE} {FOLDER}/scene.bin")
-        subprocess.run(f"{' '.join(ADB)} exec-in 'cat 1<>{FOLDER}/scene.bin' < {file.name}",
-                       shell=True, check=True)
+        with open(file.name, "rb") as copy:
+            subprocess.run([*ADB, "exec-in", f"cat 1<>{FOLDER}/scene.bin"], stdin=copy, check=True)
         want = file.tell()
         with open(file.name, "rb") as copy:
             wanted = hashlib.sha256(copy.read()).hexdigest()
@@ -332,10 +366,13 @@ def main(arguments):
         case ["show", name, yaw, *options] if all("=" in o for o in options):
             show(name, float(yaw), dict(o.split("=", 1) for o in options))
         case ["turn", yaw]:
+            check_emulator()
             turn(float(yaw))
         case ["turn", yaw, pitch, roll]:
+            check_emulator()
             turn(float(yaw), float(pitch), float(roll))
         case ["sweep", first, last, seconds]:
+            check_emulator()
             sweep(float(first), float(last), float(seconds))
         case ["truth", path]:
             truth(path)
