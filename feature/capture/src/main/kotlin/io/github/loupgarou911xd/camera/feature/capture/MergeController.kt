@@ -16,6 +16,7 @@ import java.time.Instant
 import kotlin.math.sqrt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -195,7 +196,7 @@ class MergeController internal constructor(
         coroutineScope {
             launch {
                 // Getting ready takes time too, but nothing is seen while it does.
-                if (withTimeoutOrNull(FIRST_SHOT) { firstShot.await() } != null) delay(plan.limit)
+                if (withTimeoutOrNull(FIRST_SHOT + plan.exposure.shutterNs.nanoseconds) { firstShot.await() } != null) delay(plan.limit)
                 ending.complete(Unit)
             }
             launch {
@@ -251,7 +252,7 @@ class MergeController internal constructor(
         val STILL_LIMIT = 10.seconds
         val HDR_LIMIT = 2.seconds
 
-        /** Without a shot by then, an ordinary photo has to do. */
+        /** Without a shot so long after its exposure could be over, an ordinary photo has to do. */
         val FIRST_SHOT = 4.seconds
         val SILENCE = 200.milliseconds
 

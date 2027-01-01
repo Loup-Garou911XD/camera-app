@@ -247,8 +247,10 @@ class MergeControllerTest {
     }
 
     @Test
-    fun `without a first shot an ordinary photo follows after four seconds, whatever the kind`() = runTest {
-        for ((choice, isStill) in listOf(MergeChoice.NIGHT to false, MergeChoice.NIGHT to true, MergeChoice.HDR to false)) {
+    fun `without a first shot an ordinary photo follows after four seconds and one exposure, whatever the kind`() = runTest {
+        for ((choice, isStill, waitMs) in listOf(
+            Triple(MergeChoice.NIGHT, false, 4_067L), Triple(MergeChoice.NIGHT, true, 5_000L), Triple(MergeChoice.HDR, false, 4_062L),
+        )) {
             val before = engine.captures
             settings.settings.value = AppSettings(merge = choice)
             val viewModel = started()
@@ -256,16 +258,32 @@ class MergeControllerTest {
             if (isStill) lieStill(viewModel)
             viewModel.onShutter()
             runCurrent()
-            advanceTimeBy(3_900)
+            advanceTimeBy(waitMs - 50)
             runCurrent()
             assertEquals("$choice, still $isStill: too early", before, engine.captures)
-            advanceTimeBy(200)
+            advanceTimeBy(100)
             runCurrent()
             assertEquals("$choice, still $isStill: an ordinary photo is tried", before + 1, engine.captures)
             viewModel.onStop()
             advanceTimeBy(500)
             runCurrent()
         }
+    }
+
+    @Test
+    fun `lying still a first shot after four and a half seconds is used`() = runTest {
+        settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
+        val viewModel = started()
+        see(dark)
+        lieStill(viewModel)
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(1_000_000_000L, engine.seriesRequest!!.manual!!.exposure!!.shutterNs)
+        shots(1, everyMs = 4_500)
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(1, saver.jobs.single().source.mergedShots)
+        assertEquals(0, engine.captures)
     }
 
     @Test
