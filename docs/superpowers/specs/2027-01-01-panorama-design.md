@@ -49,7 +49,7 @@ A full circle, several rows above each other, turning up or down, night and HDR 
 Photos are joined while the turn goes on, so that only the panorama and the newest two photos are in memory.
 
 1. **Place:** the motion sensors tell roughly where each photo belongs. It is projected onto the inside of a cylinder around the camera, whose size follows from the lens's angle of view. Gravity gives the level.
-2. **Alignment:** the `Aligner` of night mode compares the overlap and corrects the rest. It also corrects the lens's angle of view after the first pairs. Where nothing can be recognised, as in plain sky, the motion sensors decide.
+2. **Alignment:** the `Aligner` of night mode compares the overlap and corrects the rest. It also corrects the lens's angle of view after the first pairs. Where nothing can be recognised, as in plain sky, the motion sensors decide. They also decide where little but one narrow thing can be recognised and it is 2 degrees or more from where they expect it, because it may be somebody walking.
 3. **Seam:** inside the overlap, a line from top to bottom is searched along which both photos differ least. It goes around people and close objects instead of through them.
 4. **Crossing over:** near the seam, small remaining shifts are spread out so that lines meet. Differences in brightness, such as darker corners, are evened out over a wide area, while details change over within a few pixels.
 5. **Trimming:** the largest upright rectangle without empty borders is kept.
