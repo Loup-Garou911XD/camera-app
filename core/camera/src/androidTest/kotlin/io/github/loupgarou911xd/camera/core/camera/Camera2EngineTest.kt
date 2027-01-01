@@ -13,6 +13,8 @@ import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.rule.GrantPermissionRule
@@ -94,7 +96,7 @@ class Camera2EngineTest {
         for (lens in lenses) {
             assertTrue("${lens.id} preview", lens.previewSizes.isNotEmpty())
             assertTrue("${lens.id} jpeg", lens.jpegSizes.isNotEmpty())
-            assertTrue("${lens.id} optics", lens.focalLengthMm > 0 && lens.sensorWidthMm > 0)
+            assertTrue("${lens.id} optics", lens.focalLengthMm > 0 && lens.sensorWidthMm > 0 && lens.sensorHeightMm > 0)
         }
     }
 
@@ -309,6 +311,200 @@ class Camera2EngineTest {
         }
     }
 
+    private fun turnOf(lens: LensCapabilities) = config(lens.id, CaptureMode.PANORAMA)
+
+    private fun turningLens(isUsable: (LensCapabilities) -> Boolean): LensCapabilities {
+        val lens = lenses().firstOrNull { it.canTurn && isUsable(it) }
+        assumeTrue("No lens for a turn", lens != null)
+        return lens!!
+    }
+
+    /** Everything stays as it is during a turn, so there is nothing to wait for. */
+    @Test
+    fun photosOfATurnFollowEachOtherQuickly() = runBlocking {
+        val lens = turningLens { it.manualSensor && it.closestFocusDioptres > 0 }
+        engine.open(turnOf(lens).copy(liveFrames = true))
+        assertTrue(engine.uncompressed.value)
+        val fixed = ManualControls(ManualExposure(400, 5_000_000), focusDioptres = 1f, WhiteBalance.Locked)
+        engine.update(CaptureControls(manual = fixed))
+        withTimeout(3_000) { engine.readings.first { it?.iso == 400 && it.focusDioptres == 1f } }
+
+        val times = List(5) {
+            val before = SystemClock.elapsedRealtime()
+            engine.capture(StillRequest(0)).use { frame ->
+                val image = (frame.photo as ImageData.Yuv).image
+                assertEquals(lens.turnSize, PixelSize(image.width, image.height))
+                val result = frame.result!!
+                assertEquals(CaptureResult.CONTROL_AF_MODE_OFF, result[CaptureResult.CONTROL_AF_MODE])
+                assertEquals(1f, result[CaptureResult.LENS_FOCUS_DISTANCE]!!, 0.05f)
+                assertEquals(400, result[CaptureResult.SENSOR_SENSITIVITY])
+                assertEquals(5_000_000f, result[CaptureResult.SENSOR_EXPOSURE_TIME]!!.toFloat(), 250_000f)
+                assertEquals(true, result[CaptureResult.CONTROL_AWB_LOCK])
+            }
+            SystemClock.elapsedRealtime() - before
+        }
+        Log.i("TurnTiming", "${lens.turnSize}: $times ms, together ${times.sum()} ms")
+        // Giving up on the lens would take 1.5 s.
+        assertTrue("The first photo waited: $times", times.first() < 1_500)
+        assertTrue("$times", times.sum() < 5_000)
+
+        val before = frames.get()
+        withTimeout(5_000) { while (frames.get() < before + 5) delay(20) }
+    }
+
+    @Test
+    fun afterATurnPhotosAreAutomaticAgain() = runBlocking {
+        val lens = turningLens { it.manualSensor }
+        engine.open(turnOf(lens))
+        val fixed = ManualControls(ManualExposure(400, 5_000_000), focusDioptres = 1f, WhiteBalance.Locked, lock = true)
+        engine.update(CaptureControls(manual = fixed))
+        engine.capture(StillRequest(0)).close()
+
+        engine.update(CaptureControls(manual = ManualControls()))
+        engine.capture(StillRequest(0)).use { frame ->
+            val result = frame.result!!
+            assertEquals(CaptureResult.CONTROL_AE_MODE_ON, result[CaptureResult.CONTROL_AE_MODE])
+            assertEquals(false, result[CaptureResult.CONTROL_AE_LOCK])
+            assertEquals(false, result[CaptureResult.CONTROL_AWB_LOCK])
+            assertTrue(result[CaptureResult.CONTROL_AF_MODE] != CaptureResult.CONTROL_AF_MODE_OFF)
+        }
+    }
+
+    @Test
+    fun theLockHoldsPreviewAndPhotos() = runBlocking {
+        val lens = turningLens { it.canLockExposure }
+        engine.open(turnOf(lens))
+        engine.settle()
+        engine.update(CaptureControls(manual = ManualControls(lock = true)))
+        val exposures = List(3) {
+            engine.capture(StillRequest(0)).use { frame ->
+                val result = frame.result!!
+                assertEquals(true, result[CaptureResult.CONTROL_AE_LOCK])
+                assertEquals(true, result[CaptureResult.CONTROL_AWB_LOCK])
+                result[CaptureResult.SENSOR_SENSITIVITY] to result[CaptureResult.SENSOR_EXPOSURE_TIME]
+            }
+        }
+        assertEquals("$exposures", 1, exposures.toSet().size)
+        val preview = engine.previewResult!!
+        assertEquals("Preview", true, preview[CaptureResult.CONTROL_AE_LOCK])
+        assertEquals("Preview", true, preview[CaptureResult.CONTROL_AWB_LOCK])
+    }
+
+    private val focusState get() = engine.previewResult?.get(CaptureResult.CONTROL_AF_STATE)
+    private val isFocusLocked get() = focusState in LOCKED
+
+    /** Takes photos for [ms] and looks at every preview frame meanwhile. Returns the focus distances of the photos. */
+    private suspend fun turnWithHeldFocus(ms: Long): List<Float?> {
+        withTimeout(3_000) { while (!isFocusLocked) delay(5) }
+        val lost = AtomicInteger()
+        val watching = scope.launch {
+            while (true) {
+                if (!isFocusLocked) lost.incrementAndGet()
+                delay(5)
+            }
+        }
+        val distances = mutableListOf<Float?>()
+        val end = SystemClock.elapsedRealtime() + ms
+        while (SystemClock.elapsedRealtime() < end) {
+            engine.capture(StillRequest(0)).use { frame ->
+                val state = frame.result!![CaptureResult.CONTROL_AF_STATE]
+                assertTrue("The photo has focus state $state", state in LOCKED)
+                distances += frame.result!![CaptureResult.LENS_FOCUS_DISTANCE]
+            }
+            delay(300)
+        }
+        watching.cancel()
+        assertEquals("Focus was let go", 0, lost.get())
+        return distances
+    }
+
+    private suspend fun continuousFocusReturns() = withTimeout(5_000) {
+        val continuous = setOf(
+            CaptureResult.CONTROL_AF_STATE_PASSIVE_SCAN,
+            CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED,
+            CaptureResult.CONTROL_AF_STATE_PASSIVE_UNFOCUSED,
+        )
+        while (focusState !in continuous) delay(5)
+    }
+
+    /** As on a lens whose focus cannot be set by hand: only the lock is used. */
+    @Test
+    fun theLockHoldsFocusBetweenPhotos() = runBlocking {
+        engine.open(turnOf(turningLens { it.canLockExposure && it.canMeterFocus }))
+        val settled = engine.settle()!!
+        engine.update(CaptureControls(manual = ManualControls(lock = true)))
+        val distances = turnWithHeldFocus(3_000)
+        assertEquals("$distances", setOf(settled.focusDioptres), distances.toSet())
+
+        engine.update(CaptureControls())
+        continuousFocusReturns()
+        engine.capture(StillRequest(0)).close()
+        continuousFocusReturns()
+    }
+
+    /** Without the lock, a tapped point is let go after 5 s. */
+    @Test
+    fun theLockHoldsATappedPoint() = runBlocking {
+        engine.open(turnOf(turningLens { it.canLockExposure && it.canMeterFocus }))
+        val point = FocusPoint(0.3f, 0.4f)
+        engine.update(CaptureControls(focus = point))
+        val settled = engine.settle()!!
+        engine.update(CaptureControls(focus = point, manual = ManualControls(lock = true)))
+        // The mark on the screen may go away meanwhile.
+        val distances = turnWithHeldFocus(3_000) + run {
+            engine.update(CaptureControls(manual = ManualControls(lock = true)))
+            turnWithHeldFocus(4_000)
+        }
+        assertEquals("$distances", setOf(settled.focusDioptres), distances.toSet())
+
+        engine.update(CaptureControls())
+        continuousFocusReturns()
+    }
+
+    @Test
+    fun aLensThatNeverReportsHeldFocusIsWaitedForOnce() = runBlocking {
+        engine.changeFocusState = { if (it in LOCKED) CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED else it }
+        engine.open(turnOf(turningLens { it.canLockExposure && it.canMeterFocus }))
+        engine.settle()
+        suspend fun photoMs(): Long {
+            val before = SystemClock.elapsedRealtime()
+            engine.capture(StillRequest(0)).close()
+            return SystemClock.elapsedRealtime() - before
+        }
+        repeat(2) { round ->
+            engine.update(CaptureControls(manual = ManualControls(lock = true)))
+            val times = List(3) { photoMs() }
+            assertTrue("Round $round: $times", times[0] >= 1_500 && times.drop(1).all { it < 1_000 })
+            // The next lock may be on another scene, so it gets its chance again.
+            engine.update(CaptureControls())
+        }
+    }
+
+    /** The camera may restart, for example for a new surface. */
+    @Test
+    fun theLockHoldsFocusAfterARestart() = runBlocking {
+        val lens = turningLens { it.canLockExposure && it.canMeterFocus }
+        engine.open(turnOf(lens))
+        engine.settle()
+        engine.update(CaptureControls(manual = ManualControls(lock = true)))
+        engine.open(turnOf(lens))
+        turnWithHeldFocus(1_000)
+        engine.update(CaptureControls())
+        continuousFocusReturns()
+    }
+
+    /** Motion data counts from the same moment as this clock. */
+    @Test
+    fun aSensorClockTellsWhenAPhotoWasTaken() = runBlocking {
+        val lens = turningLens { it.hasSensorClock }
+        engine.open(turnOf(lens))
+        val before = SystemClock.elapsedRealtimeNanos()
+        val started = engine.capture(StillRequest(0)).use { it.startedNs!! }
+        // The emulated camera gives the time of its next frame, which is up to 20 ms ahead.
+        val latest = SystemClock.elapsedRealtimeNanos() + 40_000_000
+        assertTrue("$started is not in $before..$latest", started in before..latest)
+    }
+
     private fun rawLens(): LensCapabilities {
         val lens = lenses().firstOrNull { it.rawSize != null }
         assumeTrue("No lens with RAW", lens != null)
@@ -429,17 +625,27 @@ class Camera2EngineTest {
         assumeTrue("Needs zoom", lens.zoomMax >= 2f)
         engine.open(photoOf(lens, StillFormat.JPEG))
         engine.update(CaptureControls(zoom = 2f))
+        assertEquals(2f, zoomOfPhoto(lens), 0.05f)
+    }
 
-        engine.capture(StillRequest(0)).use { frame ->
-            val result = frame.result!!
-            if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) {
-                assertEquals(2f, result[CaptureResult.CONTROL_ZOOM_RATIO]!!, 0.05f)
-            } else {
-                val sensor = context.getSystemService(CameraManager::class.java)
-                    .getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!
-                assertEquals(sensor.width() / 2f, result[CaptureResult.SCALER_CROP_REGION]!!.width().toFloat(), 40f)
-            }
-        }
+    private suspend fun zoomOfPhoto(lens: LensCapabilities): Float = engine.capture(StillRequest(0)).use { frame ->
+        val result = frame.result!!
+        if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) return result[CaptureResult.CONTROL_ZOOM_RATIO]!!
+        val sensor = context.getSystemService(CameraManager::class.java)
+            .getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!
+        sensor.width() / result[CaptureResult.SCALER_CROP_REGION]!!.width().toFloat()
+    }
+
+    @Test
+    fun theLastScreenCannotChangeTheControlsOfTheNextOne() = runBlocking {
+        val lens = lenses().first()
+        assumeTrue("Needs zoom", lens.zoomMax >= 2f)
+        engine.open(photoOf(lens, StillFormat.JPEG), owner = "old", controls = CaptureControls())
+        engine.update(CaptureControls(zoom = 1.5f), owner = "new")
+        assertEquals("It has not opened the camera yet", 1f, zoomOfPhoto(lens), 0.05f)
+        engine.open(photoOf(lens, StillFormat.JPEG), owner = "new", controls = CaptureControls(zoom = 2f))
+        engine.update(CaptureControls(), owner = "old")
+        assertEquals(2f, zoomOfPhoto(lens), 0.05f)
     }
 
     @Test
@@ -516,5 +722,9 @@ class Camera2EngineTest {
     fun captureWithoutPreviewIsRefused() = runBlocking {
         val error = runCatching { engine.capture(StillRequest(0)) }.exceptionOrNull()
         assertTrue("$error", error is EngineException && error.reason == null)
+    }
+
+    private companion object {
+        val LOCKED = setOf(CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED, CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED)
     }
 }

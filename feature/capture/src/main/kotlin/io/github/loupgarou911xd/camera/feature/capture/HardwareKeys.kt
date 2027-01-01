@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import android.view.KeyEvent
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -51,7 +52,10 @@ internal class HardwareKeys(private val scope: CoroutineScope) {
         when (state.settings.volumeKeys) {
             VolumeKeyAction.SYSTEM -> return false
             VolumeKeyAction.SHUTTER -> if (isDown && !isRepeat) actions.onShutter()
-            VolumeKeyAction.ZOOM -> if (isDown) actions.onZoom(state.controls.zoom * if (up) 1.1f else 1 / 1.1f)
+            // A panorama has no zoom.
+            VolumeKeyAction.ZOOM -> if (isDown && state.mode != CaptureMode.PANORAMA) {
+                actions.onZoom(state.controls.zoom * if (up) 1.1f else 1 / 1.1f)
+            }
         }
         return true
     }

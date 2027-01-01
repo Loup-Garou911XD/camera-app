@@ -54,6 +54,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
     /** Like a camera that delivers only JPEG next to its other outputs. */
     var refusesMerging = false
 
+    /** When set, makes the photos, or fails to. */
+    var photo: (suspend (StillRequest) -> CapturedFrame)? = null
+
     private var owner: Any? = null
     private var sessions = 0
     private var nextFailure: FailureReason? = null
@@ -73,8 +76,9 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         recordingEnded.emit(RecordingResult(durationMs = 1_000, cause = cause, hasContent = true))
     }
 
-    override suspend fun open(config: SessionConfig, owner: Any?) {
+    override suspend fun open(config: SessionConfig, owner: Any?, controls: CaptureControls?) {
         this.owner = owner
+        controls?.let { update(it, owner) }
         sessions++
         this.config = config
         state.value = EngineState.Opening
@@ -82,7 +86,7 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         val failure = nextFailure
         nextFailure = null
         if (failure != null) recentErrors += failure.name
-        uncompressed.value = failure == null && config.forMerging && !refusesMerging
+        uncompressed.value = failure == null && !refusesMerging && (config.forMerging || config.mode == CaptureMode.PANORAMA)
         liveFrames.value = failure == null && config.liveFrames && !refusesLiveFrames
         state.value = failure?.let { EngineState.Failed(it) } ?: EngineState.Previewing
     }
@@ -103,7 +107,8 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         if (this.analyzer === analyzer) this.analyzer = null
     }
 
-    override fun update(controls: CaptureControls) {
+    override fun update(controls: CaptureControls, owner: Any?) {
+        if (owner != null && owner !== this.owner) return
         this.controls = controls
     }
 
@@ -113,9 +118,13 @@ class FakeCameraEngine(lenses: List<LensCapabilities>) : CameraEngine {
         requests += request
         val session = sessions
         exposure?.await()
+        val made = photo?.invoke(request)
         // Like the real camera, which drops a photo when its session is replaced.
-        if (session != sessions) throw EngineException(reason = null)
-        return CapturedFrame(
+        if (session != sessions) {
+            made?.close()
+            throw EngineException(reason = null)
+        }
+        return made ?: CapturedFrame(
             photo = if (config?.raw == RawChoice.ONLY) null else ImageData.Jpeg(ByteArray(0)),
             raw = null,
             request.deviceRotation,

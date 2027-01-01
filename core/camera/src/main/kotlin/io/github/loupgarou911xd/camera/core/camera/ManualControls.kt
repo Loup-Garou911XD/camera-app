@@ -24,17 +24,28 @@ data class ManualControls(
     /** 0 is as far away as possible; larger values are closer. */
     val focusDioptres: Float? = null,
     val whiteBalance: WhiteBalance = WhiteBalance.Auto,
-)
+    /**
+     * Holds automatic exposure, white balance and focus where they are, until it is taken off. Values set above
+     * still count. Set it only once exposure has settled, see [CameraEngine.settle]. A session that is opened with
+     * it set may hold a bad exposure, because the camera has not measured anything yet.
+     */
+    val lock: Boolean = false,
+) {
+    val holdsWhiteBalance get() = whiteBalance == WhiteBalance.Locked || lock && whiteBalance == WhiteBalance.Auto
+}
 
 /** Keeps every value within what [lens] offers, and drops what it cannot do at all. */
 fun ManualControls.limitedTo(lens: LensCapabilities): ManualControls {
-    if (!lens.manualSensor) return ManualControls()
+    val canLock = lock && lens.canLockExposure
+    if (!lens.manualSensor) return ManualControls(lock = canLock)
     val balance = when (whiteBalance) {
         is WhiteBalance.Preset -> whiteBalance.takeIf { it.awbMode in lens.awbModes }
         is WhiteBalance.Temperature ->
             WhiteBalance.Temperature(whiteBalance.kelvin.coerceIn(TEMPERATURES)).takeIf { lens.canSetTemperature }
 
-        WhiteBalance.Auto, WhiteBalance.Locked -> whiteBalance
+        // Without a lock for exposure, white balance can still be held by its own.
+        WhiteBalance.Auto -> if (lock && !canLock && lens.canLockWhiteBalance) WhiteBalance.Locked else whiteBalance
+        WhiteBalance.Locked -> whiteBalance
     }
     return ManualControls(
         exposure = exposure?.let {
@@ -45,6 +56,7 @@ fun ManualControls.limitedTo(lens: LensCapabilities): ManualControls {
         },
         focusDioptres = focusDioptres?.takeIf { lens.closestFocusDioptres > 0 }?.coerceIn(0f, lens.closestFocusDioptres),
         whiteBalance = balance ?: WhiteBalance.Auto,
+        lock = canLock,
     )
 }
 

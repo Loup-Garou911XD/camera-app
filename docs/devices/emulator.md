@@ -106,6 +106,67 @@ scripts/emulator-scene.py turn 0 0 -8; scripts/emulator-scene.py gravity 8; slee
 
 For Pro features, give pictures to the code directly. `StarTrailsPictureTest` stacks shots of a drawn, turning sky this way.
 
+### Turning smoothly
+
+The game rotation vector and the gyroscope follow every turn, with both kinds of camera. `room` draws posts numbered
+every 10 degrees and needs OpenCV and numpy, and `sweep` turns the running emulator at an even speed.
+
+```sh
+scripts/emulator-scene.py room /tmp/room.png
+# Start the emulator with the usual options, but with -camera-back and -camera-front image360:/tmp/room.png
+scripts/emulator-scene.py sweep 0 -90 6      # turns 90 degrees to the right in 6 s; a fourth number holds a tilt Z
+```
+
+`TurnSensorTest` checks what the app reads. Run the sweep a second or two after the test has started, with the angle
+to the right as its argument:
+
+```sh
+./gradlew :feature:capture:assembleDebugAndroidTest
+adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
+T=io.github.loupgarou911xd.camera.feature.capture
+adb shell am instrument -w -e class $T.TurnSensorTest -e turn 90 $T.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+Measured on 2027-01-01: 89.6 to 90.3 degrees for a sweep of 90, a value every 20 ms.
+
+- A growing Y in `turn` and `sweep` turns the phone to the left, so the scene moves right. Growing X looks up.
+  Growing Z leans the phone to the left.
+- The numbers on the posts grow to the right. At `turn 0 0 0` post 18 is just right of the middle.
+- With an `image360` camera an upright phone sees about 53 degrees from side to side and 67 from bottom to top, in a
+  960x1280 photo. Its focal length and sensor size claim about 88 and 104, so do not work out angles from those.
+- The `image360` cameras report the timestamp source `UNKNOWN`, the `emulated` ones `REALTIME`.
+- The `image360` camera does not sit in the middle of the picture around it, but off it by 6 percent of the distance.
+  Overlapping photos therefore differ by 2.3 percent in size, and the app rightly refuses to join them.
+
+### Panoramas from the button to the file
+
+`PanoramaOnCameraTest` needs only the usual emulated camera: it makes up the motion and draws the photos that fit it. It
+saves panoramas in every format and privacy level, and checks the files and the other modes afterwards.
+
+With the argument `turns` the same class uses the emulator's own sensors and the `room` in an `image360` camera. It corrects
+the camera's place, and the app is told that the camera can hold its exposure, which the real app does not believe.
+It presses when the phone has come to rest after a movement, so it needs one sweep more than `turns`: the first only
+brings the phone to the start. Sweep over 140 degrees in 20 seconds, rest for 7 seconds, and go back the same way:
+
+```sh
+./gradlew :feature:capture:assembleDebugAndroidTest
+adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
+T=io.github.loupgarou911xd.camera.feature.capture
+adb shell am instrument -w -e class $T.PanoramaOnCameraTest#theRoomIsSeenWholeAndInOrder -e turns 2 \
+  $T.test/androidx.test.runner.AndroidJUnitRunner &
+sleep 4
+scripts/emulator-scene.py sweep 70 -70 20; sleep 7
+scripts/emulator-scene.py sweep -70 70 20; sleep 7
+scripts/emulator-scene.py sweep 70 -70 20; wait
+```
+
+`SoakTest#tenPanoramasInARowAreAllReadable` in `:app`, also with `turns`, needs a camera with manual exposure whose
+pictures follow the turn. Neither kind of camera has both by itself: with `image360` the app does not offer panoramas,
+because that camera cannot hold its exposure, and the pictures of `emulated` do not follow the turn, so they cannot be
+joined. The test has passed on the emulator with the `emulated` camera changed for the time of the test, so that it showed
+a drawn room from where the phone pointed. That change is not in this repository. It needs about 13 minutes, with sweeps
+between -72 and 72 degrees in 30 seconds each and 7 seconds of rest.
+
 ## Darkness
 
 The emulated scene is always bright, but short exposures make it dark. `RecordShotsTest` takes the shots of a night photo that way, and `RealShotsTest` merges them on the computer:

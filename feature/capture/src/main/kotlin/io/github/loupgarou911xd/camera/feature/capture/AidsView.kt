@@ -24,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,6 +83,7 @@ internal fun AidsButton(state: CaptureUiState, actions: AidActions) {
     }
     // The camera cannot be set up again in the middle of a series or a long exposure.
     val enabled = !state.isOccupied
+    LaunchedEffect(enabled) { if (!enabled) open = false }
     Box {
         IconButton(
             onClick = { open = true },
@@ -134,7 +136,8 @@ internal fun AidsOverlay(state: CaptureUiState, displayDegrees: Int, modifier: M
             val turn = outputRotation(lens.sensorOrientation, (360 - displayDegrees) % 360, lens.facing)
             Marks(it, turn, mirrored = lens.facing == Facing.FRONT, Modifier.fillMaxSize())
         }
-        state.aids.histogram?.let {
+        // The guide of a panorama needs the room on a small screen, and the exposure is fixed by then.
+        state.aids.histogram?.takeIf { !state.panorama.isRunning }?.let {
             // Away from the top row and the shutter, and always at the same place on the phone.
             val corner = when {
                 maxWidth <= maxHeight -> AbsoluteAlignment.TopLeft
@@ -168,7 +171,7 @@ private fun Marks(marks: MarkedPicture, turn: Int, mirrored: Boolean, modifier: 
 @Composable
 private fun Histogram(bins: IntArray, modifier: Modifier) {
     val label = stringResource(R.string.aid_histogram_picture)
-    Canvas(modifier.size(112.dp, 56.dp).background(SCRIM).padding(4.dp).semantics { contentDescription = label }) {
+    Canvas(modifier.size(112.dp, HISTOGRAM_HEIGHT).background(SCRIM).padding(4.dp).semantics { contentDescription = label }) {
         // Pure black and white often fill far more than the rest, which would then be too flat to read.
         val tallest = (1 until bins.lastIndex).maxOf { bins[it] }.coerceAtLeast(1)
         val step = size.width / bins.size
@@ -202,5 +205,8 @@ internal fun AidsEffects(state: CaptureUiState, actions: AidActions) {
         }
     }
 }
+
+/** Without the 8 dp around it. */
+internal val HISTOGRAM_HEIGHT = 56.dp
 
 private val SCRIM = Color.Black.copy(alpha = 0.5f)

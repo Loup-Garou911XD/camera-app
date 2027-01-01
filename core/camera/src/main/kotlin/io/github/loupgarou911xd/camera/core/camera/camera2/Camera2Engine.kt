@@ -151,6 +151,9 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         var heldUntil = 0L
         var focusTimeout: Job? = null
 
+        /** The lens does not tell that focus is locked, so waiting for it again would only cost time. */
+        var hasSilentFocus = false
+
         /** While it runs, the preview must stay off: its frames would leave gaps in the series. */
         var series: StillCapture.Series? = null
     }
@@ -186,6 +189,12 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         open?.device?.let { onDeviceLost(it, FailureReason.DISCONNECTED) }
     }
 
+    /** Lets tests act out a lens that does not tell its focus state, or tells another one. */
+    @Volatile
+    internal var changeFocusState: (Int?) -> Int? = { it }
+
+    internal val previewResult: TotalCaptureResult? get() = active?.latest?.value
+
     internal val openStillImages: Int get() = active?.still?.openImages ?: 0
 
     private val availability = object : CameraManager.AvailabilityCallback() {
@@ -212,10 +221,11 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         manager.registerAvailabilityCallback(availability, handler)
     }
 
-    override suspend fun open(config: SessionConfig, owner: Any?) {
+    override suspend fun open(config: SessionConfig, owner: Any?, controls: CaptureControls?) {
         withContext(dispatcher) {
             reopenedAfterError = false
             this@Camera2Engine.owner = owner
+            controls?.let { update(it, owner) }
             startOpening(config)
         }.join()
     }
@@ -262,13 +272,25 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         if (this.analyzer === analyzer) this.analyzer = null
     }
 
-    override fun update(controls: CaptureControls) {
+    override fun update(controls: CaptureControls, owner: Any?) {
         scope.launch {
+            if (owner != null && owner !== this@Camera2Engine.owner) return@launch
             val tapped = controls.focus !== this@Camera2Engine.controls.focus
+            val wasLocked = active?.isFocusLocked == true
             this@Camera2Engine.controls = controls
             active?.let { current ->
                 try {
-                    if (tapped) holdFocus(current, controls.focus) else startPreview(current)
+                    when {
+                        // Focus stays where it is, even if the tapped point is dropped meanwhile.
+                        current.isFocusLocked -> {
+                            startPreview(current)
+                            if (!wasLocked) lockFocus(current)
+                        }
+
+                        wasLocked -> unlockFocus(current, controls.focus.takeIf { tapped })
+                        tapped -> holdFocus(current, controls.focus)
+                        else -> startPreview(current)
+                    }
                 } catch (_: CameraAccessException) {
                     // The device callback reports the loss.
                 } catch (_: IllegalStateException) {
@@ -426,7 +448,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         manual: ManualControls,
         flash: FlashMode = if (current.lens.hasFlash) controls.flash else FlashMode.OFF,
     ) {
-        val sequence = CaptureSequence(flash, canFocus(current.lens, current.mode), manual)
+        val canWaitForFocus = canFocus(current.lens, current.mode) && !current.hasSilentFocus
+        val sequence = CaptureSequence(flash, canWaitForFocus, manual, current.isFocusLocked)
         val started = SystemClock.elapsedRealtime()
         var seen = -1L
         var framesAtRest = 0
@@ -435,11 +458,16 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
                 current.latest.first { it != null && it.frameNumber > seen }
             }
             if (active !== current) throw EngineException(reason = null)
-            val af = result?.get(CaptureResult.CONTROL_AF_STATE)
+            val af = changeFocusState(result?.get(CaptureResult.CONTROL_AF_STATE))
             val ae = result?.get(CaptureResult.CONTROL_AE_STATE)
             framesAtRest = if (result != null && isLensAtRest(result, manual)) framesAtRest + 1 else 0
             when (sequence.next(af, ae, SystemClock.elapsedRealtime() - started, lensArrived = framesAtRest >= 2)) {
-                CaptureSequence.Action.SHOOT -> return
+                CaptureSequence.Action.SHOOT -> {
+                    // The lock may have been taken off meanwhile.
+                    if (sequence.hasGivenUpOnFocus && current.isFocusLocked) current.hasSilentFocus = true
+                    return
+                }
+
                 CaptureSequence.Action.WAIT -> Unit
                 CaptureSequence.Action.LOCK_FOCUS ->
                     trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
@@ -501,13 +529,28 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
     private fun releaseFocusLock(current: ActiveSession) {
         try {
             beforeStep(Step.RELEASE_FOCUS)
-            if (active !== current || current.heldFocus != null || !canFocus(current.lens, current.mode)) return
+            if (active !== current || current.heldFocus != null || current.isFocusLocked) return
+            if (!canFocus(current.lens, current.mode)) return
             trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
         } catch (_: CameraAccessException) {
             // The photo is already there. The device callback reports the loss.
         } catch (_: IllegalStateException) {
             // The session is being replaced, which releases the focus too.
         }
+    }
+
+    /** Continuous focus then stays where it is. A tapped point has done so already, and would search again. */
+    private fun lockFocus(current: ActiveSession) {
+        val isTapped = current.heldFocus != null && current.lens.canMeterFocus
+        if (isTapped || !canFocus(current.lens, current.mode)) return
+        trigger(current, CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+    }
+
+    /** Goes back to continuous focus, or to a [point] that was tapped at the same time. */
+    private fun unlockFocus(current: ActiveSession, point: FocusPoint?) {
+        current.hasSilentFocus = false
+        holdFocus(current, point)
+        if (point == null) releaseFocusLock(current)
     }
 
     /** Triggers belong in a single frame, not in the repeating preview. */
@@ -551,7 +594,8 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             }
             // A photo being taken keeps the focus it was promised.
             oneStill.withLock {
-                if (active !== current || current.heldFocus !== point) return@withLock
+                // While focus is locked, the point stays until the lock is taken off.
+                if (active !== current || current.heldFocus !== point || current.isFocusLocked) return@withLock
                 current.heldFocus = null
                 try {
                     startPreview(current)
@@ -760,6 +804,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             _liveFrames.value = analysis != null
             _uncompressed.value = plan.stillIsYuv
             resumeFocus(started)
+            if (started.isFocusLocked) lockFocus(started)
             return true
         } catch (e: IllegalArgumentException) {
             // Thrown for unsupported sizes and for a surface that has just been destroyed.
@@ -938,9 +983,14 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
             set(CaptureRequest.LENS_FOCUS_DISTANCE, it)
         }
+        if (manual.lock && info[CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE] == true) {
+            set(CaptureRequest.CONTROL_AE_LOCK, true)
+        }
+        if (manual.holdsWhiteBalance && info[CameraCharacteristics.CONTROL_AWB_LOCK_AVAILABLE] == true) {
+            set(CaptureRequest.CONTROL_AWB_LOCK, true)
+        }
         when (val balance = manual.whiteBalance) {
-            WhiteBalance.Auto -> Unit
-            WhiteBalance.Locked -> set(CaptureRequest.CONTROL_AWB_LOCK, true)
+            WhiteBalance.Auto, WhiteBalance.Locked -> Unit
             is WhiteBalance.Preset -> set(CaptureRequest.CONTROL_AWB_MODE, balance.awbMode)
             is WhiteBalance.Temperature -> {
                 val calibration = info.colorCalibration() ?: return
@@ -954,6 +1004,10 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
             }
         }
     }
+
+    /** Whether focus has to stay where automatic focus left it. */
+    private val ActiveSession.isFocusLocked
+        get() = manualFor(this, controls.manual).let { it.lock && it.focusDioptres == null }
 
     private val ActiveSession.isFocusManual get() = manualFor(this, controls.manual).focusDioptres != null
 

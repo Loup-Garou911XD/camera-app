@@ -43,6 +43,33 @@ class ManualControlsTest {
     }
 
     @Test
+    fun `the lock is kept where the lens can lock`() {
+        val locked = ManualControls(lock = true)
+        assertEquals(locked, locked.limitedTo(back))
+        assertEquals(
+            "White balance is still held",
+            ManualControls(whiteBalance = WhiteBalance.Locked),
+            locked.limitedTo(back.copy(canLockExposure = false)),
+        )
+        val neither = back.copy(canLockExposure = false, canLockWhiteBalance = false)
+        assertEquals(ManualControls(), locked.limitedTo(neither))
+        val simple = back.copy(manualSensor = false)
+        val wanted = ManualControls(ManualExposure(200, 1_000_000), 2f, WhiteBalance.Preset(5), lock = true)
+        assertEquals(wanted, wanted.limitedTo(back))
+        assertEquals("Only the lock is left", locked, wanted.limitedTo(simple))
+        assertEquals(ManualControls(), wanted.limitedTo(simple.copy(canLockExposure = false)))
+        assertEquals(ManualControls(), ManualControls().limitedTo(simple))
+    }
+
+    @Test
+    fun `the lock holds white balance unless something else sets it`() {
+        assertTrue(ManualControls(lock = true).holdsWhiteBalance)
+        assertTrue(ManualControls(whiteBalance = WhiteBalance.Locked).holdsWhiteBalance)
+        assertFalse(ManualControls().holdsWhiteBalance)
+        assertFalse(ManualControls(whiteBalance = WhiteBalance.Preset(5), lock = true).holdsWhiteBalance)
+    }
+
+    @Test
     fun `the preview stays quick and makes up for it with ISO`() {
         assertEquals(ManualExposure(100, 20_000_000), previewExposure(ManualExposure(100, 20_000_000), back))
         assertEquals(ManualExposure(1_000, 100_000_000), previewExposure(ManualExposure(100, 1_000_000_000), back))

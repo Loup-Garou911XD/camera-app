@@ -91,6 +91,41 @@ class CaptureSequenceTest {
     }
 
     @Test
+    fun `a locked exposure is not measured again`() {
+        val sequence = CaptureSequence(FlashMode.ON, canFocus = true, ManualControls(lock = true))
+        assertEquals(Action.SHOOT, sequence.next(passive, dark, 0))
+    }
+
+    @Test
+    fun `held focus is waited for but never started again`() {
+        for (end in listOf(locked, gaveUp)) {
+            val sequence = CaptureSequence(FlashMode.OFF, canFocus = true, ManualControls(lock = true), isFocusHeld = true)
+            // These frames are from before focus was held.
+            for (early in listOf(passive, searching, CaptureResult.CONTROL_AF_STATE_INACTIVE)) {
+                assertEquals(Action.WAIT, sequence.next(early, converged, 0))
+            }
+            assertEquals(Action.SHOOT, sequence.next(end, converged, 100))
+        }
+    }
+
+    @Test
+    fun `it tells when held focus was waited for in vain`() {
+        fun sequence(isHeld: Boolean) = CaptureSequence(FlashMode.OFF, canFocus = true, isFocusHeld = isHeld)
+        val silent = sequence(isHeld = true)
+        assertEquals(Action.WAIT, silent.next(passive, converged, 1_499))
+        assertEquals(false, silent.hasGivenUpOnFocus)
+        assertEquals(Action.SHOOT, silent.next(passive, converged, 1_500))
+        assertEquals(true, silent.hasGivenUpOnFocus)
+
+        val usual = sequence(isHeld = true)
+        assertEquals(Action.SHOOT, usual.next(locked, converged, 1_600))
+        assertEquals("It had just arrived", false, usual.hasGivenUpOnFocus)
+        val searchingAlone = sequence(isHeld = false)
+        searchingAlone.next(searching, converged, 1_500)
+        assertEquals("Nothing was held", false, searchingAlone.hasGivenUpOnFocus)
+    }
+
+    @Test
     fun `missing states count as ready`() {
         assertEquals(listOf(Action.SHOOT), run(FlashMode.AUTO, null to null))
     }

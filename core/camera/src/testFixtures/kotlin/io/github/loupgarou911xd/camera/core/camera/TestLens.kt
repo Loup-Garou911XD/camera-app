@@ -33,6 +33,7 @@ fun testLens(
     physicalIds = emptySet(),
     focalLengthMm = focalLengthMm,
     sensorWidthMm = 8f,
+    sensorHeightMm = 6f,
     sensorOrientation = 90,
     jpegSizes = jpegSizes,
     yuvSizes = yuvSizes,
@@ -60,4 +61,7 @@ fun testLens(
     canSetTemperature = true,
     raw = true,
     rawSize = PixelSize(4032, 3024),
+    canLockExposure = true,
+    canLockWhiteBalance = true,
+    hasSensorClock = true,
 )

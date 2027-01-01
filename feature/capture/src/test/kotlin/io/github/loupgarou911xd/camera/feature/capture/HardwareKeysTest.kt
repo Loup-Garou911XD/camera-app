@@ -3,6 +3,7 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import android.view.KeyEvent
 import io.github.loupgarou911xd.camera.core.camera.CaptureControls
+import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.VolumeKeyAction
 import java.lang.reflect.Proxy
@@ -107,5 +108,13 @@ class HardwareKeysTest {
         state = CaptureUiState(settings = AppSettings(volumeKeys = VolumeKeyAction.SYSTEM))
         assertFalse(keys.press(KeyEvent.KEYCODE_VOLUME_DOWN))
         assertEquals(1, shutter)
+    }
+
+    @Test
+    fun `volume keys do not zoom in a panorama`() = runTest {
+        val keys = HardwareKeys(backgroundScope)
+        state = CaptureUiState(settings = AppSettings(volumeKeys = VolumeKeyAction.ZOOM), mode = CaptureMode.PANORAMA)
+        assertTrue("The volume must not change either", keys.press(KeyEvent.KEYCODE_VOLUME_UP))
+        assertEquals(emptyList<Float>(), zoom)
     }
 }

@@ -11,21 +11,25 @@ import androidx.exifinterface.media.ExifInterface
 import androidx.heifwriter.HeifWriter
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** [leftTilted] is true if the photo should have been straightened but there was not enough memory. */
-class EncodedPhoto(val bytes: ByteArray, val leftTilted: Boolean = false)
+/**
+ * What there was not enough memory for: [leftTilted] is true if the photo should have been straightened, and [isReduced]
+ * if it should have been larger.
+ */
+class EncodedPhoto(val bytes: ByteArray, val leftTilted: Boolean = false, val isReduced: Boolean = false)
 
 interface ImageEncoder {
     /** Returns the finished file. Throws [SanitizeException] if a private photo cannot be cleaned. */
@@ -43,9 +47,15 @@ internal fun exifOrientation(rotation: Int, mirrored: Boolean): Int = when (rota
     else -> if (mirrored) ExifInterface.ORIENTATION_FLIP_HORIZONTAL else ExifInterface.ORIENTATION_NORMAL
 }
 
-/** [beforeDecoding] lets tests act out a phone without enough memory. */
+/**
+ * All but the [context] lets tests act out a phone without enough memory. [beforeCopying] gets the width and height of
+ * the copy, and [newBlock] makes room for a part of a file.
+ */
 class AndroidImageEncoder(
     private val context: Context,
+    private val beforeCompressing: (Bitmap) -> Unit = {},
+    private val beforeCopying: (width: Int, height: Int) -> Unit = { _, _ -> },
+    private val newBlock: (size: Int) -> ByteArray = ::ByteArray,
     private val beforeDecoding: () -> Unit = {},
 ) : ImageEncoder {
     val supportsHeic: Boolean by lazy {
@@ -57,9 +67,11 @@ class AndroidImageEncoder(
     override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
         withContext(Dispatchers.Default) { upright(source, rotation, mirrored) }
 
-    private suspend fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap {
+    /** Calls [onReduced] if a made picture has less than its full size. */
+    private suspend fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean, onReduced: () -> Unit = {}): Bitmap {
         if (source is PhotoSource.Picture) return source.bitmap
         beforeDecoding()
+        if (source is PhotoSource.Made) return madeToBitmap(source, rotation, mirrored, onReduced)
         return turn(toBitmap(source), rotation, mirrored)
     }
 
@@ -68,14 +80,17 @@ class AndroidImageEncoder(
         if (source is PhotoSource.Jpeg && job.format == StillFormat.JPEG && job.tilt == null) {
             EncodedPhoto(keepJpeg(source, job))
         } else {
+            var isReduced = false
             val picture = try {
-                upright(source, job.rotation, job.mirrored)
+                upright(source, job.rotation, job.mirrored) { isReduced = true }
             } catch (e: OutOfMemoryError) {
                 if (source !is PhotoSource.Jpeg || job.format != StillFormat.JPEG) throw e
                 return@withContext EncodedPhoto(keepJpeg(source, job), leftTilted = true)
             }
             val level = if (job.tilt == null || source is PhotoSource.Picture) picture else straighten(picture, job.tilt)
-            EncodedPhoto(compress(level ?: picture, job), leftTilted = level == null)
+            val finished = level ?: picture
+            val file = if (source is PhotoSource.Made) compressFitting(finished, job) { isReduced = true } else compress(finished, job)
+            EncodedPhoto(file, leftTilted = level == null, isReduced)
         }
     }
 
@@ -88,27 +103,103 @@ class AndroidImageEncoder(
         }
     }
 
-    private suspend fun toBitmap(source: PhotoSource): Bitmap = when (source) {
+    private fun toBitmap(source: PhotoSource): Bitmap = when (source) {
         is PhotoSource.Jpeg -> BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.size)
             ?: throw IOException("The camera returned an unreadable JPEG")
 
         is PhotoSource.Yuv -> yuvToBitmap(source)
         is PhotoSource.Picture -> source.bitmap
-        is PhotoSource.Made -> rowsToBitmap(source.make())
+        is PhotoSource.Made -> error("Its rows come one by one")
+    }
+
+    /**
+     * A made picture exists nowhere else, so it gets smaller rather than lost if memory runs out. The rows are let go at
+     * the end. A plain variable would not do: a coroutine that has waited can hold its variables until the photo is encoded.
+     */
+    private suspend fun madeToBitmap(source: PhotoSource.Made, rotation: Int, mirrored: Boolean, onReduced: () -> Unit): Bitmap {
+        if (source.isReduced) onReduced()
+        val rows = AtomicReference<PhotoSource.Rows?>(source.make())
+        try {
+            repeat(MOST_HALVINGS) {
+                try {
+                    return turn(rowsToBitmap(rows), rotation, mirrored)
+                } catch (_: OutOfMemoryError) {
+                    rows.set(HalvedRows(rows.get()!!))
+                    onReduced()
+                }
+            }
+            return turn(rowsToBitmap(rows), rotation, mirrored)
+        } finally {
+            rows.set(null)
+        }
     }
 
     /** Works on a few rows for each core at a time, which needs hardly any memory. */
-    private suspend fun rowsToBitmap(rows: PhotoSource.Rows): Bitmap {
-        val bitmap = Bitmap.createBitmap(rows.width, rows.height, Bitmap.Config.ARGB_8888)
-        val lines = Array(Runtime.getRuntime().availableProcessors() * ROWS_PER_CORE) { IntArray(rows.width) }
-        for (first in 0 until rows.height step lines.size) {
-            val count = minOf(lines.size, rows.height - first)
-            coroutineScope {
-                for (i in 0 until count) launch(Dispatchers.Default) { rows.row(first + i, lines[i]) }
+    private suspend fun rowsToBitmap(rows: AtomicReference<PhotoSource.Rows?>): Bitmap {
+        val width = rows.get()!!.width
+        val height = rows.get()!!.height
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        var isDone = false
+        try {
+            val lines = Array(Runtime.getRuntime().availableProcessors() * ROWS_PER_CORE) { IntArray(width) }
+            for (first in 0 until height step lines.size) {
+                val count = minOf(lines.size, height - first)
+                coroutineScope {
+                    for (i in 0 until count) launch(Dispatchers.Default) { rows.get()!!.row(first + i, lines[i]) }
+                }
+                for (i in 0 until count) bitmap.setPixels(lines[i], 0, width, 0, first + i, width, 1)
             }
-            for (i in 0 until count) bitmap.setPixels(lines[i], 0, rows.width, 0, first + i, rows.width, 1)
+            isDone = true
+        } finally {
+            // The next attempt needs its memory at once.
+            if (!isDone) bitmap.recycle()
         }
         return bitmap
+    }
+
+    /** Half as wide and high, without the last row and column if they have no neighbour. */
+    private class HalvedRows(private val rows: PhotoSource.Rows) : PhotoSource.Rows {
+        override val width = maxOf(1, rows.width / 2)
+        override val height = maxOf(1, rows.height / 2)
+
+        override fun row(y: Int, argb: IntArray) {
+            val above = IntArray(rows.width).also { rows.row(y * 2, it) }
+            val below = IntArray(rows.width).also { rows.row(minOf(y * 2 + 1, rows.height - 1), it) }
+            for (x in 0 until width) {
+                val next = minOf(x * 2 + 1, rows.width - 1)
+                var colour = 0xFF shl 24
+                for (shift in 0..16 step 8) {
+                    fun at(line: IntArray, x: Int) = line[x] shr shift and 0xFF
+                    colour = colour or ((at(above, x * 2) + at(above, next) + at(below, x * 2) + at(below, next) + 2) / 4 shl shift)
+                }
+                argb[x] = colour
+            }
+        }
+    }
+
+    /** Files such as PNG can need more memory than the picture had before. See [madeToBitmap]. */
+    private fun compressFitting(bitmap: Bitmap, job: PhotoJob, onReduced: () -> Unit): ByteArray {
+        val width = bitmap.width
+        val height = bitmap.height
+        var picture = bitmap
+        var halvings = 0
+        while (true) {
+            try {
+                // If there was no memory for the half either, this goes from the whole to the quarter.
+                if (halvings > 0) picture = scaled(picture, maxOf(1, width shr halvings), maxOf(1, height shr halvings))
+                return compress(picture, job)
+            } catch (e: OutOfMemoryError) {
+                if (halvings == MOST_HALVINGS) throw e
+                halvings++
+                onReduced()
+            }
+        }
+    }
+
+    private fun scaled(bitmap: Bitmap, width: Int, height: Int): Bitmap {
+        if (bitmap.width == width && bitmap.height == height) return bitmap
+        beforeCopying(width, height)
+        return Bitmap.createScaledBitmap(bitmap, width, height, true).also { bitmap.recycle() }
     }
 
     /** Converts one row at a time to keep only a single full-size copy in memory. */
@@ -152,11 +243,16 @@ class AndroidImageEncoder(
             postRotate(rotation.toFloat())
             if (mirrored) postScale(-1f, 1f)
         }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
-            .also { bitmap.recycle() }
+        if (rotation % 180 == 0) beforeCopying(bitmap.width, bitmap.height) else beforeCopying(bitmap.height, bitmap.width)
+        try {
+            return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, false)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun compress(bitmap: Bitmap, job: PhotoJob): ByteArray {
+        beforeCompressing(bitmap)
         val encoded = when (job.format) {
             StillFormat.HEIC -> return heic(bitmap, job)
             StillFormat.JPEG -> compress(bitmap, Bitmap.CompressFormat.JPEG, job.quality)
@@ -168,9 +264,51 @@ class AndroidImageEncoder(
     }
 
     private fun compress(bitmap: Bitmap, format: Bitmap.CompressFormat, quality: Int): ByteArray {
-        val output = ByteArrayOutputStream()
-        if (!bitmap.compress(format, quality, output)) throw IOException("Could not encode the photo")
+        val output = Blocks(newBlock)
+        val isDone = bitmap.compress(format, quality, output)
+        // Android hides it, and WebP even seems to have succeeded.
+        output.lack?.let { throw it }
+        if (!isDone) throw IOException("Could not encode the photo")
         return output.toByteArray()
+    }
+
+    /** Keeps a file in blocks, since one buffer that grows needs up to three times the size of the file while it is copied. */
+    private class Blocks(private val newBlock: (Int) -> ByteArray) : OutputStream() {
+        private val blocks = mutableListOf<ByteArray>()
+        private var size = 0
+
+        /** Set if there was not enough memory for the whole file. */
+        var lack: OutOfMemoryError? = null
+            private set
+
+        override fun write(byte: Int) = write(byteArrayOf(byte.toByte()), 0, 1)
+
+        override fun write(bytes: ByteArray, from: Int, count: Int) {
+            var written = 0
+            while (written < count) {
+                val at = size % BLOCK
+                if (at == 0) blocks += block()
+                val part = minOf(count - written, BLOCK - at)
+                bytes.copyInto(blocks.last(), at, from + written, from + written + part)
+                written += part
+                size += part
+            }
+        }
+
+        private fun block() = try {
+            newBlock(BLOCK)
+        } catch (e: OutOfMemoryError) {
+            lack = e
+            // The file is lost, and making it again may need this.
+            blocks.clear()
+            throw e
+        }
+
+        fun toByteArray(): ByteArray {
+            val whole = ByteArray(size)
+            for ((i, block) in blocks.withIndex()) block.copyInto(whole, i * BLOCK, 0, minOf(BLOCK, size - i * BLOCK))
+            return whole
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -258,6 +396,12 @@ class AndroidImageEncoder(
 
     private companion object {
         const val ROWS_PER_CORE = 4
+
+        /** In bytes. */
+        const val BLOCK = 1 shl 18
+
+        /** What is still smaller is hardly worth keeping. */
+        const val MOST_HALVINGS = 2
         val HEIC_ENCODERS = setOf("image/vnd.android.heic", "video/hevc")
         const val HEIC_TIMEOUT_MS = 10_000L
         val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT)

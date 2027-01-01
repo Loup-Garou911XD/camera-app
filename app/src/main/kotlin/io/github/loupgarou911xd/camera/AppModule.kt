@@ -28,9 +28,11 @@ import io.github.loupgarou911xd.camera.core.settings.createSettingsRepository
 import io.github.loupgarou911xd.camera.feature.capture.AndroidLocationSource
 import io.github.loupgarou911xd.camera.feature.capture.AndroidSeriesHost
 import io.github.loupgarou911xd.camera.feature.capture.LocationSource
+import io.github.loupgarou911xd.camera.feature.capture.JoinedShots
 import io.github.loupgarou911xd.camera.feature.capture.MergedShots
 import io.github.loupgarou911xd.camera.feature.capture.Microphone
 import io.github.loupgarou911xd.camera.feature.capture.SeriesHost
+import io.github.loupgarou911xd.camera.feature.capture.ShotJoin
 import io.github.loupgarou911xd.camera.feature.capture.ShotMerge
 import java.io.File
 import java.time.Clock
@@ -67,6 +69,9 @@ object AppModule {
 
     @Provides
     fun shotMerge(): ShotMerge = MergedShots()
+
+    @Provides
+    fun shotJoin(): ShotJoin = JoinedShots()
 
     @Provides
     fun time(): TimeSource = TimeSource.Monotonic

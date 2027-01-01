@@ -5,22 +5,28 @@ import android.hardware.camera2.CaptureResult
 
 /**
  * Decides, one preview frame at a time, what must happen before a photo is taken: first focus,
- * then a flash measurement if the flash will fire. Create a new one for each photo.
+ * then a flash measurement if the flash will fire. Create a new one for each photo. With [isFocusHeld], the
+ * preview has been told to lock focus already, and telling it again could start another search.
  */
 class CaptureSequence(
     flash: FlashMode,
     canFocus: Boolean,
     manual: ManualControls = ManualControls(),
+    private val isFocusHeld: Boolean = false,
 ) {
     private val waitsForLens = manual.focusDioptres != null
 
-    // Nothing is measured for values that the user has set.
-    private val flash = if (manual.exposure == null) flash else FlashMode.OFF
+    // Nothing is measured for values that the user has set, or that must stay as they are.
+    private val flash = if (manual.exposure == null && !manual.lock) flash else FlashMode.OFF
     private val canFocus = canFocus && manual.focusDioptres == null
+
+    /** Held focus was waited for in vain. */
+    var hasGivenUpOnFocus = false
+        private set
 
     enum class Action { LOCK_FOCUS, PRECAPTURE, WAIT, SHOOT }
 
-    private var focusing = false
+    private var focusing = isFocusHeld
     private var focused = !this.canFocus
     private var measuring = false
     private var sawMeasurement = false
@@ -30,7 +36,11 @@ class CaptureSequence(
      * [lensArrived] tells whether the lens has come to rest where the user wants it.
      */
     fun next(af: Int?, ae: Int?, elapsedMs: Long, lensArrived: Boolean = true): Action = when {
-        elapsedMs >= TIMEOUT_MS -> Action.SHOOT
+        elapsedMs >= TIMEOUT_MS -> {
+            hasGivenUpOnFocus = isFocusHeld && !focused && !isFocusSettled(af)
+            Action.SHOOT
+        }
+
         waitsForLens && !lensArrived -> Action.WAIT
         !focused && !isFocusSettled(af) -> when {
             focusing || af == CaptureResult.CONTROL_AF_STATE_ACTIVE_SCAN -> Action.WAIT

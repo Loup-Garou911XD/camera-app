@@ -27,6 +27,8 @@ sealed interface SaveResult {
         val missing: Part? = null,
         /** The photo should have been straightened, but there was not enough memory. */
         val leftTilted: Boolean = false,
+        /** The photo should have been larger, but there was not enough memory. */
+        val isReduced: Boolean = false,
     ) : SaveResult
 
     /**
@@ -67,7 +69,7 @@ class QueuedPhotoSaver(
     override suspend fun save(job: PhotoJob): SaveResult {
         val allowed = if (job.privacy == PrivacyLevel.PRIVATE) job.copy(metadata = null) else job
         val name = job.name ?: namer.name(job.privacy, video = false)
-        return inTurn(if (job.source is PhotoSource.Made) ROOM_OF_MERGED else 1) {
+        return inTurn(job.source.room) {
             allowed.source.use {
                 // RAW comes first because the camera has room for only a few of its pictures.
                 val raw = allowed.raw?.use { attempt { saveRaw(it, allowed, name) } }
@@ -76,6 +78,13 @@ class QueuedPhotoSaver(
             }
         }
     }
+
+    private val PhotoSource?.room
+        get() = when {
+            this !is PhotoSource.Made -> 1
+            takesAllRoom -> MAX_UNFINISHED
+            else -> ROOM_OF_MERGED
+        }
 
     /** Takes the [room] of so many waiting photos, whatever [work] saves. */
     private suspend fun <T> inTurn(room: Int = 1, work: suspend () -> T): T {
@@ -118,7 +127,7 @@ class QueuedPhotoSaver(
             }
         }
         return write("$name.${job.format.extension}", job.format.mime, job.folderUri, photo.bytes)
-            .copy(leftTilted = photo.leftTilted)
+            .copy(leftTilted = photo.leftTilted, isReduced = photo.isReduced)
     }
 
     private suspend fun saveRaw(raw: RawSource, job: PhotoJob, name: String): SaveResult {

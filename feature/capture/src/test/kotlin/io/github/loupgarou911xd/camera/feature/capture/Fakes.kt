@@ -13,20 +13,26 @@ import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.limitedTo
 import io.github.loupgarou911xd.camera.core.media.EncodedPhoto
 import io.github.loupgarou911xd.camera.core.media.ImageEncoder
+import io.github.loupgarou911xd.camera.core.media.MediaStorage
 import io.github.loupgarou911xd.camera.core.media.PendingMedia
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
+import io.github.loupgarou911xd.camera.core.media.PhotoMetadata
 import io.github.loupgarou911xd.camera.core.media.PhotoSaver
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
 import io.github.loupgarou911xd.camera.core.media.SaveResult
 import io.github.loupgarou911xd.camera.core.media.VideoSaver
+import io.github.loupgarou911xd.camera.core.media.YuvPlane
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.time.Instant
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -93,6 +99,20 @@ internal class FakeVideoSaver : VideoSaver {
     override fun hasSpaceFor(bitRate: Int) = hasSpace
 }
 
+/** Everything can be written and is forgotten at once. */
+internal object FakeStorage : MediaStorage {
+    override suspend fun create(name: String, mime: String, folderUri: String?) = object : PendingMedia {
+        override val usedFallbackFolder = false
+        override val descriptor get() = error("Not used for photos")
+
+        override suspend fun write(bytes: ByteArray) = Unit
+        override suspend fun publish() = "content://$name"
+        override suspend fun discard() = Unit
+    }
+
+    override suspend fun cleanUpOrphans(now: Instant) = Unit
+}
+
 internal object FakeEncoder : ImageEncoder {
     override suspend fun encode(job: PhotoJob) = EncodedPhoto(ByteArray(0))
 
@@ -105,6 +125,7 @@ internal class FakeSeriesHost(override val folder: File = File("unused")) : Seri
     override var freeBytes = Long.MAX_VALUE
     override val heat = MutableStateFlow(Heat.FINE)
     override val heatNow get() = heat.value
+    override var turning: Flow<Turned>? = null
 }
 
 /** The rest of the capture screen, for testing one of its parts alone. */
@@ -129,6 +150,9 @@ internal class FakeShotContext(
     val saved = mutableListOf<PhotoJob>()
     val messages = mutableListOf<CaptureMessage>()
 
+    /** What the photos say about themselves. */
+    var metadata: PhotoMetadata? = null
+
     /** What happens when a photo is taken. Its result tells whether that worked. */
     var onShoot: suspend () -> Boolean = { true }
 
@@ -140,16 +164,29 @@ internal class FakeShotContext(
         engine.update(camera.controls)
     }
 
+    /** Everything the camera was held at, with null for letting go. */
+    val holds = mutableListOf<ManualControls?>()
+
+    override fun hold(manual: ManualControls?) {
+        if (manual == holds.lastOrNull()) return
+        holds += manual
+        engine.update(camera.controls.copy(manual = manual ?: camera.controls.manual))
+    }
+
     override suspend fun shoot(manual: ManualControls?, name: ((PrivacyLevel) -> String)?): Boolean {
         shots += manual to name?.invoke(settings.settings.value.privacy)
         return onShoot()
     }
 
     override suspend fun jobFor(frame: CapturedFrame, name: String?) = PhotoJob(
-        source = (frame.photo as? ImageData.Jpeg)?.let { PhotoSource.Jpeg(it.bytes) },
+        source = when (val photo = frame.photo) {
+            null -> null
+            is ImageData.Jpeg -> PhotoSource.Jpeg(photo.bytes)
+            is ImageData.Yuv -> YuvPlane(ByteBuffer.allocate(0), 0, 1).let { PhotoSource.Yuv(0, 0, it, it, it, onClose = photo::close) }
+        },
         rotation = frame.rotationDegrees,
         mirrored = frame.mirrored,
-        metadata = null,
+        metadata = metadata,
         format = settings.settings.value.format,
         quality = settings.settings.value.quality,
         privacy = settings.settings.value.privacy,

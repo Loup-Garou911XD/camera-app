@@ -25,6 +25,7 @@
     <string name="zoom_value">Zoom %1$.1fx</string>
     <string name="brightness_value">Brightness %1$+.1f</string>
     <string name="adjust">Adjust zoom and brightness</string>
+    <string name="adjust_brightness">Adjust brightness</string>
     <string name="flash_label">Flash: %1$s</string>
     <string name="flash_auto">Auto</string>
     <string name="flash_on">On</string>
@@ -59,6 +60,7 @@
     <string name="scan_hint">Point the camera at a code</string>
     <string name="mode_photo">Photo</string>
     <string name="mode_pro">Pro</string>
+    <string name="mode_panorama">Panorama</string>
     <string name="mode_video">Video</string>
     <string name="record_video">Record video</string>
     <string name="stop_recording">Stop recording</string>
@@ -75,4 +77,5 @@
     <string name="photo_missing">Only the RAW file was saved. The photo is missing.</string>
     <string name="raw_missing">Only the photo was saved. The RAW file is missing.</string>
     <string name="not_straightened">There was not enough memory to straighten the photo, so it was saved as it is.</string>
+    <string name="saved_smaller">There was too little memory, so the photo was saved smaller.</string>
 </resources>

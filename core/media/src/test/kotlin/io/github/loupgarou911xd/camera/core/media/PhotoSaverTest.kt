@@ -63,10 +63,11 @@ class PhotoSaverTest {
         val jobs = mutableListOf<PhotoJob>()
 
         var leftTilted = false
+        var isReduced = false
 
         override suspend fun encode(job: PhotoJob): EncodedPhoto {
             jobs += job
-            return EncodedPhoto(encode.invoke(job), leftTilted)
+            return EncodedPhoto(encode.invoke(job), leftTilted, isReduced)
         }
 
         override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean) = error("Not used")
@@ -359,6 +360,17 @@ class PhotoSaverTest {
     }
 
     @Test
+    fun `a photo that was made smaller is reported`() = runTest {
+        for (isReduced in listOf(false, true)) {
+            val saver = saver(FakeEncoder { picture }.apply { this.isReduced = isReduced })
+            assertEquals(isReduced, (saver.save(job()) as SaveResult.Saved).isReduced)
+            dng = FakeDng { throw IOException("broken") }
+            val half = saver(FakeEncoder { picture }.apply { this.isReduced = isReduced }).save(pair()) as SaveResult.Saved
+            assertEquals(SaveResult.Part.RAW to isReduced, half.missing to half.isReduced)
+        }
+    }
+
+    @Test
     fun `a merged photo that waits takes the room of two`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val saver = saver(FakeEncoder { gate.await(); picture })
@@ -374,5 +386,36 @@ class PhotoSaverTest {
         gate.complete(Unit)
         runCurrent()
         assertFalse(saver.busy.value)
+    }
+
+    @Test
+    fun `a photo that takes all the room keeps the saver busy until it is saved or lost`() = runTest {
+        for (error in listOf(null, IOException("disk"), OutOfMemoryError("test"))) {
+            val before = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val saver = saver(
+                FakeEncoder {
+                    if (it.source !is PhotoSource.Made) before.await() else gate.await()
+                    if (it.source is PhotoSource.Made) error?.let { lost -> throw lost }
+                    picture
+                },
+            )
+            var closed = 0
+            val large = PhotoSource.Made(make = { error("Not needed") }, takesAllRoom = true, onClose = { closed++ })
+            launch { saver.save(job()) }
+            runCurrent()
+            assertFalse(saver.busy.value)
+            val result = async { saver.save(job(source = large)) }
+            runCurrent()
+            assertTrue("It waits", saver.busy.value)
+            before.complete(Unit)
+            runCurrent()
+            assertTrue("It is being saved", saver.busy.value)
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse("$error", saver.busy.value)
+            assertEquals(error == null, result.await() is SaveResult.Saved)
+            assertEquals(1, closed)
+        }
     }
 }

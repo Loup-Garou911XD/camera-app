@@ -46,7 +46,11 @@ fun CaptureScreen(
         viewModel.onStart()
         onStopOrDispose { viewModel.onStop() }
     }
-    DeviceRotationEffect(viewModel::onDeviceRotation)
+    var phoneDegrees by remember { mutableStateOf<Int?>(null) }
+    DeviceRotationEffect {
+        viewModel.onDeviceRotation(it)
+        phoneDegrees = it
+    }
     LaunchedEffect(whenUnlocked == null) { viewModel.setLocked(whenUnlocked != null) }
     AidsEffects(state, viewModel.aids)
     SeriesEffects(state, viewModel.series)
@@ -71,6 +75,7 @@ fun CaptureScreen(
         state = state,
         actions = actions,
         onOpenSettings = onOpenSettings,
+        phoneDegrees = phoneDegrees,
         onOpenLastShot = { uri -> if (whenUnlocked == null) openInViewer(uri) else viewing = true },
         preview = { modifier ->
             val size = state.previewSize

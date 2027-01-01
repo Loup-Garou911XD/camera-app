@@ -19,6 +19,13 @@ class Pyramid(val levels: List<Luma>) {
                     picture.y.copyRow(y, picture.yStride, 1, full.width, full.data, y * full.width, NOTHING)
                 }
             }
+            return of(full, spare)
+        }
+
+        /** The full size is [luma] itself, not a copy. */
+        suspend fun of(luma: Luma): Pyramid = of(luma, null as List<Luma>?)
+
+        private suspend fun of(full: Luma, spare: List<Luma>?): Pyramid {
             val levels = mutableListOf(full)
             while (levels.size < MOST_LEVELS && minOf(levels.last().width, levels.last().height) / 2 >= SMALLEST) {
                 levels += half(levels.last(), spare?.get(levels.size)?.data)

@@ -363,11 +363,11 @@ class CaptureContentTest {
 
     @Test
     fun everyModeCanBeReachedOnASmallScreenWithTheLargestText() {
-        state = state.copy(canRecord = true, canScan = true, canUsePro = true)
+        state = state.copy(canRecord = true, canScan = true, canUsePro = true, panorama = PanoramaState(isOffered = true))
         fontScale = 2f
         for (isLandscape in listOf(false, true)) {
             landscape = isLandscape
-            for (mode in listOf("Scan", "Photo", "Pro", "Video")) {
+            for (mode in listOf("Scan", "Photo", "Pro", "Panorama", "Video")) {
                 compose.onNodeWithText(mode).performScrollTo().assertIsDisplayed().performClick()
             }
         }
@@ -456,6 +456,7 @@ class CaptureContentTest {
         override val aids = object : AidActions {}
         override val series = object : SeriesActions {}
         override val merge = object : MergeActions {}
+        override val panorama = object : PanoramaActions {}
         var shutter = 0
         var pause = 0
         val mode = mutableListOf<CaptureMode>()

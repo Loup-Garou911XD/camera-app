@@ -23,6 +23,8 @@ class AndroidSeriesHost(private val context: Context) : SeriesHost {
 
     override val freeBytes get() = Environment.getExternalStorageDirectory().usableSpace
 
+    override val turning by lazy { turnSensor(context) }
+
     override val heatNow get() = heatOf(power.currentThermalStatus)
 
     override val heat: Flow<Heat> = callbackFlow {
