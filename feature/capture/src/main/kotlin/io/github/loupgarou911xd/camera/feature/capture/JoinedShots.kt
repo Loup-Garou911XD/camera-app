@@ -38,8 +38,11 @@ interface Joining {
     /** What is there so far, small, or null before the first photo. */
     fun strip(): Strip?
 
-    /** The panorama, already upright. It is finished when it is saved, and nothing may be added any more. */
-    fun picture(): PhotoSource
+    /**
+     * The panorama, already upright. It is finished when it is saved, and nothing may be added any more. [isReduced] if
+     * there was too little memory for its full size.
+     */
+    fun picture(isReduced: Boolean = false): PhotoSource
 
     /** Lets go of everything if there will be no panorama. */
     fun discard()
@@ -68,7 +71,7 @@ class JoinedShots : ShotJoin {
 
         override fun strip() = strip
 
-        override fun picture() = PhotoSource.Made(
+        override fun picture(isReduced: Boolean) = PhotoSource.Made(
             make = {
                 val joined = checkNotNull(panorama).finish()
                 // From here on only the rows hold it, until they have been read.
@@ -82,6 +85,7 @@ class JoinedShots : ShotJoin {
             },
             // What a turn and the saving need together is more than many phones have.
             takesAllRoom = true,
+            isReduced = isReduced,
             onClose = ::discard,
         )
 

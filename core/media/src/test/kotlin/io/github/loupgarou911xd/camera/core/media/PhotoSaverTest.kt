@@ -63,10 +63,11 @@ class PhotoSaverTest {
         val jobs = mutableListOf<PhotoJob>()
 
         var leftTilted = false
+        var isReduced = false
 
         override suspend fun encode(job: PhotoJob): EncodedPhoto {
             jobs += job
-            return EncodedPhoto(encode.invoke(job), leftTilted)
+            return EncodedPhoto(encode.invoke(job), leftTilted, isReduced)
         }
 
         override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean) = error("Not used")
@@ -356,6 +357,17 @@ class PhotoSaverTest {
 
         assertTrue(result.retryAsIs() is SaveResult.Saved)
         assertEquals(setOf("random.dng", "random.jpg"), storage.published.keys)
+    }
+
+    @Test
+    fun `a photo that was made smaller is reported`() = runTest {
+        for (isReduced in listOf(false, true)) {
+            val saver = saver(FakeEncoder { picture }.apply { this.isReduced = isReduced })
+            assertEquals(isReduced, (saver.save(job()) as SaveResult.Saved).isReduced)
+            dng = FakeDng { throw IOException("broken") }
+            val half = saver(FakeEncoder { picture }.apply { this.isReduced = isReduced }).save(pair()) as SaveResult.Saved
+            assertEquals(SaveResult.Part.RAW to isReduced, half.missing to half.isReduced)
+        }
     }
 
     @Test

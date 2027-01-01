@@ -784,6 +784,7 @@ private fun textFor(message: CaptureMessage) = when (message) {
     CaptureMessage.PhotoMissing -> R.string.photo_missing
     CaptureMessage.RawMissing -> R.string.raw_missing
     CaptureMessage.NotStraightened -> R.string.not_straightened
+    CaptureMessage.SavedSmaller -> R.string.saved_smaller
     is CaptureMessage.Note -> message.text
     CaptureMessage.UsedDefaultFolder -> R.string.used_default_folder
     CaptureMessage.RecordingWithoutSound -> R.string.recording_without_sound

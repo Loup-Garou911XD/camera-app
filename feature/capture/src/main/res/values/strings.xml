@@ -77,4 +77,5 @@
     <string name="photo_missing">Only the RAW file was saved. The photo is missing.</string>
     <string name="raw_missing">Only the photo was saved. The RAW file is missing.</string>
     <string name="not_straightened">There was not enough memory to straighten the photo, so it was saved as it is.</string>
+    <string name="saved_smaller">There was too little memory, so the photo was saved smaller.</string>
 </resources>

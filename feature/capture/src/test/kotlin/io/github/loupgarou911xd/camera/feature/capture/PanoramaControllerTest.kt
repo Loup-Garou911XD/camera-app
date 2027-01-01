@@ -123,9 +123,9 @@ class PanoramaControllerTest {
             override val degrees get() = covers
             override fun strip() = if (yaws.isEmpty()) null else Strip(yaws.size, 1, IntArray(yaws.size))
 
-            override fun picture(): PhotoSource {
+            override fun picture(isReduced: Boolean): PhotoSource {
                 used = true
-                return PhotoSource.Made({ error("Not drawn") }, takesAllRoom = true, onClose = ::discard)
+                return PhotoSource.Made({ error("Not drawn") }, takesAllRoom = true, isReduced, onClose = ::discard)
             }
 
             override fun discard() {
@@ -621,7 +621,7 @@ class PanoramaControllerTest {
     @Test
     fun `without a first photo an ordinary one is tried`() = runTest {
         failsAt = 0
-        val alone = pressed()
+        val alone = pressed(showsAll = true)
         turn(5f)
         assertEquals(1, alone.context.shots.size)
         assertEquals("As it was before", null, alone.context.holds.last())
@@ -631,11 +631,12 @@ class PanoramaControllerTest {
 
         // What the ordinary photo says about its own failure is enough.
         asked.clear()
-        val broken = pressed()
+        val broken = pressed(showsAll = true)
         broken.context.onShoot = { false }
         turn(5f)
         assertEquals(1, broken.context.shots.size)
         assertEquals(emptyList<CaptureMessage>(), broken.context.messages)
+        assertFalse("There is no panorama", (alone.states + broken.states).any { it.isSaving })
     }
 
     @Test
@@ -746,6 +747,7 @@ class PanoramaControllerTest {
         assertEquals(1, full.yaws.size)
         assertEquals(LensView(1_250f, 2_000, 1_500), half.view)
         assertEquals("The first one is there again", asked.size, half.yaws.size)
+        assertTrue("It is said once it is saved", (alone.context.saved.single().source as PhotoSource.Made).isReduced)
         assertTrue(alone.context.saved.single().isPanorama())
         assertEquals(emptyList<CaptureMessage>(), alone.context.messages)
         alone.assertClean()
@@ -785,6 +787,7 @@ class PanoramaControllerTest {
         turn(100f)
         assertEquals(3, join.begun.single().yaws.size)
         assertTrue(alone.context.saved.single().isPanorama())
+        assertFalse("It has its full size", (alone.context.saved.single().source as PhotoSource.Made).isReduced)
         assertEquals(listOf(CaptureMessage.Note(R.string.panorama_interrupted)), alone.context.messages)
         alone.assertClean()
     }
@@ -919,6 +922,7 @@ class PanoramaControllerTest {
             viewModel.onShutter()
             turn(0f, ms = 1_000)
             assertFalse("The turn is over", viewModel.state.value.isOccupied)
+            assertTrue("It says why", viewModel.state.value.panorama.isSaving)
             assertFalse(viewModel.state.value.shutterEnabled)
             val photos = asked.size
             viewModel.onShutter()
@@ -932,9 +936,11 @@ class PanoramaControllerTest {
             runCurrent()
             assertEquals(EngineState.Previewing, engine.state.value)
             assertFalse(viewModel.state.value.shutterEnabled)
+            assertTrue(viewModel.state.value.panorama.isSaving)
             saving.complete(Unit)
             runCurrent()
             assertTrue(viewModel.state.value.shutterEnabled)
+            assertFalse(viewModel.state.value.panorama.isSaving)
             assertEquals(if (isLost) 0 else 1, viewModel.state.value.shots.size)
             viewModel.onShutter()
             turn(5f)

@@ -15,6 +15,7 @@ import io.github.loupgarou911xd.camera.core.imaging.Attitude
 import io.github.loupgarou911xd.camera.core.imaging.Cylinder
 import io.github.loupgarou911xd.camera.core.imaging.Strip
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
+import io.github.loupgarou911xd.camera.core.media.PhotoSource
 import java.time.Instant
 import kotlin.math.PI
 import kotlin.math.abs
@@ -59,6 +60,8 @@ data class PanoramaState(
     val strip: Strip? = null,
     /** There will be no panorama. An ordinary photo is taken instead. */
     val isOrdinary: Boolean = false,
+    /** The last panorama is being saved, and the next one has to wait until then. */
+    val isSaving: Boolean = false,
 )
 
 interface PanoramaActions {
@@ -80,11 +83,12 @@ class PanoramaController internal constructor(
     )
 
     private val shown = MutableStateFlow(Shown())
+    private val isSaving = MutableStateFlow(false)
     private var turn: Turn? = null
 
-    val state: StateFlow<PanoramaState> = combine(context.cameras, shown) { camera, shown ->
+    val state: StateFlow<PanoramaState> = combine(context.cameras, shown, isSaving) { camera, shown, isSaving ->
         val isOffered = camera.lens?.canTurn == true && !camera.isForOtherApp && context.host.turning != null
-        PanoramaState(isOffered, shown.isRunning, shown.isEnding, shown.advice, shown.strip, shown.isOrdinary)
+        PanoramaState(isOffered, shown.isRunning, shown.isEnding, shown.advice, shown.strip, shown.isOrdinary, isSaving)
     }.stateIn(context.scope, SharingStarted.Eagerly, PanoramaState())
 
     /** Unlike [state], this is never behind. */
@@ -138,7 +142,16 @@ class PanoramaController internal constructor(
     /** Started at once and never cancelled, so that the photo is saved even if this screen goes away. */
     private fun save(job: PhotoJob) {
         context.scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            withContext(NonCancellable) { context.save(job) }
+            withContext(NonCancellable) {
+                // Nothing waits for an ordinary photo, and the next panorama waits for the last.
+                val isPanorama = job.source is PhotoSource.Made
+                if (isPanorama) isSaving.value = true
+                try {
+                    context.save(job)
+                } finally {
+                    if (isPanorama) isSaving.value = false
+                }
+            }
         }
     }
 
@@ -417,7 +430,7 @@ class PanoramaController internal constructor(
             if (joined > 1 && joining != null) {
                 // From here on it belongs to the job.
                 this.joining = null
-                save(job.copy(source = joining.picture(), rotation = 0, mirrored = false, metadata = metadata))
+                save(job.copy(source = joining.picture(isHalved), rotation = 0, mirrored = false, metadata = metadata))
             } else {
                 first = null
                 save(job.copy(metadata = metadata, tilt = tilt))

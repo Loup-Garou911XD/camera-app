@@ -218,13 +218,17 @@ class ProModeTest {
     }
 
     @Test
-    fun `a missing half and a tilted photo are reported`() = runTest {
+    fun `a missing half and a tilted or smaller photo are reported`() = runTest {
         val viewModel = started(FakeCameraEngine(listOf(back)))
         val saved = SaveResult.Saved("content://1", usedFallbackFolder = false)
         for ((result, message) in listOf(
             saved.copy(missing = SaveResult.Part.RAW) to CaptureMessage.RawMissing,
             saved.copy(missing = SaveResult.Part.PHOTO) to CaptureMessage.PhotoMissing,
             saved.copy(leftTilted = true) to CaptureMessage.NotStraightened,
+            saved.copy(isReduced = true) to CaptureMessage.SavedSmaller,
+            saved.copy(isReduced = true, missing = SaveResult.Part.RAW) to CaptureMessage.RawMissing,
+            saved.copy(isReduced = true, leftTilted = true, usedFallbackFolder = true) to CaptureMessage.SavedSmaller,
+            saved to null,
         )) {
             saver.result = result
             viewModel.onShutter()

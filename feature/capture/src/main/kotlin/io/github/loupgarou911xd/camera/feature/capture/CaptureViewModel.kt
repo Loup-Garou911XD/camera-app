@@ -89,6 +89,7 @@ sealed interface CaptureMessage {
     data object PhotoMissing : CaptureMessage
     data object RawMissing : CaptureMessage
     data object NotStraightened : CaptureMessage
+    data object SavedSmaller : CaptureMessage
 
     /** A message that only one part of the screen needs. */
     data class Note(@StringRes val text: Int, val args: List<Any> = emptyList()) : CaptureMessage
@@ -759,6 +760,7 @@ class CaptureViewModel @Inject constructor(
                 val message = when {
                     result.missing == SaveResult.Part.PHOTO -> CaptureMessage.PhotoMissing
                     result.missing == SaveResult.Part.RAW -> CaptureMessage.RawMissing
+                    result.isReduced -> CaptureMessage.SavedSmaller
                     result.usedFallbackFolder -> CaptureMessage.UsedDefaultFolder
                     result.leftTilted -> CaptureMessage.NotStraightened
                     else -> it.message

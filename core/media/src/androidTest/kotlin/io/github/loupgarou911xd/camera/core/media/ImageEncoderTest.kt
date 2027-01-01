@@ -19,6 +19,7 @@ import java.time.Instant
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -86,13 +87,21 @@ class ImageEncoderTest {
         rotation: Int = 0,
         mirrored: Boolean = false,
         privacy: PrivacyLevel = PrivacyLevel.PRIVATE,
-    ): ByteArray = runBlocking {
+    ): ByteArray = encoded(source, format, rotation, mirrored, privacy).bytes
+
+    private fun encoded(
+        source: PhotoSource,
+        format: StillFormat,
+        rotation: Int = 0,
+        mirrored: Boolean = false,
+        privacy: PrivacyLevel = PrivacyLevel.PRIVATE,
+    ): EncodedPhoto = runBlocking {
         encoder.encode(
             PhotoJob(
                 source, rotation, mirrored, metadata.takeIf { privacy == PrivacyLevel.STANDARD }, format,
                 quality = 95, privacy = privacy, folderUri = null,
             ),
-        ).bytes
+        )
     }
 
     /** Decodes the way a gallery does, so the orientation tag is applied. */
@@ -161,12 +170,16 @@ class ImageEncoderTest {
     @Test
     fun aMadePictureIsHalvedWhenItDoesNotFitIntoMemory() {
         for (format in formats) {
-            val whole = encode(made(DrawnRows(quarters())), format)
-            assertSize("$format", 640, 480, whole)
-            assertCorners("$format", corners, whole)
-            val halved = encode(made(DrawnRows(quarters(), room = 640 * 480 / 4)), format)
-            assertSize("$format halved", 320, 240, halved)
-            assertCorners("$format halved", corners, halved)
+            val whole = encoded(made(DrawnRows(quarters())), format)
+            assertSize("$format", 640, 480, whole.bytes)
+            assertCorners("$format", corners, whole.bytes)
+            assertFalse("$format", whole.isReduced)
+            val halved = encoded(made(DrawnRows(quarters(), room = 640 * 480 / 4)), format)
+            assertSize("$format halved", 320, 240, halved.bytes)
+            assertCorners("$format halved", corners, halved.bytes)
+            assertTrue("$format halved", halved.isReduced)
+            // Joined smaller from the start.
+            assertTrue(encoded(PhotoSource.Made(make = { DrawnRows(quarters()) }, isReduced = true), format).isReduced)
         }
     }
 
@@ -178,7 +191,9 @@ class ImageEncoderTest {
             val job = PhotoJob(
                 made(DrawnRows(quarters())), rotation, false, null, format, quality = 95, PrivacyLevel.PRIVATE, folderUri = null,
             )
-            val file = runBlocking { short.encode(job) }.bytes
+            val photo = runBlocking { short.encode(job) }
+            assertTrue(name, photo.isReduced)
+            val file = photo.bytes
             if (rotation == 0) assertSize(name, smallest, smallest * 3 / 4, file) else assertSize(name, smallest * 3 / 4, smallest, file)
             assertCorners(name, turned.getValue(rotation), file)
         }

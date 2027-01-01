@@ -25,8 +25,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** [leftTilted] is true if the photo should have been straightened but there was not enough memory. */
-class EncodedPhoto(val bytes: ByteArray, val leftTilted: Boolean = false)
+/**
+ * What there was not enough memory for: [leftTilted] is true if the photo should have been straightened, and [isReduced]
+ * if it should have been larger.
+ */
+class EncodedPhoto(val bytes: ByteArray, val leftTilted: Boolean = false, val isReduced: Boolean = false)
 
 interface ImageEncoder {
     /** Returns the finished file. Throws [SanitizeException] if a private photo cannot be cleaned. */
@@ -59,10 +62,11 @@ class AndroidImageEncoder(
     override suspend fun decode(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap =
         withContext(Dispatchers.Default) { upright(source, rotation, mirrored) }
 
-    private suspend fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean): Bitmap {
+    /** Calls [onReduced] if a made picture has less than its full size. */
+    private suspend fun upright(source: PhotoSource, rotation: Int, mirrored: Boolean, onReduced: () -> Unit = {}): Bitmap {
         if (source is PhotoSource.Picture) return source.bitmap
         beforeDecoding()
-        return turn(toBitmap(source), rotation, mirrored)
+        return turn(toBitmap(source, onReduced), rotation, mirrored)
     }
 
     override suspend fun encode(job: PhotoJob): EncodedPhoto = withContext(Dispatchers.Default) {
@@ -70,16 +74,17 @@ class AndroidImageEncoder(
         if (source is PhotoSource.Jpeg && job.format == StillFormat.JPEG && job.tilt == null) {
             EncodedPhoto(keepJpeg(source, job))
         } else {
+            var isReduced = false
             val picture = try {
-                upright(source, job.rotation, job.mirrored)
+                upright(source, job.rotation, job.mirrored) { isReduced = true }
             } catch (e: OutOfMemoryError) {
                 if (source !is PhotoSource.Jpeg || job.format != StillFormat.JPEG) throw e
                 return@withContext EncodedPhoto(keepJpeg(source, job), leftTilted = true)
             }
             val level = if (job.tilt == null || source is PhotoSource.Picture) picture else straighten(picture, job.tilt)
             val finished = level ?: picture
-            val file = if (source is PhotoSource.Made) compressFitting(finished, job) else compress(finished, job)
-            EncodedPhoto(file, leftTilted = level == null)
+            val file = if (source is PhotoSource.Made) compressFitting(finished, job) { isReduced = true } else compress(finished, job)
+            EncodedPhoto(file, leftTilted = level == null, isReduced)
         }
     }
 
@@ -92,20 +97,21 @@ class AndroidImageEncoder(
         }
     }
 
-    private suspend fun toBitmap(source: PhotoSource): Bitmap = when (source) {
+    private suspend fun toBitmap(source: PhotoSource, onReduced: () -> Unit): Bitmap = when (source) {
         is PhotoSource.Jpeg -> BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.size)
             ?: throw IOException("The camera returned an unreadable JPEG")
 
         is PhotoSource.Yuv -> yuvToBitmap(source)
         is PhotoSource.Picture -> source.bitmap
-        is PhotoSource.Made -> madeToBitmap(source)
+        is PhotoSource.Made -> madeToBitmap(source, onReduced)
     }
 
     /**
      * A made picture exists nowhere else, so it gets smaller rather than lost if memory runs out. The rows are let go at
      * the end. A plain variable would not do: a coroutine that has waited can hold its variables until the photo is encoded.
      */
-    private suspend fun madeToBitmap(source: PhotoSource.Made): Bitmap {
+    private suspend fun madeToBitmap(source: PhotoSource.Made, onReduced: () -> Unit): Bitmap {
+        if (source.isReduced) onReduced()
         val rows = AtomicReference<PhotoSource.Rows?>(source.make())
         try {
             repeat(MOST_HALVINGS) {
@@ -113,6 +119,7 @@ class AndroidImageEncoder(
                     return rowsToBitmap(rows)
                 } catch (_: OutOfMemoryError) {
                     rows.set(HalvedRows(rows.get()!!))
+                    onReduced()
                 }
             }
             return rowsToBitmap(rows)
@@ -158,7 +165,7 @@ class AndroidImageEncoder(
     }
 
     /** Files such as PNG can need more memory than the picture had before. See [madeToBitmap]. */
-    private fun compressFitting(bitmap: Bitmap, job: PhotoJob): ByteArray {
+    private fun compressFitting(bitmap: Bitmap, job: PhotoJob, onReduced: () -> Unit): ByteArray {
         var picture = bitmap
         repeat(MOST_HALVINGS) {
             try {
@@ -167,6 +174,7 @@ class AndroidImageEncoder(
                 val large = picture
                 picture = Bitmap.createScaledBitmap(large, maxOf(1, large.width / 2), maxOf(1, large.height / 2), true)
                 large.recycle()
+                onReduced()
             }
         }
         return compress(picture, job)

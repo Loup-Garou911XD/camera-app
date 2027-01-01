@@ -27,6 +27,8 @@ sealed interface SaveResult {
         val missing: Part? = null,
         /** The photo should have been straightened, but there was not enough memory. */
         val leftTilted: Boolean = false,
+        /** The photo should have been larger, but there was not enough memory. */
+        val isReduced: Boolean = false,
     ) : SaveResult
 
     /**
@@ -125,7 +127,7 @@ class QueuedPhotoSaver(
             }
         }
         return write("$name.${job.format.extension}", job.format.mime, job.folderUri, photo.bytes)
-            .copy(leftTilted = photo.leftTilted)
+            .copy(leftTilted = photo.leftTilted, isReduced = photo.isReduced)
     }
 
     private suspend fun saveRaw(raw: RawSource, job: PhotoJob, name: String): SaveResult {
