@@ -278,6 +278,25 @@ class MajorityTest {
         assertSame(merge(shots, majority = false), lacking)
     }
 
+    /** The next shot and the end of the merge need some too, and without it the whole photo would be lost. */
+    @Test
+    fun `groups do not take the last memory`() {
+        // In values of 16 bits: 3 MB for groups, and 4 MB that are to be left.
+        var free = 3_500_000
+        var held = 0
+        fun take(size: Int) = if (size <= free - held) ShortArray(size) else throw OutOfMemoryError("test")
+        val rivals = Rivals(
+            200_000, 50_000,
+            memory = { size -> take(size).also { free -= size } },
+            // Held until the next one is asked for.
+            spareMemory = { size -> held = 0; take(size).also { held = size } },
+        )
+        val given = (0 until 50_000).count { rivals.make(it) }
+        assertTrue("$free values are left", free >= 2_000_000)
+        assertTrue("$given blocks have a group", given in 10_000 until 50_000)
+        assertEquals(given, rivals.taken)
+    }
+
     @Test
     fun `without majority nothing changes`() {
         val shots = shots(listOf(here, here.copy(x = 420.0), here.copy(x = 540.0)) + nobody(7))
