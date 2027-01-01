@@ -1,6 +1,6 @@
 # Better Night and HDR: design
 
-Covers part 6d of the overall plan. It builds on `2026-12-31-night-mode-design.md`, `2026-12-31-hdr-design.md` and `2027-01-01-panorama-design.md`, whose rules still apply unless this file changes them. Status: draft, waiting for the owner.
+Covers part 6d of the overall plan. It builds on `2026-12-31-night-mode-design.md`, `2026-12-31-hdr-design.md` and `2027-01-01-panorama-design.md`, whose rules still apply unless this file changes them. Status: approved 2027-01-01.
 
 ## Outcome
 
