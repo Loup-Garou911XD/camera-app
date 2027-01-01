@@ -77,6 +77,23 @@ class ContrastWatchTest {
     }
 
     @Test
+    fun `readings around the limit of the blown out share do not flip it`() = runTest {
+        val watch = watch()
+        var changes = 0
+        var was = false
+        repeat(600) {
+            // A new share every two seconds, long enough to count.
+            val blown = if (it / 20 % 2 == 0) 4 else 6
+            context.liveFrames.offer { LumaFrame(10, 10, 10, ByteBuffer.wrap(ByteArray(100) { i -> if (i < blown) -1 else 120 })) }
+            runCurrent()
+            time += 100.milliseconds
+            if (watch.isStrong.value != was) changes++
+            was = watch.isStrong.value
+        }
+        assertEquals(1, changes)
+    }
+
+    @Test
     fun `the next change waits five seconds`() = runTest {
         val watch = watch()
         play(1_100, isStrong = true)

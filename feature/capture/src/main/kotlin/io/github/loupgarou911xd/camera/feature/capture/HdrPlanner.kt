@@ -34,6 +34,9 @@ internal object HdrPlanner {
     private const val STRONG_BLOWN = 0.02f
     private const val STRONG_DARK = 0.15f
 
+    /** With this much blown out, as by bright windows and skies, nothing has to be dark. */
+    private const val STRONG_BLOWN_ALONE = 0.05f
+
     /** From these shares on, one and two stops do not save enough. */
     private const val TWO_STOPS = 0.05f
     private const val THREE_STOPS = 0.1f
@@ -41,8 +44,11 @@ internal object HdrPlanner {
 
     /** [wasStrong] keeps the answer steady while the contrast is close to the limit. */
     fun isStrong(contrast: Contrast, wasStrong: Boolean): Boolean =
-        if (wasStrong) contrast.blown > STRONG_BLOWN / 2 && contrast.dark > STRONG_DARK / 2
-        else contrast.blown >= STRONG_BLOWN && contrast.dark >= STRONG_DARK
+        if (wasStrong) {
+            contrast.blown > STRONG_BLOWN_ALONE / 2 || contrast.blown > STRONG_BLOWN / 2 && contrast.dark > STRONG_DARK / 2
+        } else {
+            contrast.blown >= STRONG_BLOWN_ALONE || contrast.blown >= STRONG_BLOWN && contrast.dark >= STRONG_DARK
+        }
 
     /**
      * [blown] is the share that is blown out, or null if unknown. Returns null if the camera does not tell its

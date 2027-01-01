@@ -74,16 +74,29 @@ class HdrPlannerTest {
     }
 
     @Test
-    fun `strong contrast needs both very bright and very dark parts`() {
-        fun strong(blown: Float, dark: Float, was: Boolean = false) = HdrPlanner.isStrong(Contrast(blown, dark), was)
+    fun `strong contrast needs much that is blown out, or some and very dark parts`() {
         assertTrue(strong(0.02f, 0.15f))
         assertFalse(strong(0.019f, 0.9f))
-        assertFalse(strong(0.9f, 0.149f))
-        // Either has to fall to half before it ends.
+        assertFalse(strong(0.049f, 0.149f))
+        assertTrue(strong(0.05f, 0f))
+        // Either of the two has to fall to half before it ends.
         assertTrue(strong(0.0101f, 0.0751f, was = true))
         assertFalse(strong(0.01f, 0.5f, was = true))
-        assertFalse(strong(0.5f, 0.075f, was = true))
+        assertFalse(strong(0.025f, 0.075f, was = true))
+        assertTrue(strong(0.0251f, 0f, was = true))
     }
+
+    /** Measured in realistic scenes: an alley, a wall in the sun and a street. */
+    @Test
+    fun `bright windows and skies alone are strong contrast`() {
+        assertTrue(strong(0.10f, 0.045f))
+        assertTrue(strong(0.22f, 0.07f))
+        assertFalse(strong(0.02f, 0.045f))
+        assertTrue(strong(0.03f, 0f, was = true))
+        assertFalse(strong(0.02f, 0.05f, was = true))
+    }
+
+    private fun strong(blown: Float, dark: Float, was: Boolean = false) = HdrPlanner.isStrong(Contrast(blown, dark), was)
 
     @Test
     fun `contrast counts blown out and very dark pixels`() {
