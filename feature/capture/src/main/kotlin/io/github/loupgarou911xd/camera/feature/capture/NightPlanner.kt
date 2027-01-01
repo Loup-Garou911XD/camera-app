@@ -54,7 +54,7 @@ internal object NightPlanner {
         // Long shots need less ISO, which means less noise, so ISO only makes up for what is missing.
         val longest = minOf(if (isStill) STILL_NS else HELD_NS, lens.shutterMaxNs)
         val wantedNs = (needed / lens.isoMin * SECOND).toLong().coerceIn(minOf(lens.shutterMinNs, longest), longest)
-        val shutter = readings.lamps.longestWithin(wantedNs)
+        val shutter = readings.lamps.longestWithin(wantedNs, lens.shutterMaxNs)
         val iso = (needed * SECOND / shutter).roundToInt().coerceIn(lens.isoMin, lens.isoMax)
         val total = if (isStill) STILL_TOTAL_NS else HELD_TOTAL_NS
         val wanted = SHOTS.first + ((SHOTS.last - SHOTS.first) * depth).roundToInt()

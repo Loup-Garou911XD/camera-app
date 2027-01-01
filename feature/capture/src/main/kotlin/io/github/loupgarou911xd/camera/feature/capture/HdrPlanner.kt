@@ -82,12 +82,12 @@ internal object HdrPlanner {
         return planOf(ManualExposure(iso, shutter), stops)
     }
 
-    /** [needed] is ISO times shutter. Null if no ISO of the lens reaches it with a shutter of whole pulses up to [longestNs]. */
+    /** [needed] is ISO times shutter. Null if no ISO of the lens reaches it with whole pulses within about [longestNs]. */
     private fun inWholePulses(needed: Double, longestNs: Long, lamps: Lamps, lens: LensCapabilities): ManualExposure? {
-        val shutter = lamps.longestWithin(minOf((needed / lens.isoMin).toLong(), longestNs, lens.shutterMaxNs))
+        val shutter = lamps.longestWithin(minOf((needed / lens.isoMin).toLong(), longestNs), lens.shutterMaxNs)
         if (shutter < lamps.pulseNs) return null
         // Not rounded up: a 60th of a second is a little more than two pulses, which must not ask for ISO above the limit.
-        val iso = (needed / shutter).roundToInt()
+        val iso = (needed / shutter).roundToInt().coerceAtLeast(lens.isoMin)
         return if (iso <= lens.isoMax) ManualExposure(iso, shutter) else null
     }
 

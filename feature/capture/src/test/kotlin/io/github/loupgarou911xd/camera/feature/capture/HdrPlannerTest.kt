@@ -80,9 +80,25 @@ class HdrPlannerTest {
         }
     }
 
-    /** The stops that an ISO of the lens reaches with whole pulses, tried one by one. */
+    @Test
+    fun `a usual shutter just under whole pulses costs no stop`() {
+        assertEquals(HdrPlan(ManualExposure(100, second / 100), 6, 2), plan(400, 9_998_000, 0.07f, Lamps.HZ_50))
+        assertEquals(HdrPlan(ManualExposure(100, second / 100), 8, 3), plan(800, 9_998_000, 0.2f, Lamps.HZ_50))
+        assertEquals(HdrPlan(ManualExposure(100, 8_333_333), 8, 3), plan(800, 8_331_000, 0.2f, Lamps.HZ_60))
+        assertEquals("ISO is not below the lens's", HdrPlan(ManualExposure(100, second / 100), 8, 3), plan(400, 19_850_000, 0.2f, Lamps.HZ_50))
+        assertEquals("Beyond the lens's own ISO", HdrPlan(ManualExposure(3_199, second / 100), 6, 2), plan(12_800, 9_998_000, 0f, Lamps.HZ_50))
+        val short = lens.copy(shutterMaxNs = 9_998_000)
+        val readings = CameraReadings(800, 9_998_000, focusDioptres = 1f)
+        assertEquals("The lens cannot", HdrPlanner.plan(readings, 0.2f, short), HdrPlanner.plan(readings.copy(lamps = Lamps.HZ_50), 0.2f, short))
+    }
+
+    /** The stops that an ISO of the lens reaches with whole pulses, tried one by one. A hundredth of a pulse may be missing. */
     private fun reachable(iso: Int, shutter: Long, lamps: Lamps, stops: IntRange) = stops.filter { stop ->
-        (1..shutter / lamps.pulseNs).any { iso.toDouble() * shutter / (1 shl stop) / (it * lamps.pulseNs) in 100.0..3_200.0 }
+        (1..(shutter + lamps.pulseNs / 100) / lamps.pulseNs).any {
+            val whole = it * lamps.pulseNs
+            val needed = iso.toDouble() * shutter / (1 shl stop)
+            needed / 100 >= whole - lamps.pulseNs / 100 && needed / whole <= 3_200
+        }
     }
 
     @Test
@@ -99,7 +115,7 @@ class HdrPlannerTest {
                 }
                 assertEquals(where, most to 2 + 2 * most, plan.stops to plan.shots)
                 assertEquals(where, 0L, plan.exposure.shutterNs % lamps.pulseNs)
-                assertTrue(where, plan.exposure.shutterNs in lamps.pulseNs..shutter)
+                assertTrue(where, plan.exposure.shutterNs in lamps.pulseNs..shutter + lamps.pulseNs / 100)
                 assertTrue(where, plan.exposure.iso in lens.isoMin..lens.isoMax)
                 val given = plan.exposure.iso.toDouble() * plan.exposure.shutterNs
                 assertEquals(where, 1.0, given / (iso.toDouble() * shutter / (1 shl most)), 0.006)

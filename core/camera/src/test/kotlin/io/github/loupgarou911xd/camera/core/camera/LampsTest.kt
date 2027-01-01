@@ -26,10 +26,34 @@ class LampsTest {
         for (lamps in Lamps.entries) assertEquals(5_000_000, lamps.longestWithin(5_000_000))
     }
 
+    /** Cameras expose whole lines, so a 100th of a second often comes out a little shorter. */
+    @Test
+    fun `up to a hundredth of a pulse may be missing`() {
+        for ((shutter, expected) in listOf(
+            9_950_000L to 10_000_000L, 9_900_000L to 10_000_000L, 9_899_999L to 9_899_999L, 9_890_000L to 9_890_000L,
+            19_950_000L to 20_000_000L, 19_890_000L to 10_000_000L,
+        )) assertEquals("$shutter", expected, Lamps.HZ_50.longestWithin(shutter))
+        for ((shutter, expected) in listOf(
+            8_291_666L to 8_333_333L, 8_250_000L to 8_333_333L, 8_249_999L to 8_249_999L,
+            16_625_000L to 16_666_666L, 16_580_000L to 8_333_333L,
+        )) assertEquals("$shutter", expected, Lamps.HZ_60.longestWithin(shutter))
+    }
+
+    @Test
+    fun `the lens's longest shutter is never exceeded`() {
+        for (lamps in Lamps.entries) {
+            val justShort = lamps.pulseNs * 2 - 10_000
+            assertEquals(lamps.pulseNs, lamps.longestWithin(justShort, mostNs = justShort))
+            assertEquals(lamps.pulseNs * 2, lamps.longestWithin(justShort, mostNs = lamps.pulseNs * 2))
+            val lessThanOne = lamps.pulseNs - 10_000
+            assertEquals(lessThanOne, lamps.longestWithin(lessThanOne, mostNs = lessThanOne))
+        }
+    }
+
     @Test
     fun `without lamps every time will do`() {
         val none: Lamps? = null
-        for (shutter in listOf(5_000_000, second / 15, second)) assertEquals(shutter, none.longestWithin(shutter))
+        for (shutter in listOf(5_000_000, 9_950_000, second / 15, second)) assertEquals(shutter, none.longestWithin(shutter))
     }
 
     @Test

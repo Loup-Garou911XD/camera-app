@@ -135,12 +135,13 @@ class NightPlannerTest {
                 for (lamps in Lamps.entries) {
                     val plan = NightPlanner.plan(readings(iso, shutter).copy(lamps = lamps), isStill, candidate)!!
                     val where = "$lamps, ISO $iso, $shutter ns, still $isStill, up to ISO ${candidate.isoMax}: $usual became $plan"
-                    if (usual.exposure.shutterNs < lamps.pulseNs) {
+                    if (usual.exposure.shutterNs < lamps.pulseNs * 0.99) {
                         assertEquals("Shorter than a pulse. $where", usual, plan)
                         continue
                     }
                     assertEquals(where, 0L, plan.exposure.shutterNs % lamps.pulseNs)
-                    assertTrue(where, usual.exposure.shutterNs - plan.exposure.shutterNs in 0 until lamps.pulseNs)
+                    // A hundredth of a pulse may have been missing.
+                    assertTrue(where, usual.exposure.shutterNs - plan.exposure.shutterNs in -lamps.pulseNs / 100 until lamps.pulseNs)
                     assertTrue(where, plan.exposure.iso in candidate.isoMin..candidate.isoMax)
                     // From 1/15 s to 6 pulses of 1/100 s, which is 0.15 stops, and half a step of ISO.
                     assertTrue(where, light(plan) >= light(usual) * 0.9 * 0.995)
@@ -152,6 +153,15 @@ class NightPlannerTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `a night shutter just under whole pulses takes them, if the lens can`() {
+        // ISO 100 would need 19.98 ms.
+        val almost = readings(200, 9_990_000).copy(lamps = Lamps.HZ_50)
+        assertEquals(ManualExposure(100, 20_000_000), NightPlanner.plan(almost, isStill = false, lens)!!.exposure)
+        val short = lens.copy(shutterMaxNs = 19_980_000)
+        assertEquals(ManualExposure(200, 10_000_000), NightPlanner.plan(almost, isStill = false, short)!!.exposure)
     }
 
     @Test

@@ -299,9 +299,9 @@ internal object TurnPlanner {
         // Rounded down, so that the shutter is not left a little shorter than one pulse.
         val raised = (light / lamps.pulseNs).coerceIn(iso.toLong(), iso.toLong() * MOST_RAISE).toInt().coerceIn(lens.isoMin, lens.isoMax)
         val between = light / raised
+        val whole = lamps.longestWithin(between, lens.shutterMaxNs)
         // Less than a pulse cannot be helped. It is the camera's own shutter, or as near to it as the lens can come.
-        if (between < lamps.pulseNs) return ManualExposure(raised, minOf(between, lens.shutterMaxNs))
-        val whole = lamps.longestWithin(between)
+        if (whole < lamps.pulseNs) return ManualExposure(raised, minOf(between, lens.shutterMaxNs))
         return listOf(whole, whole + lamps.pulseNs).filter { it <= lens.shutterMaxNs }
             .map { ManualExposure((light.toDouble() / it).roundToInt().coerceAtLeast(lens.isoMin), it) }
             .firstOrNull { it.iso <= lens.isoMax }

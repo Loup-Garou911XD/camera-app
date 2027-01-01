@@ -766,6 +766,20 @@ class TurnGuideTest {
     }
 
     @Test
+    fun `a usual shutter just under whole pulses takes them, if the lens can`() {
+        assertEquals(ManualExposure(100, second / 100), exposure(100, 9_998_000, Lamps.HZ_50))
+        assertEquals(ManualExposure(200, second / 100), exposure(100, 19_990_000, Lamps.HZ_50))
+        assertEquals("Without more ISO", ManualExposure(3_199, second / 50), exposure(3_200, 19_995_000, Lamps.HZ_50))
+        for (usual in listOf(9_998_000L, 19_995_000L)) {
+            val short = lens.copy(shutterMaxNs = usual)
+            assertEquals(
+                "No longer than the lens can", ManualExposure(3_200, usual),
+                TurnPlanner.exposure(CameraReadings(3_200, usual, focusDioptres = 1f, Lamps.HZ_50), short),
+            )
+        }
+    }
+
+    @Test
     fun `without more iso the shutter takes the next pulse too`() {
         assertEquals(ManualExposure(2_400, second / 50), exposure(3_200, second * 3 / 200, Lamps.HZ_50))
         assertEquals(ManualExposure(3_072, 5 * 8_333_333), exposure(6_400, second / 50, Lamps.HZ_60))
