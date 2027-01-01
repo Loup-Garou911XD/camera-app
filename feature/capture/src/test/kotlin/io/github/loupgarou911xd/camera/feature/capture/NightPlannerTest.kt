@@ -12,6 +12,7 @@ import org.junit.Test
 class NightPlannerTest {
     private val second = 1_000_000_000L
     private val lens = testLens()
+    private val small = lens.copy(isoMin = 100, isoMax = 800, shutterMaxNs = second / 30)
 
     private fun readings(iso: Int, shutterNs: Long) = CameraReadings(iso, shutterNs, focusDioptres = 1f)
 
@@ -32,7 +33,6 @@ class NightPlannerTest {
 
     @Test
     fun `every plan keeps the limits of time and lens`() {
-        val small = lens.copy(isoMin = 100, isoMax = 800, shutterMaxNs = second / 30)
         for (candidate in listOf(lens, small)) for (isStill in listOf(false, true)) for (stops in -2..6) {
             val plan = NightPlanner.plan(darker(stops.toDouble()), isStill, candidate)!!
             val where = "$stops stops, still $isStill, up to ISO ${candidate.isoMax}: $plan"
@@ -57,8 +57,8 @@ class NightPlannerTest {
 
     @Test
     fun `darker scenes never get less`() {
-        for (isStill in listOf(false, true)) {
-            val plans = (0..12).map { NightPlanner.plan(darker(it / 2.0), isStill, lens)!! }
+        for (candidate in listOf(lens, small)) for (isStill in listOf(false, true)) {
+            val plans = (0..12).map { NightPlanner.plan(darker(it / 2.0), isStill, candidate)!! }
             plans.zipWithNext { a, b ->
                 assertTrue("$a then $b", b.shots >= a.shots && b.gain >= a.gain - 0.01f)
                 assertTrue("$a then $b", b.exposure.iso * b.exposure.shutterNs >= a.exposure.iso * a.exposure.shutterNs)
@@ -107,14 +107,18 @@ class NightPlannerTest {
 
     @Test
     fun `pictures may be brightened further only in deep darkness, most of all lying still`() {
-        val held = NightPlanner.plan(darker(4.0), isStill = false, lens)!!
-        val still = NightPlanner.plan(darker(4.0), isStill = true, lens)!!
-        assertEquals(12f, held.mostGain, 0.1f)
-        assertEquals(28f, still.mostGain, 0.1f)
-        for (isStill in listOf(false, true)) {
-            val atLimit = NightPlanner.plan(darker(0.0), isStill, lens)!!
-            assertEquals(atLimit.gain, atLimit.mostGain, 0.01f)
-            for (stops in -2..6) NightPlanner.plan(darker(stops.toDouble()), isStill, lens)!!.let { assertTrue("$it", it.mostGain >= it.gain) }
+        for (candidate in listOf(lens, small)) {
+            val held = NightPlanner.plan(darker(4.0), isStill = false, candidate)!!
+            val still = NightPlanner.plan(darker(4.0), isStill = true, candidate)!!
+            assertEquals(12f, held.mostGain, 0.1f)
+            assertEquals(28f, still.mostGain, 0.1f)
+            for (isStill in listOf(false, true)) {
+                val atLimit = NightPlanner.plan(darker(0.0), isStill, candidate)!!
+                assertEquals(atLimit.gain, atLimit.mostGain, 0.01f)
+                for (stops in -2..6) {
+                    NightPlanner.plan(darker(stops.toDouble()), isStill, candidate)!!.let { assertTrue("$it", it.mostGain >= it.gain) }
+                }
+            }
         }
     }
 }
