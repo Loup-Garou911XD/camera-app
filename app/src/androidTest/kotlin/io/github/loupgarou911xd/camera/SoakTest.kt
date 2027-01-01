@@ -28,9 +28,17 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import io.github.loupgarou911xd.camera.core.camera.QuirkRegistry
+import io.github.loupgarou911xd.camera.core.camera.camera2.Camera2Engine
+import io.github.loupgarou911xd.camera.core.camera.focalPixels
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -176,15 +184,16 @@ class SoakTest {
     }
 
     /**
-     * Somebody has to turn the phone to and fro by 150 degrees for a quarter of an hour, in about 30 seconds each time, and rest
-     * for 8 seconds at both ends. At first joining is slow. Who turns in 20 seconds then has to heed "Slower", which a
-     * script does not. It runs only by name with `-e turns 10`. The log shows how long saving takes, which is at most
-     * 5 seconds after the last shot.
+     * Somebody holds the phone upright and has to turn it to and fro by 150 degrees for a quarter of an hour, in about
+     * 30 seconds each time, and rest for 8 seconds at both ends. At first joining is slow. Who turns in 20 seconds then
+     * has to heed "Slower", which a script does not. It runs only by name with `-e turns 10`. The log shows how long
+     * saving takes, which is at most 5 seconds after the last shot.
      */
     @Test
     fun tenPanoramasInARowAreAllReadable() {
         val turns = InstrumentationRegistry.getArguments().getString("turns")?.toInt()
         assumeTrue("Only with the argument turns", turns != null)
+        val pixelsPerDegree = pixelsPerDegree()
         ActivityScenario.launch(MainActivity::class.java).use {
             tap("Panorama")
             val times = mutableListOf<Long>()
@@ -214,10 +223,29 @@ class SoakTest {
                     BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 })
                 }
                 assertTrue("$photo", picture != null)
-                // An ordinary photo, or half a turn, is not that wide.
-                assertTrue("${picture!!.width} by ${picture.height}", picture.width > picture.height * 3)
+                // Lost height would hide a turn that ended early in the proportions, so the width alone counts.
+                val degrees = picture!!.width * 8 / pixelsPerDegree
+                val size = "about ${picture.width * 8} by ${picture.height * 8}"
+                assertTrue("$size: $degrees degrees, or halved for lack of memory", degrees in 160.0..200.0)
             }
         }
+    }
+
+    /**
+     * How wide a degree is in the panorama of the first lens that can turn, held upright. Panoramas have at most 24
+     * megapixels, so the half circle of a large photo is made smaller.
+     */
+    private fun pixelsPerDegree(): Double {
+        val engine = Camera2Engine(ApplicationProvider.getApplicationContext(), QuirkRegistry.Default)
+        val lens = try {
+            runBlocking { withTimeout(10_000) { engine.lenses.first { it.isNotEmpty() } } }.first { it.canTurn }
+        } finally {
+            engine.release()
+        }
+        val size = lens.turnSize!!
+        val focal = lens.focalPixels(size).toDouble()
+        val upwards = maxOf(size.width, size.height) / focal
+        return Math.toRadians(minOf(focal, sqrt(24_000_000 / (PI * upwards))))
     }
 
     /** Returns a second after the phone has come to rest, so that there is time for a press before the next turn. */
