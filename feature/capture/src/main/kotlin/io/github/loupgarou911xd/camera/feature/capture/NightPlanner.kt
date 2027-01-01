@@ -21,7 +21,7 @@ internal object NightPlanner {
 
     /** Longer, and a hand would blur single shots. */
     private const val HELD_NS = SECOND / 15
-    private const val HELD_TOTAL_NS = 3 * SECOND
+    private const val HELD_TOTAL_NS = 6 * SECOND
     private const val STILL_NS = SECOND
     private const val STILL_TOTAL_NS = 10 * SECOND
 
@@ -29,6 +29,8 @@ internal object NightPlanner {
 
     /** So many stops below the limit, everything that helps is used. */
     private const val DEEP = 3.0
+
+    /** Lying still. In the hand, short shots miss much light, and all of it is made up for up to [HELD_GAIN]. */
     private const val MOST_GAIN = 4f
 
     /** Chosen by eye from real shots of a very dark room. Long shots have less noise that could show. */
@@ -57,7 +59,7 @@ internal object NightPlanner {
         val shots = minOf(wanted.toLong(), total / shutter).toInt().coerceIn(SHOTS)
         // Deep darkness may look a little brighter than the camera would show it.
         val given = iso.toDouble() * shutter / SECOND
-        val gain = (needed / given * 2.0.pow(depth)).toFloat().coerceIn(1f, MOST_GAIN)
+        val gain = (needed / given * 2.0.pow(depth)).toFloat().coerceIn(1f, if (isStill) MOST_GAIN else HELD_GAIN)
         val mostGain = gain * ((if (isStill) STILL_GAIN else HELD_GAIN) / gain).pow(depth.toFloat())
         return NightPlan(ManualExposure(iso, shutter), shots, gain, mostGain)
     }

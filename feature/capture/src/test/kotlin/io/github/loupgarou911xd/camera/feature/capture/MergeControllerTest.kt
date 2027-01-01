@@ -215,10 +215,21 @@ class MergeControllerTest {
     }
 
     @Test
-    fun `it ends after three seconds of shots even if they come slowly`() = runTest {
+    fun `slow shots in the hand are still all used`() = runTest {
         nightPhoto()
-        shots(7, everyMs = 700)
-        assertEquals(5, saver.jobs.single().source.mergedShots)
+        assertEquals(12, NightPlanner.plan(dark, isStill = false, lens)!!.shots)
+        shots(12, everyMs = 500)
+        assertEquals(12, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `it ends after six seconds of shots even if they come slowly`() = runTest {
+        nightPhoto()
+        shots(6, everyMs = 1_000)
+        assertEquals(0, saver.jobs.size)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(6, saver.jobs.single().source.mergedShots)
     }
 
     @Test

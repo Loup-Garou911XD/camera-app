@@ -247,7 +247,7 @@ class MergeController internal constructor(
 
     private companion object {
         const val STEADY_MS = 1_000L
-        val HELD_LIMIT = 3.seconds
+        val HELD_LIMIT = 6.seconds
         val STILL_LIMIT = 10.seconds
         val HDR_LIMIT = 2.seconds
         val PREPARING = 2.seconds

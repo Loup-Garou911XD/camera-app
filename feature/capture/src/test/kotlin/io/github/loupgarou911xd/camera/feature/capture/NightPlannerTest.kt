@@ -39,9 +39,20 @@ class NightPlannerTest {
             assertTrue(where, plan.shots in 6..15)
             assertTrue(where, plan.exposure.iso in candidate.isoMin..candidate.isoMax)
             assertTrue(where, plan.exposure.shutterNs <= minOf(candidate.shutterMaxNs, if (isStill) second else second / 15))
-            assertTrue(where, plan.exposure.shutterNs * plan.shots <= (if (isStill) 10 else 3) * second)
-            assertTrue(where, plan.gain in 1f..4f)
+            assertTrue(where, plan.exposure.shutterNs * plan.shots <= (if (isStill) 10 else 6) * second)
+            assertTrue(where, plan.gain in 1f..(if (isStill) 4f else 12f))
         }
+    }
+
+    @Test
+    fun `light missing in the hand is made up for`() {
+        val camera = lens.copy(isoMax = 1_600)
+        for (shutter in listOf(second / 15, second / 8, second / 4, second / 3)) {
+            val plan = NightPlanner.plan(readings(1_600, shutter), isStill = false, camera)!!
+            val given = plan.exposure.iso.toDouble() * plan.exposure.shutterNs * plan.gain
+            assertTrue("$shutter: $plan", given >= 1_600.0 * shutter * 0.999)
+        }
+        assertEquals(9f, NightPlanner.plan(readings(1_600, second * 3 / 10), isStill = false, camera)!!.gain, 0.1f)
     }
 
     @Test
