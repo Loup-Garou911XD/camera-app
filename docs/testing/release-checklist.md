@@ -34,6 +34,10 @@ Delete the photos and videos you took when you are done.
 - [ ] With Auto, the moon lights up about a second after it gets dark, once, and goes out in light.
 - [ ] A night photo from the hand and one lying still are clearly better than ordinary photos of the same dark scene.
 - [ ] Someone walking through leaves no second outline.
+- [ ] In the hand, a night photo is at least as bright as an ordinary one of the same scene. Try it ever darker, and write down from where on it is brighter and whether its noise is acceptable.
+- [ ] The button shows about the time that the shots take, in the hand and on a table. The second photo shows it better than the first.
+- [ ] On a table, press the shutter with a finger, then with the self-timer. If the button showed the longer time but the photo took the shorter one, the press shook the phone: write it down.
+- [ ] Write down how many shots the phone merges in 6 seconds in the hand, in a very dark room. A Standard photo's exposure time is the sum of its shots, and 15 shots of 1/15 s make one second.
 - [ ] The photo is saved within 4 seconds after the last shot, and the next one can be taken meanwhile.
 - [ ] With the self-timer, switching the light off during the countdown still gives a photo.
 - [ ] A lamp in a dark room keeps its shape and colour.
@@ -46,7 +50,8 @@ Delete the photos and videos you took when you are done.
 
 - [ ] With Auto, the letters HDR light up about a second after the window comes into view, and go out in even light.
 - [ ] Moving the phone around for a minute in daily scenes does not switch it back and forth, and the camera's restart hardly shows.
-- [ ] The photo shows the room as bright as an ordinary photo and what is outside the window. It looks natural.
+- [ ] Auto also lights up HDR for a bright sky or a sunlit wall without dark parts, and not for an ordinary street. Write down places where it is wrong, since the preview of each phone shows contrast differently. Under a dull white sky it may light up and gain little.
+- [ ] The photo shows the room nearly as bright as an ordinary photo and what is outside the window. It looks natural, neither flat nor grey.
 - [ ] There are no light or dark rims along the window frame, and no steps on smooth dark walls.
 - [ ] Someone walking past the window leaves one outline.
 - [ ] A scene with little contrast and HDR chosen by hand looks like an ordinary photo.
@@ -63,7 +68,7 @@ Delete the photos and videos you took when you are done.
 - [ ] Write down how long joining one photo takes in real places, for example a street with trees and a room: the second photo of the first turn, and the later ones. It is the time from the light vibration until the strip grows. On the emulator, with nothing else running on the computer, it is 1.4 to 2.9 seconds for the second, of which the first turn after an installation takes 2.4 to 2.9, and 0.8 to 3.4 for the later ones. A busy computer makes it longer. If "Slower" shows with nearly every photo at an ordinary speed, joining is too slow for that phone.
 - [ ] Indoors, with furniture one metre away, the joins are acceptable.
 - [ ] In dim light "Slower" appears before the photos blur.
-- [ ] Under lamps on mains power, also cheap LED ones, no dark bands differ from one part of the panorama to the next. Where the ISO can make up for it, the photos are taken at 1/200 s, which is no multiple of the flicker of such lamps (100 or 120 times a second). If there are bands, write down the lamp, the phone and the country.
+- [ ] Under lamps on mains power, also cheap LED ones, no dark bands differ from one part of the panorama to the next. Where the camera reports such lamps, which pulse 100 or 120 times a second, and the ISO can make up for it, the photos are taken at 1/100 or 1/120 s instead of 1/200 s, and "Slower" appears at about half the speed. The same goes for night and HDR photos, whose shots are open for whole pulses where that is possible. If there are bands, write down the lamp, the phone, the country and whether the ordinary photo has them too. Not every phone reports lamps, and without a report nothing changes.
 - [ ] Standing still with the phone in the hand ends the turn after about 10 seconds, although the hand sways.
 - [ ] The photo is saved within 5 seconds after the last shot, also after ten panoramas in a row, and the app is not closed for lack of memory.
 - [ ] Photo, Pro and Video expose and focus by themselves afterwards, and zoom and flash are as before.

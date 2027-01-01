@@ -104,6 +104,25 @@ class AreaBrightnessTest {
         }
     }
 
+    /** In stops, for even areas that an ordinary photo shows with this much light. Negative is darker. */
+    private fun againstOrdinary(tones: List<Double>): List<Double> {
+        val toned = Room(tones = tones)
+        val ordinary = levels(toned.shot(0, 1.0))
+        val picture = hdr(toned, 3, 8, noise = 1.0)
+        return tones.indices.map { number ->
+            fun sum(level: (Int, Int) -> Int) =
+                toned.toneRows.sumOf { y -> toned.tone(number).sumOf { x -> curve.toLinear(level(x, y).toFloat()).toDouble() } }
+            log2(sum { x, y -> picture[y * toned.width + x].green } / sum(ordinary))
+        }
+    }
+
+    @Test
+    fun `middle tones are at most about half a stop darker than in an ordinary photo`() {
+        val stops = againstOrdinary(listOf(0.1, 0.2, 0.3))
+        // Brighter ones would take a curve that blows out more of real places.
+        assertTrue("$stops", stops.zip(listOf(0.20, 0.36, 0.52)).all { (off, limit) -> abs(off) <= limit })
+    }
+
     @Test
     fun `no rims along edges`() {
         val plain = Room(hasClouds = false)

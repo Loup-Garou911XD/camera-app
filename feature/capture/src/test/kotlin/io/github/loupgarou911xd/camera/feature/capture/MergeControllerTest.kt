@@ -10,6 +10,7 @@ import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
@@ -20,14 +21,24 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.nio.ByteBuffer
+import kotlin.coroutines.CoroutineContext
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.MainCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -61,6 +72,7 @@ class MergeControllerTest {
         var fails = false
         var adding: CompletableDeferred<Unit>? = null
         val looks = mutableListOf<Look>()
+        override val shotTime = MutableStateFlow<Duration?>(null)
 
         override fun begin() = object : ShotStack {
             init {
@@ -85,6 +97,27 @@ class MergeControllerTest {
             override fun discard() {
                 discarded++
             }
+        }
+    }
+
+    /** Like the main thread of a phone: nothing waits for its turn, also not what follows a delay. */
+    @OptIn(InternalCoroutinesApi::class)
+    private class ImmediateMain(test: TestDispatcher) : MainCoroutineDispatcher(), Delay {
+        private val clock = test as Delay
+
+        override val immediate get() = this
+
+        override fun isDispatchNeeded(context: CoroutineContext) = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext) =
+            clock.invokeOnTimeout(timeMillis, block, context)
+
+        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+            val resume = Runnable { with(continuation) { resumeUndispatched(Unit) } }
+            val scheduled = clock.invokeOnTimeout(timeMillis, resume, continuation.context)
+            continuation.invokeOnCancellation { scheduled.dispose() }
         }
     }
 
@@ -215,10 +248,21 @@ class MergeControllerTest {
     }
 
     @Test
-    fun `it ends after three seconds of shots even if they come slowly`() = runTest {
+    fun `slow shots in the hand are still all used`() = runTest {
         nightPhoto()
-        shots(7, everyMs = 700)
-        assertEquals(5, saver.jobs.single().source.mergedShots)
+        assertEquals(12, NightPlanner.plan(dark, isStill = false, lens)!!.shots)
+        shots(12, everyMs = 500)
+        assertEquals(12, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `it ends after six seconds of shots even if they come slowly`() = runTest {
+        nightPhoto()
+        shots(6, everyMs = 1_000)
+        assertEquals(0, saver.jobs.size)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(6, saver.jobs.single().source.mergedShots)
     }
 
     @Test
@@ -230,12 +274,63 @@ class MergeControllerTest {
         assertEquals(planned, saver.jobs.single().source.mergedShots)
     }
 
+    private fun TestScope.lieStill(viewModel: CaptureViewModel) = repeat(40) {
+        viewModel.merge.onGyroscope(0.005f, 0f, 0f, testScheduler.currentTime * 1_000_000 - 800_000_000L + it * 20_000_000L)
+    }
+
     @Test
-    fun `it does not wait forever for the first shot`() = runTest {
-        nightPhoto()
-        advanceTimeBy(10_000)
+    fun `without a first shot an ordinary photo follows after four seconds and one exposure, whatever the kind`() = runTest {
+        for ((choice, isStill, waitMs) in listOf(
+            Triple(MergeChoice.NIGHT, false, 4_067L), Triple(MergeChoice.NIGHT, true, 5_000L), Triple(MergeChoice.HDR, false, 4_062L),
+        )) {
+            val before = engine.captures
+            settings.settings.value = AppSettings(merge = choice)
+            val viewModel = started()
+            see(dark)
+            if (isStill) lieStill(viewModel)
+            viewModel.onShutter()
+            runCurrent()
+            advanceTimeBy(waitMs - 50)
+            runCurrent()
+            assertEquals("$choice, still $isStill: too early", before, engine.captures)
+            advanceTimeBy(100)
+            runCurrent()
+            assertEquals("$choice, still $isStill: an ordinary photo is tried", before + 1, engine.captures)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `lying still a first shot after four and a half seconds is used`() = runTest {
+        settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
+        val viewModel = started()
+        see(dark)
+        lieStill(viewModel)
+        viewModel.onShutter()
         runCurrent()
-        assertEquals("An ordinary photo is tried", 1, engine.captures)
+        assertEquals(1_000_000_000L, engine.seriesRequest!!.manual!!.exposure!!.shutterNs)
+        shots(1, everyMs = 4_500)
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals(1, saver.jobs.single().source.mergedShots)
+        assertEquals(0, engine.captures)
+    }
+
+    @Test
+    fun `only the lamps count that are seen once focus and exposure have come to rest`() = runTest {
+        for (choice in listOf(MergeChoice.NIGHT, MergeChoice.HDR)) for (settled in listOf(null, Lamps.HZ_50)) {
+            val preview = if (settled == null) Lamps.HZ_50 else null
+            val light = CameraReadings(iso = 800, shutterNs = 66_666_666, focusDioptres = 1.5f)
+            engine.settled = light.copy(lamps = settled)
+            val viewModel = nightPhoto(choice, light.copy(lamps = preview))
+            val shutter = engine.seriesRequest!!.manual!!.exposure!!.shutterNs
+            assertEquals("$choice, $preview and then $settled", if (settled == null) 66_666_666 else 60_000_000, shutter)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
     }
 
     @Test
@@ -401,10 +496,181 @@ class MergeControllerTest {
         settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
         val viewModel = started()
         see(dark)
-        repeat(40) { viewModel.merge.onGyroscope(0.005f, 0f, 0f, testScheduler.currentTime * 1_000_000 - 800_000_000L + it * 20_000_000L) }
+        lieStill(viewModel)
         viewModel.onShutter()
         runCurrent()
         assertEquals(NightPlanner.plan(dark, isStill = true, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+    }
+
+    @Test
+    fun `a phone taken up between the press and the plan gets the plan for the hand`() = runTest {
+        settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
+        val viewModel = started()
+        see(dark)
+        lieStill(viewModel)
+        val rest = CompletableDeferred<Unit>().also { engine.settling = it }
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.merge.onGyroscope(0.3f, 0f, 0f, testScheduler.currentTime * 1_000_000)
+        rest.complete(Unit)
+        runCurrent()
+        assertEquals(NightPlanner.plan(dark, isStill = false, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+        shots(5, everyMs = 1_000)
+        assertEquals(0, saver.jobs.size)
+        // Lying still, it would go on for ten seconds.
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+    }
+
+    /** Just dark enough: 6 shots, of 0.53 s lying still and of 1/15 s in the hand. */
+    private val dim = CameraReadings(iso = 1_600, shutterNs = 33_000_000, focusDioptres = 1.5f)
+
+    private val CaptureViewModel.seconds get() = state.value.merge.seconds
+
+    private fun TestScope.ready(choice: MergeChoice, readings: CameraReadings): CaptureViewModel {
+        settings.settings.value = AppSettings(merge = choice)
+        return started().also { see(readings) }
+    }
+
+    @Test
+    fun `the expected time follows from the plan`() = runTest {
+        assertEquals("12 shots of 1/15 s", 1, ready(MergeChoice.NIGHT, dark).seconds)
+        assertNull("0.4 s", ready(MergeChoice.NIGHT, dim).seconds)
+        assertNull(ready(MergeChoice.HDR, dark).seconds)
+        assertNull(ready(MergeChoice.OFF, dark).seconds)
+        assertNull("Not known", ready(MergeChoice.NIGHT, CameraReadings(null, null, null)).seconds)
+    }
+
+    @Test
+    fun `the expected time changes when the phone is put down and taken up`() = runTest {
+        val viewModel = ready(MergeChoice.NIGHT, dim)
+        val states = mutableListOf<MergeState>()
+        backgroundScope.launch { viewModel.merge.state.collect { states += it } }
+        runCurrent()
+        val config = engine.config
+        lieStill(viewModel)
+        runCurrent()
+        assertEquals(3, viewModel.seconds)
+        viewModel.merge.onGyroscope(0.3f, 0f, 0f, testScheduler.currentTime * 1_000_000)
+        runCurrent()
+        assertNull(viewModel.seconds)
+        advanceTimeBy(1_000)
+        lieStill(viewModel)
+        runCurrent()
+        assertEquals(3, viewModel.seconds)
+        // The gyroscope falls silent.
+        advanceTimeBy(500)
+        runCurrent()
+        assertNull(viewModel.seconds)
+        assertEquals("Only what is seen counts", listOf(null, 3, null, 3, null), states.map { it.seconds })
+        assertSame("The camera was restarted", config, engine.config)
+    }
+
+    @Test
+    fun `slow merging makes the next photo take longer, on every screen`() = runTest {
+        val viewModel = nightPhoto()
+        shots(12, everyMs = 300)
+        assertEquals(300.milliseconds, merge.shotTime.value)
+        assertEquals("12 shots of 0.3 s", 4, viewModel.seconds)
+        assertEquals(4, started().seconds)
+        merge.shotTime.value = 3.seconds
+        runCurrent()
+        assertEquals("No longer than the limit in the hand", 6, viewModel.seconds)
+        lieStill(viewModel)
+        runCurrent()
+        assertEquals("No longer than the limit lying still", 10, viewModel.seconds)
+    }
+
+    @Test
+    fun `a photo that ends at its limit counts`() = runTest {
+        nightPhoto()
+        shots(6, everyMs = 1_000)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+        assertEquals(1.seconds, merge.shotTime.value)
+    }
+
+    @Test
+    fun `a photo that ends at its limit counts with an immediate main thread`() {
+        // As on a phone, where whoever waits for the end goes on before the one who ended it.
+        val clock = StandardTestDispatcher()
+        Dispatchers.setMain(ImmediateMain(clock))
+        runTest(clock.scheduler) {
+            nightPhoto()
+            shots(6, everyMs = 1_000)
+            advanceTimeBy(1_100)
+            runCurrent()
+            assertEquals(1, saver.jobs.size)
+            assertEquals(1.seconds, merge.shotTime.value)
+        }
+    }
+
+    @Test
+    fun `a photo that is stopped early or is an HDR photo tells nothing about the time`() = runTest {
+        merge.shotTime.value = 200.milliseconds
+        for (count in 1..3) {
+            val viewModel = nightPhoto()
+            shots(count, everyMs = 900)
+            viewModel.onShutter()
+            runCurrent()
+            assertEquals("$count shots", 200.milliseconds, merge.shotTime.value)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
+        hdrPhoto(whitePercent = 8)
+        shots(6, everyMs = 300)
+        assertEquals(200.milliseconds, merge.shotTime.value)
+    }
+
+    @Test
+    fun `a single shot tells nothing about the time`() = runTest {
+        nightPhoto()
+        shots(1)
+        advanceTimeBy(6_100)
+        runCurrent()
+        assertEquals(1, saver.jobs.single().source.mergedShots)
+        assertNull(merge.shotTime.value)
+    }
+
+    @Test
+    fun `long exposures do not count as slow merging`() = runTest {
+        for ((before, after) in listOf(null to null, 200.milliseconds to 200.milliseconds, 2.seconds to 550.milliseconds)) {
+            merge.shotTime.value = before
+            val viewModel = ready(MergeChoice.NIGHT, dim)
+            lieStill(viewModel)
+            viewModel.onShutter()
+            runCurrent()
+            // Exposed for 0.53 s each.
+            shots(6, everyMs = 550)
+            assertEquals("$before", after, merge.shotTime.value)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `while the shots are taken the time is the one of their plan`() = runTest {
+        val viewModel = ready(MergeChoice.NIGHT, dim)
+        lieStill(viewModel)
+        runCurrent()
+        assertEquals(3, viewModel.seconds)
+        // It gets darker just before the press.
+        engine.settled = dark
+        viewModel.onShutter()
+        runCurrent()
+        assertEquals("12 shots of 1 s, but no longer than the limit", 10, viewModel.seconds)
+        // The camera now reports what was set by hand, and the phone is touched.
+        engine.readings.value = dim
+        viewModel.merge.onGyroscope(0.3f, 0f, 0f, testScheduler.currentTime * 1_000_000)
+        shots(2, everyMs = 300)
+        assertEquals(10, viewModel.seconds)
+        viewModel.onShutter()
+        runCurrent()
+        assertNull(viewModel.seconds)
     }
 
     private val usual = CameraReadings(iso = 800, shutterNs = 20_000_000, focusDioptres = 1.5f)

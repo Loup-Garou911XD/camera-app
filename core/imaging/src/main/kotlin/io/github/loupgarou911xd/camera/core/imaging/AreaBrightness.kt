@@ -148,7 +148,11 @@ class AreaBrightness private constructor(
             return level + 0.5f
         }
 
-        /** How bright dark areas may become, so that room is left for the bright ones. */
+        /**
+         * How bright dark areas may become, so that room is left for the bright ones. 0.55 was tried: in real
+         * places it gained only 0.04 to 0.10 stops in middle tones, about doubled what was blown out and made
+         * sunlit walls paler.
+         */
         private const val CEILING = 0.35f
 
         suspend fun of(merged: MergedPicture, curve: ToneCurve, stops: Int) =

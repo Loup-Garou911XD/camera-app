@@ -20,6 +20,8 @@ class Room(
     private val glass: Double = 4.5,
     /** Whether the camera uses the sRGB curve, as most do, or a plain power. */
     private val isSrgb: Boolean = true,
+    /** The light of even areas side by side below the window and the wall, instead of furniture. */
+    private val tones: List<Double> = emptyList(),
 ) {
     val window = 400..559
     val windowRows = 90..329
@@ -27,6 +29,11 @@ class Room(
     /** A smooth wall that gets evenly brighter to the right, from level 12 to 40 in an ordinary photo. */
     val wall = 40..359
     val wallRows = 60..219
+
+    val toneRows = 340..469
+
+    /** The middle of an area of [tones], far from its neighbours. */
+    fun tone(number: Int) = (width / tones.size).let { it * number + it / 4..it * number + it * 3 / 4 }
 
     fun isWindow(x: Int, y: Int) = hasWindow && x in window && y in windowRows
 
@@ -40,6 +47,7 @@ class Room(
             return 4.5 + 1.8 * sin(x / 19) * sin(y / 23) + 0.7 * sin(x / 5 + y / 7)
         }
         if (y < 240) return shown(12 + 28 * ((x - wall.first) / (wall.last + 1 - wall.first)).coerceIn(0.0, 1.0))
+        if (tones.isNotEmpty() && y >= toneRows.first) return tones[(x * tones.size / width).toInt().coerceIn(tones.indices)]
         // Furniture with texture, up to a middle grey.
         return shown(45 + 25 * sin(x / 31) * sin(y / 17) + 10 * sin(x / 3) * sin(y / 4))
     }

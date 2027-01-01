@@ -12,11 +12,16 @@ import io.github.loupgarou911xd.camera.core.imaging.YuvPicture
 import io.github.loupgarou911xd.camera.core.imaging.sharpness
 import io.github.loupgarou911xd.camera.core.imaging.suitableGain
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
+import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
 /** Makes one picture of several shots. Tests replace it, because shots need a real camera. */
 interface ShotMerge {
+    /** How long each shot of the last night photo took if merging was slower than the shutter, for all screens. */
+    val shotTime: MutableStateFlow<Duration?>
+
     fun begin(): ShotStack
 }
 
@@ -44,6 +49,8 @@ interface ShotStack {
 
 /** Lays the shots over the sharpest of the first three. */
 class MergedShots : ShotMerge {
+    override val shotTime = MutableStateFlow<Duration?>(null)
+
     override fun begin(): ShotStack = Stack()
 
     private class Shot(val frame: CapturedFrame, val picture: YuvPicture, val pyramid: Pyramid)
