@@ -21,18 +21,24 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.nio.ByteBuffer
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.MainCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -93,6 +99,27 @@ class MergeControllerTest {
             override fun discard() {
                 discarded++
             }
+        }
+    }
+
+    /** Like the main thread of a phone: nothing waits for its turn, also not what follows a delay. */
+    @OptIn(InternalCoroutinesApi::class)
+    private class ImmediateMain(test: TestDispatcher) : MainCoroutineDispatcher(), Delay {
+        private val clock = test as Delay
+
+        override val immediate get() = this
+
+        override fun isDispatchNeeded(context: CoroutineContext) = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext) =
+            clock.invokeOnTimeout(timeMillis, block, context)
+
+        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+            val resume = Runnable { with(continuation) { resumeUndispatched(Unit) } }
+            val scheduled = clock.invokeOnTimeout(timeMillis, resume, continuation.context)
+            continuation.invokeOnCancellation { scheduled.dispose() }
         }
     }
 
@@ -562,6 +589,21 @@ class MergeControllerTest {
         runCurrent()
         assertEquals(1, saver.jobs.size)
         assertEquals(1.seconds, merge.shotTime.value)
+    }
+
+    @Test
+    fun `a photo that ends at its limit counts with an immediate main thread`() {
+        // As on a phone, where whoever waits for the end goes on before the one who ended it.
+        val clock = StandardTestDispatcher()
+        Dispatchers.setMain(ImmediateMain(clock))
+        runTest(clock.scheduler) {
+            nightPhoto()
+            shots(6, everyMs = 1_000)
+            advanceTimeBy(1_100)
+            runCurrent()
+            assertEquals(1, saver.jobs.size)
+            assertEquals(1.seconds, merge.shotTime.value)
+        }
     }
 
     @Test
