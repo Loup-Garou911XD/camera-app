@@ -3,6 +3,8 @@ package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.FocusPoint
 import io.github.loupgarou911xd.camera.core.camera.focusToSensor
+import kotlin.math.cos
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -46,6 +48,18 @@ class ScreenGeometryTest {
         assertEquals(0f, horizonTilt(-9.8f, 0f, displayDegrees = 270)!!, 0.01f)
         assertEquals(45f, horizonTilt(5f, 5f, displayDegrees = 0)!!, 0.01f)
         assertEquals(-45f, horizonTilt(-5f, 5f, displayDegrees = 0)!!, 0.01f)
+    }
+
+    @Test
+    fun `a level phone is level in every hold, whether or not the screen follows`() {
+        for (held in listOf(0, 90, 180, 270)) for (display in listOf(0, 90, 180, 270)) for (lean in listOf(0f, 10f, -10f)) {
+            val angle = Math.toRadians((held + lean).toDouble())
+            val x = (-9.8 * sin(angle)).toFloat()
+            val y = (9.8 * cos(angle)).toFloat()
+            // A phone that leans clockwise sees the horizon turned the other way.
+            assertEquals("$held at $display", -lean, horizonTilt(x, y, heldDisplayDegrees(display, held))!!, 0.05f)
+        }
+        assertEquals("Not known yet", 90, heldDisplayDegrees(90, null))
     }
 
     @Test

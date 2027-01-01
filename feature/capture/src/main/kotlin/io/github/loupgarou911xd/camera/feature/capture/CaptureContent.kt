@@ -49,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -181,29 +182,35 @@ internal fun CaptureContent(
             val showsPanels = state.mode == CaptureMode.PRO || state.mode == CaptureMode.PANORAMA
             val panels = @Composable { modifier: Modifier ->
                 if (state.mode == CaptureMode.PANORAMA) {
-                    PanoramaGuide(state.panorama, displayDegrees, phoneDegrees, modifier)
+                    // It could cover the countdown.
+                    PanoramaGuide(state.panorama, displayDegrees, phoneDegrees, modifier, isHidden = state.countdown != null)
                 } else {
                     Panels(state, actions, modifier)
                 }
             }
-            if (showsPanels && wide) {
+            // Below or, turned around, above the top row, which keeps its place on the phone.
+            val besideTopRow = Modifier
+                .align(if (halfTurn) AbsoluteAlignment.BottomRight else if (wide) AbsoluteAlignment.TopLeft else Alignment.TopCenter)
+                .safeDrawingPadding()
+                .padding(if (halfTurn) PaddingValues(bottom = 64.dp) else PaddingValues(top = 64.dp))
+                .padding(horizontal = 16.dp)
+            // All that the other controls and the system leave, since text must fit on a small screen.
+            val free = if (wide) {
                 val bars = WindowInsets.safeDrawing.asPaddingValues().let {
                     it.calculateLeftPadding(LayoutDirection.Ltr) + it.calculateRightPadding(LayoutDirection.Ltr)
                 }
-                val width = if (state.mode == CaptureMode.PANORAMA) {
-                    // All that the other controls and the system leave, since the text must fit on a small screen.
-                    (maxWidth - bars - 332.dp).coerceIn(200.dp, 480.dp)
-                } else {
-                    (maxWidth - 348.dp).coerceIn(240.dp, 480.dp)
-                }
-                // Beside the controls and above or below the top row, which keeps its place on the phone.
+                (maxWidth - bars - 332.dp).coerceIn(200.dp, 480.dp)
+            } else {
+                480.dp
+            }
+            if (showsPanels && wide) {
+                val isPanorama = state.mode == CaptureMode.PANORAMA
+                // The histogram is in the corner beyond.
+                val taken = if (isPanorama && state.aids.histogram != null && !state.panorama.isRunning) HISTOGRAM_HEIGHT + 16.dp else 0.dp
                 Column(
-                    modifier = Modifier
-                        .align(if (halfTurn) AbsoluteAlignment.BottomRight else AbsoluteAlignment.TopLeft)
-                        .safeDrawingPadding()
-                        .padding(if (halfTurn) PaddingValues(bottom = 64.dp) else PaddingValues(top = 64.dp))
-                        .padding(horizontal = 16.dp)
-                        .width(width),
+                    modifier = besideTopRow
+                        .padding(if (halfTurn) PaddingValues(top = taken) else PaddingValues(bottom = taken))
+                        .width(if (isPanorama) free else (maxWidth - 348.dp).coerceIn(240.dp, 480.dp)),
                     verticalArrangement = turningColumn(Arrangement.spacedBy(8.dp)),
                 ) { panels(Modifier) }
             }
@@ -218,7 +225,6 @@ internal fun CaptureContent(
                 verticalArrangement = turningColumn(Arrangement.spacedBy(12.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Messages(state.message, actions)
                 // With a weight, the panels only get what the other controls leave over.
                 if (showsPanels && !wide) panels(Modifier.weight(1f, fill = false))
                 LensRow(state, actions)
@@ -228,6 +234,8 @@ internal fun CaptureContent(
                 }
                 ShutterRow(state, actions, onOpenLastShot)
             }
+            // Over the panels if need be, but clear of the top row and the shutter, which it must not move either.
+            Messages(state.message, actions, besideTopRow.padding(bottom = if (wide) 0.dp else 112.dp).widthIn(max = free))
         }
     }
 }
@@ -496,10 +504,11 @@ internal fun <T> ChoiceMenu(
     keepsCase: Boolean = false,
 ) {
     var open by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) open = false }
     val locale = LocalConfiguration.current.locales[0]
     Box {
         PictureButton(icon, stringResource(label, name(selected).let { if (keepsCase) it else it.lowercase(locale) }), enabled, isLit) { open = true }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
             for (option in options) {
                 DropdownMenuItem(
                     text = { Text(name(option)) },
@@ -527,6 +536,8 @@ private fun PrivacyButton(level: PrivacyLevel, enabled: Boolean, onSelect: (Priv
         stringResource(if (isPrivate) R.string.privacy_is_private else R.string.privacy_is_standard),
         enabled,
     ) { open = true }
+    // It must not come back by itself afterwards.
+    LaunchedEffect(enabled) { if (!enabled) open = false }
     if (!open || !enabled) return
     AlertDialog(
         onDismissRequest = { open = false },
@@ -571,7 +582,8 @@ private fun LensRow(state: CaptureUiState, actions: CaptureActions) {
     val lens = state.lens ?: return
     var adjusting by rememberSaveable { mutableStateOf(false) }
     val isPanorama = state.mode == CaptureMode.PANORAMA
-    if (adjusting) Sliders(state, lens, actions)
+    // Nothing can be adjusted during a turn, and the hints need the room.
+    if (adjusting && !state.panorama.isRunning) Sliders(state, lens, actions)
     Row(horizontalArrangement = turningRow(Arrangement.spacedBy(8.dp)), verticalAlignment = Alignment.CenterVertically) {
         // Another lens would end the clip.
         for (choice in state.choices.filter { !isPanorama && (!state.isOccupied || it.lens == lens) }) {
@@ -624,7 +636,6 @@ private fun Sliders(state: CaptureUiState, lens: LensCapabilities, actions: Capt
                 value = state.controls.evIndex.toFloat(),
                 onValueChange = { actions.onExposure(it.roundToInt()) },
                 valueRange = lens.evMin.toFloat()..lens.evMax.toFloat(),
-                enabled = !state.panorama.isRunning,
                 modifier = Modifier.semantics { contentDescription = brightness },
             )
         }
@@ -718,7 +729,7 @@ private fun LastShot(uri: String, onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun Messages(message: CaptureMessage?, actions: CaptureActions) {
+private fun Messages(message: CaptureMessage?, actions: CaptureActions, modifier: Modifier = Modifier) {
     if (message == CaptureMessage.CannotRemoveDetails) {
         AlertDialog(
             // "Don't save" deletes the file, so a tap beside the question must not count as an answer.
@@ -745,7 +756,10 @@ private fun Messages(message: CaptureMessage?, actions: CaptureActions) {
         host.showSnackbar(text)
         actions.onMessageShown()
     }
-    SnackbarHost(host)
+    SnackbarHost(host, modifier) { data ->
+        // The largest text may need more room than there is.
+        Snackbar { Text(data.visuals.message, Modifier.verticalScroll(rememberScrollState())) }
+    }
 }
 
 @Composable

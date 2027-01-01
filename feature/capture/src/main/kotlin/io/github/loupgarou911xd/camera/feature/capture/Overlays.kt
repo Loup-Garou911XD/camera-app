@@ -34,9 +34,9 @@ internal fun Grid(modifier: Modifier = Modifier) = Canvas(modifier) {
     }
 }
 
-/** A line that stays on the horizon and changes colour when the phone is straight. [part] of the shorter side is its length. */
+/** Gravity along the phone's edges, or null before it is known. Reading it only while drawing saves the rest the work. */
 @Composable
-internal fun Level(displayDegrees: Int, modifier: Modifier = Modifier, part: Float = 1 / 3f) {
+internal fun rememberGravity(): () -> Offset? {
     val context = LocalContext.current
     var gravity by remember { mutableStateOf<Offset?>(null) }
     DisposableEffect(context) {
@@ -52,8 +52,19 @@ internal fun Level(displayDegrees: Int, modifier: Modifier = Modifier, part: Flo
         sensor?.let { sensors.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI) }
         onDispose { sensors.unregisterListener(listener) }
     }
+    return remember { { gravity } }
+}
+
+/** A line that stays on the horizon and changes colour when the phone is straight. [part] of the shorter side is its length. */
+@Composable
+internal fun Level(
+    displayDegrees: Int,
+    modifier: Modifier = Modifier,
+    part: Float = 1 / 3f,
+    gravity: () -> Offset? = rememberGravity(),
+) {
     Canvas(modifier) {
-        val tilt = gravity?.let { horizonTilt(it.x, it.y, displayDegrees) } ?: return@Canvas
+        val tilt = gravity()?.let { horizonTilt(it.x, it.y, displayDegrees) } ?: return@Canvas
         val color = if (abs(tilt) < 1f) Color.Green else Color.White
         rotate(tilt) {
             val half = size.minDimension * part / 2

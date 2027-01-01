@@ -15,20 +15,26 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -58,13 +64,27 @@ import kotlinx.coroutines.withContext
  * phone is held, clockwise.
  */
 @Composable
-internal fun PanoramaGuide(state: PanoramaState, displayDegrees: Int, phoneDegrees: Int?, modifier: Modifier = Modifier) {
+internal fun PanoramaGuide(
+    state: PanoramaState,
+    displayDegrees: Int,
+    phoneDegrees: Int?,
+    modifier: Modifier = Modifier,
+    /** Keeps its place and its words, but draws nothing. */
+    isHidden: Boolean = false,
+    gravity: () -> Offset? = rememberGravity(),
+) {
     // How far the screen is turned clockwise against the world.
     val askew = if (phoneDegrees == null) 0 else phoneDegrees + displayDegrees
     val advice = state.advice
+    // Only a text that does not fit scrolls, since the preview gets no gestures where something scrolls.
+    var isTooHigh by remember { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(scroll.maxValue) { if (scroll.maxValue == 0) isTooHigh = false }
+    val scrolls = isTooHigh && !state.isRunning
     Column(
         modifier = modifier
             .testTag("guide")
+            .drawWithContent { if (!isHidden) drawContent() }
             .background(Color.Black.copy(alpha = 0.5f), MaterialTheme.shapes.large)
             .padding(horizontal = 8.dp, vertical = 8.dp),
         verticalArrangement = turningColumn(Arrangement.spacedBy(4.dp)),
@@ -75,7 +95,8 @@ internal fun PanoramaGuide(state: PanoramaState, displayDegrees: Int, phoneDegre
             color = Color.White,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
-            modifier = Modifier.testTag("hint").semantics {
+            onTextLayout = { if (it.didOverflowHeight) isTooHigh = true },
+            modifier = Modifier.then(if (scrolls) Modifier.verticalScroll(scroll) else Modifier).testTag("hint").semantics {
                 // What has to be put right cannot wait until the progress is spoken.
                 val isUrgent = advice?.hint != null && advice.hint != Hint.TURN && !state.isEnding
                 liveRegion = if (isUrgent) LiveRegionMode.Assertive else LiveRegionMode.Polite
@@ -89,7 +110,13 @@ internal fun PanoramaGuide(state: PanoramaState, displayDegrees: Int, phoneDegre
                 color = Color.White,
                 modifier = Modifier.testTag("progress").semantics { liveRegion = LiveRegionMode.Polite },
             )
-            Level(displayDegrees, Modifier.testTag("level").size(64.dp, 32.dp).clipToBounds(), part = 1.75f)
+            // Upright in the world, like the strip.
+            Level(
+                heldDisplayDegrees(displayDegrees, phoneDegrees),
+                Modifier.quarterTurned(-askew).testTag("level").size(64.dp, 32.dp).clipToBounds(),
+                part = 1.75f,
+                gravity,
+            )
         }
     }
 }
@@ -175,7 +202,7 @@ private fun wordsFor(state: PanoramaState): Int {
     val advice = state.advice
     return when {
         !state.isRunning -> R.string.panorama_begin
-        state.isEnding -> R.string.panorama_joining
+        state.isEnding && !state.isOrdinary -> R.string.panorama_joining
         advice == null -> R.string.panorama_wait
         else -> when (advice.hint) {
             Hint.TURN -> R.string.panorama_turn

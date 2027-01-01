@@ -543,6 +543,7 @@ class PanoramaControllerTest {
         assertFalse("$name: too early", during.first().isEnding)
         assertTrue("$name: never said", during.last().isEnding)
         assertTrue("$name: with a break", during.dropWhile { !it.isEnding }.all { it.isEnding })
+        assertTrue("$name: only at the end", states.none { it.isOrdinary && !it.isEnding })
         assertFalse("$name: still said", states.last().isRunning || states.last().isEnding)
     }
 
@@ -570,6 +571,7 @@ class PanoramaControllerTest {
             end(alone)
             turn(0f, ms = 1_000)
             alone.assertSaidThatItEnds(name)
+            assertTrue("$name: there are photos", alone.states.none { it.isOrdinary })
             alone.assertClean()
         }
     }
@@ -597,6 +599,13 @@ class PanoramaControllerTest {
         settling.complete(Unit)
         turn(0f, ms = 500)
         early.assertSaidThatItEnds("a press at once")
+
+        // Nothing is joined then, and it does not say so.
+        for (alone in listOf(steep, early)) {
+            assertEquals(1, alone.context.shots.size)
+            assertTrue(alone.states.filter { it.isEnding }.all { it.isOrdinary })
+        }
+        assertTrue("Known once the photo has failed", failed.states.filter { it.isEnding }.all { it.isOrdinary })
     }
 
     private val notStarted = CaptureMessage.Note(R.string.panorama_not_started)
@@ -633,6 +642,30 @@ class PanoramaControllerTest {
         assertEquals(1, alone.context.shots.size)
         assertEquals(listOf(notStarted), alone.context.messages)
         alone.assertClean()
+
+        // Meanwhile there is nothing to stop.
+        val slow = Alone(this, lens, join, showsAll = true)
+        slow.engine.refusesMerging = true
+        slow.engine.open(SessionConfig(lens.id, CaptureMode.PANORAMA, StillFormat.JPEG, null))
+        val taken = CompletableDeferred<Unit>()
+        slow.context.onShoot = { taken.await(); true }
+        slow.job = backgroundScope.launch { slow.panorama.run() }
+        runCurrent()
+        assertTrue(slow.panorama.state.value.let { it.isEnding && it.isOrdinary })
+        taken.complete(Unit)
+        runCurrent()
+        slow.assertClean()
+
+        // The camera fails while focus and exposure come to rest.
+        val lost = Alone(this, lens, join, showsAll = true)
+        val settling = CompletableDeferred<Unit>().also { lost.engine.settling = it }
+        lost.engine.open(SessionConfig(lens.id, CaptureMode.PANORAMA, StillFormat.JPEG, null))
+        lost.job = backgroundScope.launch { lost.panorama.run() }
+        runCurrent()
+        settling.completeExceptionally(EngineException(FailureReason.DEVICE_ERROR))
+        runCurrent()
+        lost.assertSaidThatItEnds("a camera that fails at once")
+        assertTrue(lost.states.any { it.isOrdinary })
 
         // The sensors say nothing.
         val silent = pressed()

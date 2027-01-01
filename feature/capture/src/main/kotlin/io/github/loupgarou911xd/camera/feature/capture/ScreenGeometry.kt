@@ -33,4 +33,8 @@ internal fun horizonTilt(x: Float, y: Float, displayDegrees: Int): Float? {
     return Math.floorMod((angle * 100).toInt() + 18_000, 36_000) / 100f - 180
 }
 
+/** The display's rotation as it would be if it followed the phone, which is held at [phoneDegrees] clockwise. */
+internal fun heldDisplayDegrees(displayDegrees: Int, phoneDegrees: Int?): Int =
+    if (phoneDegrees == null) displayDegrees else (360 - phoneDegrees) % 360
+
 private const val MIN_GRAVITY = 2.5f

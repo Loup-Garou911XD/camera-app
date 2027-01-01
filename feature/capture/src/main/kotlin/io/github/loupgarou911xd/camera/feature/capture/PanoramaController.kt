@@ -57,6 +57,8 @@ data class PanoramaState(
     val advice: Advice? = null,
     /** What has been joined so far. */
     val strip: Strip? = null,
+    /** There will be no panorama. An ordinary photo is taken instead. */
+    val isOrdinary: Boolean = false,
 )
 
 interface PanoramaActions {
@@ -69,14 +71,20 @@ class PanoramaController internal constructor(
     private val context: ShotContext,
     private val join: ShotJoin,
 ) : PanoramaActions {
-    private data class Shown(val isRunning: Boolean = false, val isEnding: Boolean = false, val advice: Advice? = null, val strip: Strip? = null)
+    private data class Shown(
+        val isRunning: Boolean = false,
+        val isEnding: Boolean = false,
+        val advice: Advice? = null,
+        val strip: Strip? = null,
+        val isOrdinary: Boolean = false,
+    )
 
     private val shown = MutableStateFlow(Shown())
     private var turn: Turn? = null
 
     val state: StateFlow<PanoramaState> = combine(context.cameras, shown) { camera, shown ->
         val isOffered = camera.lens?.canTurn == true && !camera.isForOtherApp && context.host.turning != null
-        PanoramaState(isOffered, shown.isRunning, shown.isEnding, shown.advice, shown.strip)
+        PanoramaState(isOffered, shown.isRunning, shown.isEnding, shown.advice, shown.strip, shown.isOrdinary)
     }.stateIn(context.scope, SharingStarted.Eagerly, PanoramaState())
 
     /** Unlike [state], this is never behind. */
@@ -96,6 +104,7 @@ class PanoramaController internal constructor(
             val turn = newTurn()
             this.turn = turn
             if (turn != null && turn.take()) return
+            shown.value = Shown(isRunning = true, isEnding = true, isOrdinary = true)
             // It says itself if it fails.
             if (context.shoot()) (if (turn != null) turn.whyNone else R.string.panorama_not_started)?.let(::tell)
         } finally {
@@ -178,6 +187,9 @@ class PanoramaController internal constructor(
         private var guide: TurnGuide? = null
         private var taking: Job? = null
 
+        /** How many were asked for and have not been lost. */
+        private var photos = 0
+
         /** Kept until there is a panorama of at least two, because until then it is the photo to save. */
         private var first: Shot? = null
         private var description: Deferred<PhotoJob>? = null
@@ -194,7 +206,7 @@ class PanoramaController internal constructor(
         fun end(@StringRes note: Int? = null) {
             if (!ending.complete(Unit)) return
             this.note = note
-            shown.update { it.copy(isEnding = true) }
+            shown.update { it.copy(isEnding = true, isOrdinary = photos == 0) }
         }
 
         /** Returns false if there was not even one photo. */
@@ -298,6 +310,7 @@ class PanoramaController internal constructor(
             room.acquire()
             // It may have ended while there was no room.
             if (ending.isCompleted) return room.release()
+            photos++
             val askedAt = motion.newest.value
             if (description == null) tilt = context.tiltForPhoto()
             var frame: CapturedFrame? = null
@@ -309,6 +322,7 @@ class PanoramaController internal constructor(
             }
             val photo = frame
             if (photo == null) {
+                photos--
                 room.release()
                 return end(R.string.panorama_interrupted)
             }
@@ -316,6 +330,7 @@ class PanoramaController internal constructor(
             val attitude = started?.let { motion.at(it + (photo.exposureNs ?: shutterNs) / 2) } ?: askedAt?.attitude
             // If it does not count, the guide ends the turn.
             if (attitude == null || !guide.took(attitude)) {
+                photos--
                 photo.close()
                 return room.release()
             }

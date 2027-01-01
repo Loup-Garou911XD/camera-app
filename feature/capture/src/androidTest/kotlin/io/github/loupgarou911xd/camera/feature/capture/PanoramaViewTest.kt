@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -495,6 +496,104 @@ class PanoramaViewTest {
         assertEquals(1, felt.size)
         turning(covered = 65f)
         assertEquals(2, felt.size)
+    }
+
+    private fun isGuideDrawn(): Boolean {
+        val pixels = compose.onNodeWithTag("guide").captureToImage().toPixelMap()
+        return (0 until pixels.height).any { y -> (0 until pixels.width).any { x -> pixels[x, y] != Color.Black } }
+    }
+
+    @Test
+    fun theCountdownIsNotCovered() {
+        for (scale in listOf(1f, 2f)) {
+            fontScale = scale
+            screens {
+                assertTrue(isGuideDrawn())
+                val id = compose.onNodeWithTag("hint").fetchSemanticsNode().id
+                state = state.copy(countdown = 3)
+                compose.waitForIdle()
+                compose.onNodeWithText("3").assertIsDisplayed()
+                val guide = boundsOfTag("guide")
+                // The big number itself may be in the picture of the guide's place.
+                assertTrue("Text over the countdown", !boundsOf("3").overlaps(guide) || !isGuideDrawnBeside(boundsOf("3"), guide))
+                state = state.copy(countdown = null)
+                compose.waitForIdle()
+                assertEquals("Only a change of the same text is spoken", id, compose.onNodeWithTag("hint").fetchSemanticsNode().id)
+                assertTrue(isGuideDrawn())
+            }
+        }
+    }
+
+    /** Whether anything but the countdown is drawn where the guide is. */
+    private fun isGuideDrawnBeside(number: Rect, guide: Rect): Boolean {
+        val pixels = compose.onNodeWithTag("guide").captureToImage().toPixelMap()
+        return (0 until pixels.height).any { y ->
+            (0 until pixels.width).any { x ->
+                val at = Offset(guide.left + x, guide.top + y)
+                !number.inflate(2f).contains(at) && pixels[x, y] != Color.Black
+            }
+        }
+    }
+
+    @Test
+    fun anOrdinaryPhotoIsNotCalledJoining() {
+        state = state.copy(panorama = PanoramaState(isOffered = true, isRunning = true, isEnding = true, isOrdinary = true))
+        compose.onNodeWithText("Hold still").assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpenSliderLeavesRoomForTheHints() {
+        fontScale = 2f
+        compose.onNodeWithContentDescription("Adjust brightness").performClick()
+        screens {
+            idle()
+            compose.onNodeWithText("Brightness", substring = true).assertExists()
+            // What does not fit can be scrolled to.
+            val hint = compose.onNodeWithTag("hint").fetchSemanticsNode()
+            val hasRoom = hint.boundsInRoot.height >= textHeight() - 1
+            assertTrue("$displayDegrees: $hint", hasRoom || SemanticsProperties.VerticalScrollAxisRange in hint.config)
+            for (words in listOf(Hint.TURN, Hint.LEVEL)) {
+                turning(hint = words)
+                compose.onNodeWithText("Brightness", substring = true).assertDoesNotExist()
+                assertTrue("$displayDegrees $words", compose.onNodeWithTag("hint").fetchSemanticsNode().boundsInRoot.height >= textHeight() - 1)
+                boundsOf("90° of 180°".takeIf { state.panorama.advice!!.covered >= 90 } ?: "60° of 180°")
+            }
+            idle()
+        }
+    }
+
+    private fun textHeight(): Float {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithTag("hint").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single().multiParagraph.height
+    }
+
+    @Test
+    fun theHistogramIsNeverCovered() {
+        state = state.copy(aids = AidState(histogram = IntArray(64) { it + 1 }))
+        for (scale in listOf(1f, 2f)) {
+            fontScale = scale
+            screens {
+                idle()
+                val guide = boundsOfTag("guide")
+                val histogram = compose.onNodeWithContentDescription("Histogram", substring = true, ignoreCase = true)
+                assertTrue("$displayDegrees at $scale", !guide.deflate(1f).overlaps(histogram.assertIsDisplayed().fetchSemanticsNode().boundsInRoot))
+                turning()
+                histogram.assertDoesNotExist()
+            }
+        }
+    }
+
+    @Test
+    fun whatIsOpenWhenATurnBeginsStaysClosedAfterwards() {
+        for ((button, content) in listOf("Privacy: private" to "Close", "Timer: off" to "3 seconds", "Live aids: off" to "Zebra")) {
+            compose.onNodeWithContentDescription(button).performClick()
+            compose.onNodeWithText(content, substring = true).assertExists()
+            turning()
+            compose.onNodeWithText(content, substring = true).assertDoesNotExist()
+            idle()
+            compose.onNodeWithText(content, substring = true).assertDoesNotExist()
+        }
     }
 
     @Test
