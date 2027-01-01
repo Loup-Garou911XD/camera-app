@@ -161,9 +161,11 @@ scripts/emulator-scene.py sweep 70 -70 20; wait
 ```
 
 `SoakTest#tenPanoramasInARowAreAllReadable` in `:app`, also with `turns`, needs a camera with manual exposure whose
-pictures follow the turn. The emulator has none. With an `image360` camera the app does not offer panoramas, because that
-camera cannot hold its exposure. With the `emulated` one it offers them, but the pictures do not follow the turn, so they
-cannot be joined.
+pictures follow the turn. Neither kind of camera has both by itself: with `image360` the app does not offer panoramas,
+because that camera cannot hold its exposure, and the pictures of `emulated` do not follow the turn, so they cannot be
+joined. The test has passed on the emulator with the `emulated` camera changed for the time of the test, so that it showed
+a drawn room from where the phone pointed. That change is not in this repository. It needs about 13 minutes, with sweeps
+between -72 and 72 degrees in 30 seconds each and 7 seconds of rest.
 
 ## Darkness
 
