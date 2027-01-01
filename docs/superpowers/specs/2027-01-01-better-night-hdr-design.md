@@ -29,8 +29,8 @@ The ghost is in the base shot itself: somebody who walks through a long exposure
 - When the phone lies still, the majority decides for each small block of the picture. A shot that disagrees with the base there starts a second group, later shots join the group they agree with, and the larger group is used. At a tie, the base stays.
 - Passers-by vanish. Somebody who stays for most of the shots remains.
 - With fewer than three shots, everything stays as it is today.
-- A shot that differs from the base in more than a quarter of the picture takes no part in this, as when a car's headlights pass. If the base is the odd one, everything stays as it is today.
-- At most a quarter of the picture can be in dispute at once, which takes about 13 MB with what has to be kept for every block. Further blocks follow the rule of today. If memory for it is missing, the whole picture does.
+- A shot that differs from the base in more than a quarter of the picture takes no part in this, as when a car's headlights pass. If the base is the odd one, everything stays as it is today. So does somebody close to the phone who fills more than about a sixth to a quarter of the base.
+- At most a quarter of the picture can be in dispute at once, which takes about 14 MB at 12.6 megapixels and 18 MB at 16. Further blocks follow the rule of today. If memory for it is missing, the whole picture does.
 - The change between groups is gradual, as between other areas.
 - In the hand nothing changes, because the shots are short and people are solid in them.
 
@@ -63,7 +63,7 @@ Lamps on mains pulse 100 or 120 times a second. A shutter time that is no multip
 
 | | Under lamps |
 |---|---|
-| Night | multiples of 1/100 or 1/120 s, at most 0.15 stops less light per shot |
+| Night | multiples of 1/100 or 1/120 s, at most 0.15 stops less light per shot in the dark. In brighter light ISO makes up for more |
 | HDR | not below 1/100 or 1/120 s. If that leaves fewer whole stops, fewer are used. If not even one is left, HDR keeps the times of today |
 | Panorama | 1/100 or 1/120 s instead of 1/200 s. The allowed turning speed falls with it, to about half, and "Slower" appears earlier |
 
@@ -94,7 +94,7 @@ All testing is done on the emulator and the JVM.
 - Night in the hand gives middle tones at least as bright as the ordinary photo in the darkest test scene.
 - HDR middle tones in the drawn room are within a quarter of a stop of the ordinary photo up to 20 percent of white, and within 0.36 stops at 30 percent, and less than 1 percent of its window is blown out.
 - Under reported lamps, every fixed shutter time is a multiple of the pulse, except where section 6 says otherwise.
-- Merging a night photo with nobody moving takes no longer than now and stays within the same memory plus 15 MB.
+- Merging a night photo with nobody moving takes no longer than now and stays within the same memory plus 18 MB.
 - Everything that worked before still does, and 20 night and 20 HDR photos in a row lose none.
 
 ## What stays unknown without a phone
