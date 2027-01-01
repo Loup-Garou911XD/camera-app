@@ -149,11 +149,11 @@ class AreaBrightness private constructor(
         }
 
         /**
-         * How bright dark areas may become, so that room is left for the bright ones. In three realistic
-         * scenes, 0.35 made middle tones a quarter of a stop too dark instead of a sixth, but left a sixth more fine
-         * texture in windows and skies. In the drawn room of the tests, bright windows lose detail from 0.65 on.
+         * How bright dark areas may become, so that room is left for the bright ones. 0.55 was tried: in real
+         * places it gained only 0.04 to 0.10 stops in middle tones, about doubled what was blown out and made
+         * sunlit walls paler.
          */
-        private const val CEILING = 0.55f
+        private const val CEILING = 0.35f
 
         suspend fun of(merged: MergedPicture, curve: ToneCurve, stops: Int) =
             AreaBrightness(merged, curve, stops, LightMap.of(merged, curve))
