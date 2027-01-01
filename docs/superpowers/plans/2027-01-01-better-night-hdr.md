@@ -44,6 +44,8 @@ Lanes A to D run side by side, each in its own worktree. Builds take turns throu
 
 ### Task 1: Brighter middle tones in HDR
 
+Taken back on 2027-01-01: the owner compared pictures and kept the limit of 0.35 (see section 4 of the design).
+
 **Files:**
 - Modify: `core/imaging/src/main/kotlin/.../core/imaging/AreaBrightness.kt` (`CEILING`)
 - Test: `core/imaging/src/test/kotlin/.../core/imaging/AreaBrightnessTest.kt`

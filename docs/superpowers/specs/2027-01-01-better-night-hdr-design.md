@@ -4,9 +4,9 @@ Covers part 6d of the overall plan. It builds on `2026-12-31-night-mode-design.m
 
 ## Outcome
 
-Auto takes HDR where a person would want it. Night photos have no ghosts when the phone lies still, and in the hand they are not darker than an ordinary photo. HDR photos look less dark in the middle tones. Lamps leave no bands where the camera can tell that there are lamps.
+Auto takes HDR where a person would want it. Night photos have no ghosts when the phone lies still, and in the hand they are not darker than an ordinary photo. Lamps leave no bands where the camera can tell that there are lamps.
 
-Four of these are faults found with realistic scenes on the emulator. Their causes were confirmed by computing the same scenes through the app's own merging code. The numbers below come from there and do not predict a particular phone.
+Three of these are faults found with realistic scenes on the emulator. Their causes were confirmed by computing the same scenes through the app's own merging code. The numbers below come from there and do not predict a particular phone.
 
 ### Not in this spec
 
@@ -41,12 +41,10 @@ The ghost is in the base shot itself: somebody who walks through a long exposure
 - **Price:** more visible noise than now, though the shots together hold about three times the light of the ordinary photo.
 - The brightness curve stays, because the owner chose the limits by eye with it.
 
-## 4. Brighter middle tones in HDR
+## 4. HDR's brightness stays
 
-- The curve that lifts dark areas bends later: its limit goes from 0.35 to 0.55 of white.
-- This recovers about a quarter of the loss. Middle tones are then 0.16 to 0.20 stops too dark instead of 0.23 to 0.29.
-- **Price:** about a sixth less fine texture in windows and skies. No curve gives both; one that keeps middle tones exactly turns bright windows white again.
-- The owner sees the same scenes with both limits before this part is merged and decides by eye.
+- The curve that lifts dark areas keeps its limit of 0.35 of white. Middle tones are therefore somewhat darker than in an ordinary photo.
+- 0.55 was tried: in real scenes it gained only 0.04 to 0.10 stops in the middle tones, about doubled the blown-out area (from 2.9 to 6.4, 4.5 to 11.5 and 6.3 to 10.6 percent) and made sunlit walls paler. The owner decided by the comparison pictures to keep 0.35.
 
 ## 5. Up to 6 seconds in the hand
 
@@ -73,7 +71,7 @@ Lamps on mains pulse 100 or 120 times a second. A shutter time that is no multip
 
 ## Structure
 
-- `core:imaging`: the majority lives in its own file beside `Merger`. `AreaBrightness` gets the new limit.
+- `core:imaging`: the majority lives in its own file beside `Merger`.
 - `core:camera`: `CameraReadings` gets the kind of lamps. One shared function in plain Kotlin picks the shutter time.
 - `feature:capture`: `HdrPlanner`, `ContrastWatch`, `NightPlanner`, `TurnGuide` and `MergeController` get the new rules.
 - `scripts`: the scripts that show realistic scenes to the emulated camera and measure the photos move into the repository. The scene pictures and the changed camera setup stay outside.
@@ -92,7 +90,7 @@ All testing is done on the emulator and the JVM.
 - Auto takes HDR for both scenes that it missed and stays ordinary for the street views.
 - Lying still, a person who walks through leaves no visible trace in the test scenes, and one who stays for most of the shots looks as before.
 - Night in the hand gives middle tones at least as bright as the ordinary photo in the darkest test scene.
-- HDR middle tones in the drawn room are within a quarter of a stop of the ordinary photo up to 20 percent of white, and within 0.36 stops at 30 percent, and less than 1 percent of its window is blown out.
+- HDR middle tones in the drawn room are within 0.20, 0.36 and 0.52 stops of the ordinary photo at 10, 20 and 30 percent of white, and less than 1 percent of its window is blown out.
 - Under reported lamps, every fixed shutter time is a multiple of the pulse, except where section 6 says otherwise.
 - Merging a night photo with nobody moving takes no longer than now and stays within the same memory plus 18 MB.
 - Everything that worked before still does, and 20 night and 20 HDR photos in a row lose none.
