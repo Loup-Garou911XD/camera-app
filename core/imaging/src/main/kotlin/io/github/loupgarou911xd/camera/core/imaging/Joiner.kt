@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.imaging
 
-import kotlin.math.roundToInt
-
 /**
  * Joins a [piece] to a [canvas] that it overlaps, at its right if [direction] is 1 and at its left if it is -1.
  *
@@ -39,7 +37,7 @@ internal class Joiner private constructor(
                 drawColour(row, from, to, before)
             }
         }
-        for (column in from until to) extend(column, before)
+        inRows(to - from) { part -> for (column in part) extend(from + column, before) }
     }
 
     /** The part of the piece: 0 before the seam, 1 behind it, as seen in the direction of the turn. */
@@ -57,40 +55,50 @@ internal class Joiner private constructor(
     }
 
     private fun isUsable(x: Float, y: Float): Boolean {
-        val column = x.roundToInt()
-        val row = y.roundToInt()
-        return column >= 0 && column < usable.size && row >= usable.top[column] && row < usable.bottom[column]
+        if (x < -0.5f || y < -0.5f) return false
+        val column = (x + 0.5f).toInt()
+        val row = (y + 0.5f).toInt()
+        return column < usable.size && row >= usable.top[column] && row < usable.bottom[column]
     }
 
     private fun drawLuma(y: Int, from: Int, to: Int, before: Spans) {
         val at = seam.at(y)
         val cut = seam.columns[at]
         val start = y * canvas.width - canvas.left
+        val luma = canvas.luma
+        val gain = seam.gain[at]
+        val dx = seam.dx[at]
+        val dy = seam.dy[at]
         for (column in from until to) {
             val x = column + 0.5f
             val c = column - canvas.left
             val isOld = y >= before.top[c] && y < before.bottom[c]
-            val bend = bend(x, cut)
-            val pieceX = column - piece.left + seam.dx[at] * bend
-            val pieceY = y + seam.dy[at] * bend
-            val isNew = isUsable(pieceX, pieceY)
             var part = part(x, cut)
+            // Both sides meet at the seam, whatever the ramp says there.
+            val change = 1 + ramp(x) * (gain - 1)
+            if (isOld && part == 0f) {
+                // Most of the overlap: there it does not matter what the piece shows.
+                if (change != 1f) luma[start + column] = ((luma[start + column].toInt() and 0xFF) * change).rounded()
+                continue
+            }
+            val bend = bend(x, cut)
+            val pieceX = column - piece.left + dx * bend
+            val pieceY = y + dy * bend
+            val isNew = isUsable(pieceX, pieceY)
             if (!isOld && !isNew) continue
             if (!isOld) part = 1f else if (!isNew) part = 0f
-            // Both sides meet at the seam, whatever the ramp says there.
-            val change = 1 + ramp(x) * (seam.gain[at] - 1)
             if (part == 0f && change == 1f) continue
             var value = 0f
-            if (part < 1) value += (1 - part) * (canvas.luma[start + column].toInt() and 0xFF) * change
+            if (part < 1) value += (1 - part) * (luma[start + column].toInt() and 0xFF) * change
             if (part > 0) {
                 val own = if (bend == 0f) {
                     (piece.luma.data[y * piece.luma.width + column - piece.left].toInt() and 0xFF).toFloat()
                 } else {
                     piece.luma.sharp(pieceX, pieceY)
                 }
-                value += part * own * change / seam.gain[at]
+                value += part * own * change / gain
             }
-            canvas.luma[start + column] = value.rounded()
+            luma[start + column] = value.rounded()
         }
     }
 
@@ -99,21 +107,30 @@ internal class Joiner private constructor(
         val at = seam.at(y)
         val cut = seam.columns[at]
         val start = row * (canvas.width / 2) - canvas.left / 2
+        val dx = seam.dx[at]
+        val dy = seam.dy[at]
+        val moreU = seam.moreU[at]
+        val moreV = seam.moreV[at]
         for (column in from until to step 2) {
             val x = column + 1f
             val c = column - canvas.left
             val isOld = y + 1 >= minOf(before.top[c], before.top[c + 1]) && y < maxOf(before.bottom[c], before.bottom[c + 1])
-            val bend = bend(x, cut)
-            val pieceX = column - piece.left + seam.dx[at] * bend
-            val pieceY = y + seam.dy[at] * bend
-            val isNew = isUsable(pieceX, pieceY) || isUsable(pieceX + 1, pieceY + 1)
             var part = part(x, cut)
-            if (!isOld && !isNew) continue
-            if (!isOld) part = 1f else if (!isNew) part = 0f
             val ramp = ramp(x)
             val i = start + column / 2
-            canvas.u[i] = mixed(canvas.u[i], piece.u, pieceX, pieceY, part, ramp, seam.moreU[at])
-            canvas.v[i] = mixed(canvas.v[i], piece.v, pieceX, pieceY, part, ramp, seam.moreV[at])
+            if (isOld && part == 0f) {
+                canvas.u[i] = ((canvas.u[i].toInt() and 0xFF) + ramp * moreU).rounded()
+                canvas.v[i] = ((canvas.v[i].toInt() and 0xFF) + ramp * moreV).rounded()
+                continue
+            }
+            val bend = bend(x, cut)
+            val pieceX = column - piece.left + dx * bend
+            val pieceY = y + dy * bend
+            val isNew = isUsable(pieceX, pieceY) || isUsable(pieceX + 1, pieceY + 1)
+            if (!isOld && !isNew) continue
+            if (!isOld) part = 1f else if (!isNew) part = 0f
+            canvas.u[i] = mixed(canvas.u[i], piece.u, pieceX, pieceY, part, ramp, moreU)
+            canvas.v[i] = mixed(canvas.v[i], piece.v, pieceX, pieceY, part, ramp, moreV)
         }
     }
 

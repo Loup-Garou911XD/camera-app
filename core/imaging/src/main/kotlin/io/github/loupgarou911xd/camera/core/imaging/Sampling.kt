@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.imaging
 
-import kotlin.math.floor
-
 /** The movement at a place between the points. */
 internal fun TileShifts.between(values: FloatArray, x: Float, y: Float): Float {
     val column = (x / tile).toInt().coerceIn(0, columns - 2)
@@ -31,21 +29,35 @@ internal fun ByteArray.between(x: Float, y: Float, width: Int, height: Int): Flo
     return upper * (1 - fy) + lower * fy
 }
 
+/** The whole number below. On some processors the usual function takes longer than everything else for a pixel. */
+private fun Float.down(): Int {
+    val cut = toInt()
+    return if (cut > this) cut - 1 else cut
+}
+
 /** Like [between], but by a curve through four pixels in each direction, which keeps details sharper. */
 internal fun Luma.sharp(x: Float, y: Float): Float {
-    val left = floor(x).toInt()
-    val top = floor(y).toInt()
+    val left = x.down()
+    val top = y.down()
     val across = ((x - left) * PHASES + 0.5f).toInt() * 4
     val down = ((y - top) * PHASES + 0.5f).toInt() * 4
     val l = left.coerceIn(1, width - 3)
     val t = top.coerceIn(1, height - 3)
+    // Everything is read only once, since this runs for millions of pixels.
+    val from = data
+    val curve = CURVE
+    val a = curve[across]
+    val b = curve[across + 1]
+    val c = curve[across + 2]
+    val d = curve[across + 3]
+    var i = (t - 1) * width + l - 1
     var sum = 0f
     for (row in 0 until 4) {
-        val i = (t - 1 + row) * width + l - 1
-        sum += CURVE[down + row] * (
-            CURVE[across] * (data[i].toInt() and 0xFF) + CURVE[across + 1] * (data[i + 1].toInt() and 0xFF) +
-                CURVE[across + 2] * (data[i + 2].toInt() and 0xFF) + CURVE[across + 3] * (data[i + 3].toInt() and 0xFF)
+        sum += curve[down + row] * (
+            a * (from[i].toInt() and 0xFF) + b * (from[i + 1].toInt() and 0xFF) +
+                c * (from[i + 2].toInt() and 0xFF) + d * (from[i + 3].toInt() and 0xFF)
             )
+        i += width
     }
     return sum
 }

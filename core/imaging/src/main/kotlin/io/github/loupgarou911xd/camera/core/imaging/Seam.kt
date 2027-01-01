@@ -114,18 +114,28 @@ internal class SeamPlanner(
     /** The colour of two by two pixels, of which the first is at ([x], [y]). */
     private fun colour(from: ByteArray, x: Float, y: Float) = from.between(x / 2, y / 2, piece.luma.width / 2, piece.luma.height / 2)
 
-    private fun findSeam(light: Light): IntArray {
+    private suspend fun findSeam(light: Light): IntArray {
         // Near the ends of the overlap there is no room to spread differences.
         val aside = maxOf(columns / SIDES, 1)
         val width = columns - 2 * aside
         val cost = FloatArray(width * rows)
+        inRows(rows) { part -> findCosts(part, light, aside, width, cost) }
+        val found = SeamFinder.find(width, rows, cost)
+        return IntArray(rows) { area.left + (found[it] + aside) * 2 }
+    }
+
+    /** What it costs to cut at each place of a [part] of the rows. */
+    private fun findCosts(part: IntRange, light: Light, aside: Int, width: Int, cost: FloatArray) {
         val sums = IntArray(columns + 1)
         val above = IntArray(columns)
-        for (row in 0 until rows) {
+        for (row in part) {
             // The sum of a small area, which moves down with the rows.
-            if (row == 0) for (r in 0..minOf(AROUND, rows - 1)) addDifferences(r, 1, light, above)
-            if (row > 0 && row + AROUND < rows) addDifferences(row + AROUND, 1, light, above)
-            if (row > AROUND) addDifferences(row - AROUND - 1, -1, light, above)
+            if (row == part.first) {
+                for (r in maxOf(row - AROUND, 0)..minOf(row + AROUND, rows - 1)) addDifferences(r, 1, light, above)
+            } else {
+                if (row + AROUND < rows) addDifferences(row + AROUND, 1, light, above)
+                if (row > AROUND) addDifferences(row - AROUND - 1, -1, light, above)
+            }
             for (x in 0 until columns) sums[x + 1] = sums[x] + above[x]
             val high = minOf(row + AROUND, rows - 1) - maxOf(row - AROUND, 0) + 1
             for (x in 0 until width) {
@@ -137,8 +147,6 @@ internal class SeamPlanner(
                 cost[row * width + x] = difference + difference * difference / LARGE + fromMiddle * MIDDLE
             }
         }
-        val found = SeamFinder.find(width, rows, cost)
-        return IntArray(rows) { area.left + (found[it] + aside) * 2 }
     }
 
     private fun addDifferences(row: Int, sign: Int, light: Light, into: IntArray) {
