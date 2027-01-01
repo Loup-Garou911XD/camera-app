@@ -88,9 +88,13 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.getTextLayoutResult
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -502,12 +506,27 @@ private fun PictureButton(
     }
 }
 
-/** As large as the user wants it, as far as the round button has room. */
+/**
+ * As large as the user wants it, as far as the round button has room. Only the eye gets it, as the label of the
+ * button says the same and a screen reader would say it twice.
+ */
 @Composable
 private fun Note(text: String, color: Color) {
     val size = with(LocalDensity.current) { minOf(11.sp.toDp(), 14.dp).toSp() }
-    // The usual style has lines too high and letters too far apart for this.
-    Text(text, maxLines = 1, softWrap = false, style = TextStyle(color, size, FontWeight.Medium))
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text,
+        // For tests, which also check that it fits.
+        Modifier.clearAndSetSemantics {
+            testTag = "note"
+            getTextLayoutResult { results -> layout?.let(results::add) == true }
+        },
+        maxLines = 1,
+        softWrap = false,
+        onTextLayout = { layout = it },
+        // The usual style has lines too high and letters too far apart for this.
+        style = TextStyle(color, size, FontWeight.Medium),
+    )
 }
 
 @Composable
