@@ -195,7 +195,7 @@ class MergeController internal constructor(
         coroutineScope {
             launch {
                 // Getting ready takes time too, but nothing is seen while it does.
-                if (withTimeoutOrNull(plan.limit + PREPARING) { firstShot.await() } != null) delay(plan.limit)
+                if (withTimeoutOrNull(FIRST_SHOT) { firstShot.await() } != null) delay(plan.limit)
                 ending.complete(Unit)
             }
             launch {
@@ -247,10 +247,12 @@ class MergeController internal constructor(
 
     private companion object {
         const val STEADY_MS = 1_000L
-        val HELD_LIMIT = 3.seconds
+        val HELD_LIMIT = 6.seconds
         val STILL_LIMIT = 10.seconds
         val HDR_LIMIT = 2.seconds
-        val PREPARING = 2.seconds
+
+        /** Without a shot by then, an ordinary photo has to do. */
+        val FIRST_SHOT = 4.seconds
         val SILENCE = 200.milliseconds
 
         /** Radians per second. Nobody holds a phone still while it turns this fast. */

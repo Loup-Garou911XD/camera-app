@@ -10,6 +10,7 @@ import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
@@ -215,10 +216,21 @@ class MergeControllerTest {
     }
 
     @Test
-    fun `it ends after three seconds of shots even if they come slowly`() = runTest {
+    fun `slow shots in the hand are still all used`() = runTest {
         nightPhoto()
-        shots(7, everyMs = 700)
-        assertEquals(5, saver.jobs.single().source.mergedShots)
+        assertEquals(12, NightPlanner.plan(dark, isStill = false, lens)!!.shots)
+        shots(12, everyMs = 500)
+        assertEquals(12, saver.jobs.single().source.mergedShots)
+    }
+
+    @Test
+    fun `it ends after six seconds of shots even if they come slowly`() = runTest {
+        nightPhoto()
+        shots(6, everyMs = 1_000)
+        assertEquals(0, saver.jobs.size)
+        advanceTimeBy(1_100)
+        runCurrent()
+        assertEquals(6, saver.jobs.single().source.mergedShots)
     }
 
     @Test
@@ -230,12 +242,45 @@ class MergeControllerTest {
         assertEquals(planned, saver.jobs.single().source.mergedShots)
     }
 
+    private fun TestScope.lieStill(viewModel: CaptureViewModel) = repeat(40) {
+        viewModel.merge.onGyroscope(0.005f, 0f, 0f, testScheduler.currentTime * 1_000_000 - 800_000_000L + it * 20_000_000L)
+    }
+
     @Test
-    fun `it does not wait forever for the first shot`() = runTest {
-        nightPhoto()
-        advanceTimeBy(10_000)
-        runCurrent()
-        assertEquals("An ordinary photo is tried", 1, engine.captures)
+    fun `without a first shot an ordinary photo follows after four seconds, whatever the kind`() = runTest {
+        for ((choice, isStill) in listOf(MergeChoice.NIGHT to false, MergeChoice.NIGHT to true, MergeChoice.HDR to false)) {
+            val before = engine.captures
+            settings.settings.value = AppSettings(merge = choice)
+            val viewModel = started()
+            see(dark)
+            if (isStill) lieStill(viewModel)
+            viewModel.onShutter()
+            runCurrent()
+            advanceTimeBy(3_900)
+            runCurrent()
+            assertEquals("$choice, still $isStill: too early", before, engine.captures)
+            advanceTimeBy(200)
+            runCurrent()
+            assertEquals("$choice, still $isStill: an ordinary photo is tried", before + 1, engine.captures)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `only the lamps count that are seen once focus and exposure have come to rest`() = runTest {
+        for (choice in listOf(MergeChoice.NIGHT, MergeChoice.HDR)) for (settled in listOf(null, Lamps.HZ_50)) {
+            val preview = if (settled == null) Lamps.HZ_50 else null
+            val light = CameraReadings(iso = 800, shutterNs = 66_666_666, focusDioptres = 1.5f)
+            engine.settled = light.copy(lamps = settled)
+            val viewModel = nightPhoto(choice, light.copy(lamps = preview))
+            val shutter = engine.seriesRequest!!.manual!!.exposure!!.shutterNs
+            assertEquals("$choice, $preview and then $settled", if (settled == null) 66_666_666 else 60_000_000, shutter)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
     }
 
     @Test
@@ -401,7 +446,7 @@ class MergeControllerTest {
         settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
         val viewModel = started()
         see(dark)
-        repeat(40) { viewModel.merge.onGyroscope(0.005f, 0f, 0f, testScheduler.currentTime * 1_000_000 - 800_000_000L + it * 20_000_000L) }
+        lieStill(viewModel)
         viewModel.onShutter()
         runCurrent()
         assertEquals(NightPlanner.plan(dark, isStill = true, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)

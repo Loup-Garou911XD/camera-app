@@ -14,6 +14,7 @@ import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.LensChoice
 import io.github.loupgarou911xd.camera.core.camera.ManualControls
@@ -316,6 +317,29 @@ class PanoramaControllerTest {
         advanceTimeBy(500)
         runCurrent()
         alone.assertClean()
+    }
+
+    /** The allowed speed is 14 degrees per second at 1/200 s and 7 at 1/100 s. */
+    @Test
+    fun `only the lamps count that are seen at rest, and the allowed speed follows the shutter`() = runTest {
+        host.turning = turning
+        for (settled in listOf(null, Lamps.HZ_50)) {
+            asked.clear()
+            val alone = Alone(this, lens, join, showsAll = true)
+            alone.engine.open(SessionConfig(lens.id, CaptureMode.PANORAMA, StillFormat.JPEG, null))
+            alone.engine.readings.value = readings.copy(lamps = if (settled == null) Lamps.HZ_50 else null)
+            alone.engine.settled = readings.copy(lamps = settled)
+            alone.job = backgroundScope.launch { alone.panorama.run() }
+            runCurrent()
+            turn(40f, speed = 10f)
+            val expected = if (settled == null) ManualExposure(400, 5_000_000) else ManualExposure(200, 10_000_000)
+            assertTrue("$settled", asked.size > 1 && asked.all { it.request.manual!!.exposure == expected })
+            assertEquals("$settled", settled != null, alone.states.any { it.advice?.hint == Hint.SLOWER })
+            alone.panorama.stop()
+            advanceTimeBy(500)
+            runCurrent()
+            alone.assertClean()
+        }
     }
 
     @Test
