@@ -63,6 +63,7 @@ import io.github.loupgarou911xd.camera.core.camera.WhiteBalanceMath
 import io.github.loupgarou911xd.camera.core.camera.effectiveIso
 import io.github.loupgarou911xd.camera.core.camera.focusToSensor
 import io.github.loupgarou911xd.camera.core.camera.hasLensArrived
+import io.github.loupgarou911xd.camera.core.camera.lampsOf
 import io.github.loupgarou911xd.camera.core.camera.limitedTo
 import io.github.loupgarou911xd.camera.core.camera.meteringArea
 import io.github.loupgarou911xd.camera.core.camera.outputRotation
@@ -885,6 +886,7 @@ class Camera2Engine(private val context: Context, private val quirks: QuirkRegis
         effectiveIso(result[CaptureResult.SENSOR_SENSITIVITY], result[CaptureResult.CONTROL_POST_RAW_SENSITIVITY_BOOST]),
         result[CaptureResult.SENSOR_EXPOSURE_TIME],
         result[CaptureResult.LENS_FOCUS_DISTANCE],
+        lampsOf(result[CaptureResult.STATISTICS_SCENE_FLICKER]),
     )
 
     private fun previewRequest(session: ActiveSession): CaptureRequest.Builder? {
