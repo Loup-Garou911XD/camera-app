@@ -293,7 +293,7 @@ internal object TurnPlanner {
         return ManualExposure(raised, iso * shutter / raised)
     }
 
-    /** Null if the lens cannot do it without making the photos darker. */
+    /** Null if the lens cannot do it without making the photos visibly darker. */
     private fun inWholePulses(iso: Int, shutter: Long, lamps: Lamps, lens: LensCapabilities): ManualExposure? {
         val light = iso * shutter
         // Rounded down, so that the shutter is not left a little shorter than one pulse.
@@ -302,9 +302,10 @@ internal object TurnPlanner {
         val whole = lamps.longestWithin(between, lens.shutterMaxNs)
         // Less than a pulse cannot be helped. It is the camera's own shutter, or as near to it as the lens can come.
         if (whole < lamps.pulseNs) return ManualExposure(raised, minOf(between, lens.shutterMaxNs))
-        return listOf(whole, whole + lamps.pulseNs).filter { it <= lens.shutterMaxNs }
-            .map { ManualExposure((light.toDouble() / it).roundToInt().coerceAtLeast(lens.isoMin), it) }
-            .firstOrNull { it.iso <= lens.isoMax }
+        // At the highest ISO, the light of a usual shutter that is hardly longer may be lost.
+        val enough = listOf(whole, whole + lamps.pulseNs).firstOrNull { light.toDouble() / lens.isoMax <= it + lamps.toleranceNs }
+        if (enough == null || enough > lens.shutterMaxNs) return null
+        return ManualExposure((light.toDouble() / enough).roundToInt().coerceIn(lens.isoMin, lens.isoMax), enough)
     }
 
     /** The speed in degrees per second at which a picture of [pixelsPerDegree] blurs by 3 pixels. */

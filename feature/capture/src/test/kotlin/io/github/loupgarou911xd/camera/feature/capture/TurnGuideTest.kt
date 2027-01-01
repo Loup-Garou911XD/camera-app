@@ -780,6 +780,15 @@ class TurnGuideTest {
     }
 
     @Test
+    fun `at the highest iso a usual shutter just above whole pulses loses the little that is over`() {
+        assertEquals(ManualExposure(3_200, second / 50), exposure(3_200, 20_010_000, Lamps.HZ_50))
+        assertEquals(ManualExposure(3_200, second / 50), exposure(3_200, 20_100_000, Lamps.HZ_50))
+        assertEquals("Too much would be lost", ManualExposure(2_165, 30_000_000), exposure(3_200, 20_300_000, Lamps.HZ_50))
+        assertEquals(ManualExposure(3_200, 16_666_666), exposure(3_200, 16_700_000, Lamps.HZ_60))
+        assertEquals("Without lamps", ManualExposure(3_200, 20_010_000), exposure(3_200, 20_010_000))
+    }
+
+    @Test
     fun `without more iso the shutter takes the next pulse too`() {
         assertEquals(ManualExposure(2_400, second / 50), exposure(3_200, second * 3 / 200, Lamps.HZ_50))
         assertEquals(ManualExposure(3_072, 5 * 8_333_333), exposure(6_400, second / 50, Lamps.HZ_60))

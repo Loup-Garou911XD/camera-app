@@ -92,6 +92,15 @@ class HdrPlannerTest {
         assertEquals("The lens cannot", HdrPlanner.plan(readings, 0.2f, short), HdrPlanner.plan(readings.copy(lamps = Lamps.HZ_50), 0.2f, short))
     }
 
+    @Test
+    fun `beyond the lens's own iso a usual shutter just above whole pulses loses the little that is over`() {
+        for ((usual, whole) in listOf(10_010_000L to second / 100, 20_010_000L to second / 50)) {
+            assertEquals(HdrPlan(ManualExposure(3_200, whole), 6, 2), plan(12_800, usual, 0f, Lamps.HZ_50))
+            assertEquals("Without lamps", HdrPlan(ManualExposure(3_200, usual), 6, 2), plan(12_800, usual, 0f))
+        }
+        assertEquals("Too much would be lost", plan(12_800, 10_300_000, 0f), plan(12_800, 10_300_000, 0f, Lamps.HZ_50))
+    }
+
     /** The stops that an ISO of the lens reaches with whole pulses, tried one by one. A hundredth of a pulse may be missing. */
     private fun reachable(iso: Int, shutter: Long, lamps: Lamps, stops: IntRange) = stops.filter { stop ->
         (1..(shutter + lamps.pulseNs / 100) / lamps.pulseNs).any {

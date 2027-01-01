@@ -4,10 +4,14 @@ package io.github.loupgarou911xd.camera.core.camera
 import android.hardware.camera2.CaptureResult
 
 /** Lamps that pulse with the mains, twice in each of its periods. */
-enum class Lamps(val pulseNs: Long) { HZ_50(10_000_000), HZ_60(8_333_333) }
+enum class Lamps(val pulseNs: Long) {
+    HZ_50(10_000_000),
+    HZ_60(8_333_333),
+    ;
 
-/** Sensors expose whole lines, so a camera that suits lamps often reports a little less than whole pulses. */
-private const val MISSING = 0.01
+    /** Sensors expose whole lines, so a camera that suits lamps often reports so much more or less than whole pulses. */
+    val toleranceNs get() = pulseNs / 100
+}
 
 /**
  * The longest shutter time up to [shutterNs] that lets in whole pulses, so that every line of the picture gets the
@@ -17,7 +21,7 @@ private const val MISSING = 0.01
  */
 fun Lamps?.longestWithin(shutterNs: Long, mostNs: Long = Long.MAX_VALUE): Long {
     if (this == null) return shutterNs
-    val pulses = minOf((shutterNs + (pulseNs * MISSING).toLong()) / pulseNs, mostNs / pulseNs)
+    val pulses = minOf((shutterNs + toleranceNs) / pulseNs, mostNs / pulseNs)
     return if (pulses == 0L) shutterNs else pulses * pulseNs
 }
 
