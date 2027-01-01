@@ -4,6 +4,7 @@ package io.github.loupgarou911xd.camera.feature.capture
 import io.github.loupgarou911xd.camera.core.camera.CameraReadings
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
+import io.github.loupgarou911xd.camera.core.camera.longestWithin
 import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -52,7 +53,8 @@ internal object NightPlanner {
         val depth = (log2(needed / DARK) / DEEP).coerceIn(0.0, 1.0)
         // Long shots need less ISO, which means less noise, so ISO only makes up for what is missing.
         val longest = minOf(if (isStill) STILL_NS else HELD_NS, lens.shutterMaxNs)
-        val shutter = (needed / lens.isoMin * SECOND).toLong().coerceIn(minOf(lens.shutterMinNs, longest), longest)
+        val wantedNs = (needed / lens.isoMin * SECOND).toLong().coerceIn(minOf(lens.shutterMinNs, longest), longest)
+        val shutter = readings.lamps.longestWithin(wantedNs)
         val iso = (needed * SECOND / shutter).roundToInt().coerceIn(lens.isoMin, lens.isoMax)
         val total = if (isStill) STILL_TOTAL_NS else HELD_TOTAL_NS
         val wanted = SHOTS.first + ((SHOTS.last - SHOTS.first) * depth).roundToInt()

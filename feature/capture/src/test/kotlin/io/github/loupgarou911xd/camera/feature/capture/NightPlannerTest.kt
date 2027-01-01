@@ -2,6 +2,9 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.CameraReadings
+import io.github.loupgarou911xd.camera.core.camera.Lamps
+import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
+import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import kotlin.math.pow
 import org.junit.Assert.assertEquals
@@ -120,5 +123,45 @@ class NightPlannerTest {
                 }
             }
         }
+    }
+
+    private fun light(plan: NightPlan) = plan.exposure.iso.toDouble() * plan.exposure.shutterNs
+
+    @Test
+    fun `under lamps every shot lets in whole pulses and the photo stays as bright`() {
+        for (candidate in listOf(lens, lens.copy(isoMax = 1_600), small)) for (isStill in listOf(false, true)) {
+            for (shutter in listOf(2_000, 500, 125, 100, 60, 50, 33, 15, 8).map { second / it }) for (iso in listOf(100, 125, 333, 800, 1_600)) {
+                val usual = NightPlanner.plan(readings(iso, shutter), isStill, candidate)!!
+                for (lamps in Lamps.entries) {
+                    val plan = NightPlanner.plan(readings(iso, shutter).copy(lamps = lamps), isStill, candidate)!!
+                    val where = "$lamps, ISO $iso, $shutter ns, still $isStill, up to ISO ${candidate.isoMax}: $usual became $plan"
+                    if (usual.exposure.shutterNs < lamps.pulseNs) {
+                        assertEquals("Shorter than a pulse. $where", usual, plan)
+                        continue
+                    }
+                    assertEquals(where, 0L, plan.exposure.shutterNs % lamps.pulseNs)
+                    assertTrue(where, usual.exposure.shutterNs - plan.exposure.shutterNs in 0 until lamps.pulseNs)
+                    assertTrue(where, plan.exposure.iso in candidate.isoMin..candidate.isoMax)
+                    // From 1/15 s to 6 pulses of 1/100 s, which is 0.15 stops, and half a step of ISO.
+                    assertTrue(where, light(plan) >= light(usual) * 0.9 * 0.995)
+                    val bright = light(plan) * plan.gain / (light(usual) * usual.gain)
+                    // Only a picture that is already brightened as far as allowed gets darker, by what its shots lack.
+                    val isAtMost = plan.gain == if (isStill) 4f else 12f
+                    if (isAtMost) assertTrue(where, bright in 0.895..1.01) else assertEquals(where, 1.0, bright, 0.01)
+                    assertTrue(where, plan.shots >= usual.shots)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `lamps change the shutter and iso makes up for it`() {
+        fun exposure(iso: Int, lamps: Lamps?, isStill: Boolean = false, camera: LensCapabilities = lens) =
+            NightPlanner.plan(readings(iso, second / 15).copy(lamps = lamps), isStill, camera)!!.exposure
+        assertEquals(ManualExposure(900, second / 15), exposure(900, null))
+        assertEquals(ManualExposure(1_000, 60_000_000), exposure(900, Lamps.HZ_50))
+        assertEquals(ManualExposure(900, 8 * 8_333_333), exposure(900, Lamps.HZ_60))
+        assertEquals("The lens has no more", ManualExposure(900, 60_000_000), exposure(900, Lamps.HZ_50, camera = lens.copy(isoMax = 900)))
+        assertEquals(120L * 8_333_333, exposure(1_600, Lamps.HZ_60, isStill = true).shutterNs)
     }
 }

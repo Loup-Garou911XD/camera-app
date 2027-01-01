@@ -2,9 +2,12 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.CameraReadings
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
+import io.github.loupgarou911xd.camera.core.camera.longestWithin
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /** [shots] of the same [exposure], which is [stops] darker than the automatic one. */
 internal data class HdrPlan(val exposure: ManualExposure, val shots: Int, val stops: Int)
@@ -64,11 +67,29 @@ internal object HdrPlanner {
         val least = lens.isoMin.toDouble() * lens.shutterMinNs
         // The automatic exposure may brighten beyond the sensor's own ISO. The shots cannot, so they are darker still.
         val fewest = (1..MOST_STOPS).firstOrNull { usual / (1 shl it) / readings.shutterNs!! <= lens.isoMax } ?: return null
-        val stops = (maxOf(wanted, fewest) downTo fewest).firstOrNull { usual / (1 shl it) >= least } ?: return null
+        val darkestFirst = maxOf(wanted, fewest) downTo fewest
+        readings.lamps?.let { lamps ->
+            for (stops in darkestFirst) {
+                val exposure = inWholePulses(usual / (1 shl stops), readings.shutterNs!!, lamps, lens) ?: continue
+                return planOf(exposure, stops)
+            }
+        }
+        val stops = darkestFirst.firstOrNull { usual / (1 shl it) >= least } ?: return null
         val needed = usual / (1 shl stops)
         // Rounded up, so that the shutter never gets longer than it was.
         val iso = ceil(needed / readings.shutterNs!!).toInt().coerceIn(lens.isoMin, lens.isoMax)
         val shutter = (needed / iso).toLong().coerceIn(lens.shutterMinNs, lens.shutterMaxNs)
-        return HdrPlan(ManualExposure(iso, shutter), shots = 2 + 2 * stops, stops)
+        return planOf(ManualExposure(iso, shutter), stops)
     }
+
+    /** [needed] is ISO times shutter. Null if no ISO of the lens reaches it with a shutter of whole pulses up to [longestNs]. */
+    private fun inWholePulses(needed: Double, longestNs: Long, lamps: Lamps, lens: LensCapabilities): ManualExposure? {
+        val shutter = lamps.longestWithin(minOf((needed / lens.isoMin).toLong(), longestNs, lens.shutterMaxNs))
+        if (shutter < lamps.pulseNs) return null
+        // Not rounded up: a 60th of a second is a little more than two pulses, which must not ask for ISO above the limit.
+        val iso = (needed / shutter).roundToInt()
+        return if (iso <= lens.isoMax) ManualExposure(iso, shutter) else null
+    }
+
+    private fun planOf(exposure: ManualExposure, stops: Int) = HdrPlan(exposure, shots = 2 + 2 * stops, stops)
 }

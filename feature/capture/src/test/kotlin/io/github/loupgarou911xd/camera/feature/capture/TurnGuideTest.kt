@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.CameraReadings
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.imaging.Attitude
@@ -707,8 +708,8 @@ class TurnGuideTest {
         assertEquals(Hint.LEVEL, phone.last.hint)
     }
 
-    private fun exposure(iso: Int?, shutterNs: Long?) =
-        TurnPlanner.exposure(CameraReadings(iso, shutterNs, focusDioptres = 1f), lens)
+    private fun exposure(iso: Int?, shutterNs: Long?, lamps: Lamps? = null) =
+        TurnPlanner.exposure(CameraReadings(iso, shutterNs, focusDioptres = 1f, lamps), lens)
 
     @Test
     fun `the shutter is shortened to a 200th of a second`() {
@@ -744,6 +745,53 @@ class TurnGuideTest {
     fun `a short shutter stays`() {
         assertEquals(ManualExposure(100, second / 200), exposure(100, second / 200))
         assertEquals(ManualExposure(125, second / 1_000), exposure(125, second / 1_000))
+    }
+
+    @Test
+    fun `under lamps the shutter is one pulse where iso can make up for it`() {
+        assertEquals(ManualExposure(200, second / 100), exposure(100, second / 50, Lamps.HZ_50))
+        assertEquals(ManualExposure(240, 8_333_333), exposure(100, second / 50, Lamps.HZ_60))
+        assertEquals(ManualExposure(167, second / 100), exposure(100, second / 60, Lamps.HZ_50))
+        assertEquals("In between", ManualExposure(500, second / 50), exposure(100, second / 10, Lamps.HZ_50))
+        val short = TurnPlanner.fastest(exposure(100, second / 50)!!.shutterNs, 40f)
+        assertEquals(short / 2, TurnPlanner.fastest(exposure(100, second / 50, Lamps.HZ_50)!!.shutterNs, 40f), 0.001f)
+    }
+
+    @Test
+    fun `less than a pulse stays under lamps`() {
+        for (lamps in Lamps.entries) for (shutter in listOf(second / 2_000, second / 200, second / 150)) {
+            assertEquals(ManualExposure(100, shutter), exposure(100, shutter, lamps))
+        }
+        assertEquals(exposure(6_400, second / 1_000), exposure(6_400, second / 1_000, Lamps.HZ_50))
+    }
+
+    @Test
+    fun `without more iso the shutter takes the next pulse too`() {
+        assertEquals(ManualExposure(2_400, second / 50), exposure(3_200, second * 3 / 200, Lamps.HZ_50))
+        assertEquals(ManualExposure(3_072, 5 * 8_333_333), exposure(6_400, second / 50, Lamps.HZ_60))
+        // 1/60 s in whole nanoseconds is a little more than two pulses, which is no reason for a third.
+        assertEquals(ManualExposure(3_200, 16_666_666), exposure(3_200, 16_666_667, Lamps.HZ_60))
+        val short = lens.copy(shutterMaxNs = second / 30)
+        val readings = CameraReadings(3_200, second / 30, focusDioptres = 1f)
+        assertEquals("The lens cannot", TurnPlanner.exposure(readings, short), TurnPlanner.exposure(readings.copy(lamps = Lamps.HZ_50), short))
+    }
+
+    @Test
+    fun `photos under lamps are as bright as the preview`() {
+        for (lamps in Lamps.entries) for (shutter in listOf(2_000, 500, 125, 100, 60, 50, 33, 15, 8).map { second / it }) {
+            for (iso in listOf(100, 125, 333, 800, 1_600, 3_200, 5_000)) {
+                val exposure = exposure(iso, shutter, lamps)!!
+                val where = "$lamps, ISO $iso, $shutter ns: $exposure"
+                if (exposure.shutterNs < lamps.pulseNs) {
+                    assertTrue("Only if it was. $where", shutter < lamps.pulseNs)
+                    if (iso <= lens.isoMax) assertEquals(where, ManualExposure(iso, shutter), exposure)
+                } else {
+                    assertEquals(where, 0L, exposure.shutterNs % lamps.pulseNs)
+                }
+                assertTrue(where, exposure.iso in lens.isoMin..lens.isoMax)
+                assertEquals(where, 1.0, exposure.iso * exposure.shutterNs.toDouble() / (iso * shutter), 0.006)
+            }
+        }
     }
 
     @Test

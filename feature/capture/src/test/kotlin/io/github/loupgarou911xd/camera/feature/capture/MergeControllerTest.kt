@@ -10,6 +10,7 @@ import io.github.loupgarou911xd.camera.core.camera.FailureReason
 import io.github.loupgarou911xd.camera.core.camera.FakeCameraEngine
 import io.github.loupgarou911xd.camera.core.camera.FlashMode
 import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.WhiteBalance
 import io.github.loupgarou911xd.camera.core.camera.testLens
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
@@ -261,6 +262,21 @@ class MergeControllerTest {
             advanceTimeBy(200)
             runCurrent()
             assertEquals("$choice, still $isStill: an ordinary photo is tried", before + 1, engine.captures)
+            viewModel.onStop()
+            advanceTimeBy(500)
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `only the lamps count that are seen once focus and exposure have come to rest`() = runTest {
+        for (choice in listOf(MergeChoice.NIGHT, MergeChoice.HDR)) for (settled in listOf(null, Lamps.HZ_50)) {
+            val preview = if (settled == null) Lamps.HZ_50 else null
+            val light = CameraReadings(iso = 800, shutterNs = 66_666_666, focusDioptres = 1.5f)
+            engine.settled = light.copy(lamps = settled)
+            val viewModel = nightPhoto(choice, light.copy(lamps = preview))
+            val shutter = engine.seriesRequest!!.manual!!.exposure!!.shutterNs
+            assertEquals("$choice, $preview and then $settled", if (settled == null) 66_666_666 else 60_000_000, shutter)
             viewModel.onStop()
             advanceTimeBy(500)
             runCurrent()
