@@ -145,18 +145,25 @@ saves panoramas in every format and privacy level, and checks the files and the 
 
 With the argument `turns` the same class uses the emulator's own sensors and the `room` in an `image360` camera. It corrects
 the camera's place, and the app is told that the camera can hold its exposure, which the real app does not believe.
-Start one sweep for each turn, to and fro:
+It presses when the phone has come to rest after a movement, so it needs one sweep more than `turns`: the first only
+brings the phone to the start. Sweep over 140 degrees in 20 seconds, rest for 7 seconds, and go back the same way:
 
 ```sh
 ./gradlew :feature:capture:assembleDebugAndroidTest
 adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
 T=io.github.loupgarou911xd.camera.feature.capture
 adb shell am instrument -w -e class $T.PanoramaOnCameraTest#theRoomIsSeenWholeAndInOrder -e turns 2 \
-  $T.test/androidx.test.runner.AndroidJUnitRunner
+  $T.test/androidx.test.runner.AndroidJUnitRunner &
+sleep 4
+scripts/emulator-scene.py sweep 70 -70 20; sleep 7
+scripts/emulator-scene.py sweep -70 70 20; sleep 7
+scripts/emulator-scene.py sweep 70 -70 20; wait
 ```
 
 `SoakTest#tenPanoramasInARowAreAllReadable` in `:app`, also with `turns`, needs a camera with manual exposure whose
-pictures follow the turn. Without one, the real app offers no panorama that can be joined.
+pictures follow the turn. The emulator has none. With an `image360` camera the app does not offer panoramas, because that
+camera cannot hold its exposure. With the `emulated` one it offers them, but the pictures do not follow the turn, so they
+cannot be joined.
 
 ## Darkness
 

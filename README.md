@@ -41,7 +41,7 @@ What it cannot do:
 - Each lens sets its own longest shutter time. Star trails go beyond it by combining many shots.
 - Night photos need a lens with manual control. The shots take up to 3 seconds in the hand and 10 seconds lying still, and what moves meanwhile keeps the noise of a single shot.
 - HDR photos need such a lens too. Automatic HDR also needs live pictures next to the photo; without them, HDR can still be chosen by hand.
-- Panoramas need a lens that can hold its exposure, and motion sensors. Turn slowly and around the phone, not around yourself: close things can break at the joins, and a turn that is too fast ends early. What moves can be cut off or appear twice.
+- Panoramas need a lens that can hold its exposure, and motion sensors. Turn slowly and around the phone, not around yourself: close things can break at the joins, and a turn that is too fast ends early. Somebody who crosses it appears once or not at all, but somebody who walks along with it can appear more than once.
 - Live aids need an extra picture stream. A camera that refuses it next to RAW and a photo shows no aids for that combination, and the app says why.
 - RAW files always show the whole picture, without zoom, and are never straightened.
 
