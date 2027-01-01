@@ -119,44 +119,10 @@ internal class SeamPlanner(
         val aside = maxOf(columns / SIDES, 1)
         val width = columns - 2 * aside
         val cost = FloatArray(width * rows)
-        inRows(rows) { part -> findCosts(part, light, aside, width, cost) }
+        val costs = SeamCosts(old, new, columns, rows, light)
+        inRows(rows) { part -> costs.find(part, aside, cost) }
         val found = SeamFinder.find(width, rows, cost)
         return IntArray(rows) { area.left + (found[it] + aside) * 2 }
-    }
-
-    /** What it costs to cut at each place of a [part] of the rows. */
-    private fun findCosts(part: IntRange, light: Light, aside: Int, width: Int, cost: FloatArray) {
-        val sums = IntArray(columns + 1)
-        val above = IntArray(columns)
-        for (row in part) {
-            // The sum of a small area, which moves down with the rows.
-            if (row == part.first) {
-                for (r in maxOf(row - AROUND, 0)..minOf(row + AROUND, rows - 1)) addDifferences(r, 1, light, above)
-            } else {
-                if (row + AROUND < rows) addDifferences(row + AROUND, 1, light, above)
-                if (row > AROUND) addDifferences(row - AROUND - 1, -1, light, above)
-            }
-            for (x in 0 until columns) sums[x + 1] = sums[x] + above[x]
-            val high = minOf(row + AROUND, rows - 1) - maxOf(row - AROUND, 0) + 1
-            for (x in 0 until width) {
-                val from = maxOf(x + aside - AROUND, 0)
-                val to = minOf(x + aside + AROUND + 1, columns)
-                val difference = (sums[to] - sums[from]).toFloat() / ((to - from) * high)
-                val fromMiddle = abs(2f * x / width - 1)
-                // One large difference is worse than many small ones, so that the seam rather takes a long way around.
-                cost[row * width + x] = difference + difference * difference / LARGE + fromMiddle * MIDDLE
-            }
-        }
-    }
-
-    private fun addDifferences(row: Int, sign: Int, light: Light, into: IntArray) {
-        for (x in 0 until columns) {
-            val i = row * columns + x
-            val brightness = (old[0][i].toInt() and 0xFF) * light.at(x, row) - (new[0][i].toInt() and 0xFF)
-            val colour = abs((old[1][i].toInt() and 0xFF) - (new[1][i].toInt() and 0xFF)) +
-                abs((old[2][i].toInt() and 0xFF) - (new[2][i].toInt() and 0xFF))
-            into[x] += sign * (abs(brightness).toInt() + colour)
-        }
     }
 
     /** What has to be evened out along the seam. */
@@ -219,6 +185,59 @@ internal class SeamPlanner(
         /** The seam stays out of this part of the overlap at each end. */
         const val SIDES = 8
 
+        /** Differences up to about this are noise: in levels, and as a share of the brightness. */
+        const val USUAL = 4f
+        const val USUAL_SHARE = 0.03f
+        const val BLACK = 2f
+        const val MOST_GAIN = 2f
+    }
+}
+
+/** What it costs to cut two pictures at each place: [old] and [new] are brightness, u and v at half size. */
+internal class SeamCosts(
+    private val old: Array<ByteArray>,
+    private val new: Array<ByteArray>,
+    private val columns: Int,
+    private val rows: Int,
+    private val light: Light,
+) {
+    /** Writes the costs for a [part] of the rows to [cost], which leaves out [aside] columns at each end. */
+    fun find(part: IntRange, aside: Int, cost: FloatArray) {
+        val width = columns - 2 * aside
+        val sums = IntArray(columns + 1)
+        val above = IntArray(columns)
+        for (row in part) {
+            // The sum of a small area, which moves down with the rows.
+            if (row == part.first) {
+                for (r in maxOf(row - AROUND, 0)..minOf(row + AROUND, rows - 1)) addDifferences(r, 1, above)
+            } else {
+                if (row + AROUND < rows) addDifferences(row + AROUND, 1, above)
+                if (row > AROUND) addDifferences(row - AROUND - 1, -1, above)
+            }
+            for (x in 0 until columns) sums[x + 1] = sums[x] + above[x]
+            val high = minOf(row + AROUND, rows - 1) - maxOf(row - AROUND, 0) + 1
+            for (x in 0 until width) {
+                val from = maxOf(x + aside - AROUND, 0)
+                val to = minOf(x + aside + AROUND + 1, columns)
+                val difference = (sums[to] - sums[from]).toFloat() / ((to - from) * high)
+                val fromMiddle = abs(2f * x / width - 1)
+                // One large difference is worse than many small ones, so that the seam rather takes a long way around.
+                cost[row * width + x] = difference + difference * difference / LARGE + fromMiddle * MIDDLE
+            }
+        }
+    }
+
+    private fun addDifferences(row: Int, sign: Int, into: IntArray) {
+        for (x in 0 until columns) {
+            val i = row * columns + x
+            val brightness = (old[0][i].toInt() and 0xFF) * light.at(x, row) - (new[0][i].toInt() and 0xFF)
+            val colour = abs((old[1][i].toInt() and 0xFF) - (new[1][i].toInt() and 0xFF)) +
+                abs((old[2][i].toInt() and 0xFF) - (new[2][i].toInt() and 0xFF))
+            into[x] += sign * (abs(brightness).toInt() + colour)
+        }
+    }
+
+    private companion object {
         /** Differences are summed over this many places of half size around each. */
         const val AROUND = 2
 
@@ -227,11 +246,5 @@ internal class SeamPlanner(
 
         /** What a seam at the end of the overlap costs more than one in the middle, in levels. */
         const val MIDDLE = 3f
-
-        /** Differences up to about this are noise: in levels, and as a share of the brightness. */
-        const val USUAL = 4f
-        const val USUAL_SHARE = 0.03f
-        const val BLACK = 2f
-        const val MOST_GAIN = 2f
     }
 }
