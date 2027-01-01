@@ -62,10 +62,12 @@ class MergeControllerTest {
         var fails = false
         var adding: CompletableDeferred<Unit>? = null
         val looks = mutableListOf<Look>()
+        val majorities = mutableListOf<Boolean>()
 
-        override fun begin() = object : ShotStack {
+        override fun begin(majority: Boolean) = object : ShotStack {
             init {
                 stacks++
+                majorities += majority
             }
 
             override var shots = 0
@@ -468,6 +470,24 @@ class MergeControllerTest {
         viewModel.onShutter()
         runCurrent()
         assertEquals(NightPlanner.plan(dark, isStill = true, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+    }
+
+    @Test
+    fun `most shots decide only in a night photo taken lying still`() = runTest {
+        for ((choice, isStill) in listOf(MergeChoice.NIGHT to true, MergeChoice.NIGHT to false, MergeChoice.HDR to true, MergeChoice.HDR to false)) {
+            merge.majorities.clear()
+            settings.settings.value = AppSettings(merge = choice)
+            val viewModel = started()
+            see(dark)
+            // Without a gyroscope, nothing is ever heard of it.
+            if (isStill) lieStill(viewModel)
+            viewModel.onShutter()
+            runCurrent()
+            assertEquals("$choice, still $isStill", listOf(choice == MergeChoice.NIGHT && isStill), merge.majorities)
+            viewModel.onStop()
+            advanceTimeBy(5_000)
+            runCurrent()
+        }
     }
 
     private val usual = CameraReadings(iso = 800, shutterNs = 20_000_000, focusDioptres = 1.5f)
