@@ -131,6 +131,6 @@ class MergedShots : ShotMerge {
 
 /** The same picture, readable until the frame is closed. */
 internal fun ImageData.Yuv.picture(): YuvPicture {
-    val (y, u, v) = image.planes
+    val (y, u, v) = planes
     return YuvPicture(image.width, image.height, y.buffer, y.rowStride, u.buffer, v.buffer, u.rowStride, u.pixelStride)
 }

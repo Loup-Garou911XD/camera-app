@@ -727,7 +727,7 @@ class CaptureViewModel @Inject constructor(
             null -> null
             is ImageData.Jpeg -> PhotoSource.Jpeg(data.bytes)
             is ImageData.Yuv -> {
-                val (y, u, v) = data.image.planes.map { YuvPlane(it.buffer, it.rowStride, it.pixelStride) }
+                val (y, u, v) = data.planes.map { YuvPlane(it.buffer, it.rowStride, it.pixelStride) }
                 PhotoSource.Yuv(data.image.width, data.image.height, y, u, v, onClose = data::close)
             }
         },

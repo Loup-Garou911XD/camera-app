@@ -154,6 +154,9 @@ sealed interface ImageData : AutoCloseable {
     class Yuv(val image: Image, private val onClose: () -> Unit) : ImageData {
         private val closed = AtomicBoolean()
 
+        /** Use these, not those of the [image], which Android must not be asked for twice at the same time. */
+        val planes: Array<Image.Plane> by lazy { image.planes }
+
         override fun close() {
             if (!closed.getAndSet(true)) onClose()
         }
