@@ -107,17 +107,30 @@ internal class Placer(
         before: (Float) -> View,
         base: suspend (Float) -> Copy,
     ): Fitted? {
-        val search = Search(photo, guess, focalSureness, before, base)
+        val search = Search(photo, guess, focalSureness, before, base, isCrowded = false)
         val near = search.from(guess)
         // Other places are of interest only if this one is doubtful, far away or fits badly.
-        val best = if (near != null && near.isGood && near.cost(guess) < GOOD) near else search.elsewhere(near)
-        // Lines would break if something else is there. A little of it may be somebody who has moved.
-        if (best == null || !best.isPlausible) return null
-        return best.fitted.takeIf { compare(photo, it.view, base, ENOUGH) != null }
+        val found = if (near != null && near.isGood && near.cost(guess) < GOOD) near else search.elsewhere(near)
+        val best = if (found != null && found.isPlausible && isNear(found.view, guess)) {
+            found
+        } else {
+            // Perhaps only somebody who walks along fits there. The level lines do not walk, so height and roll are kept.
+            val like = (found?.view ?: guess).attitude
+            val start = View(Attitude.of(guess.attitude.yaw, like.pitch, like.roll), guess.focalPixels)
+            val rest = Search(photo, guess, focalSureness, before, base, isCrowded = true).from(start)
+            val least = if (found?.isPlausible == true) CLEARLY else 0f
+            val isBetter = rest != null && rest.isGoodWithoutCrowd &&
+                (found == null || rest.costWithoutCrowd(guess) < found.costWithoutCrowd(guess) - least)
+            // Lines would break if something else is there. A little of it may be somebody who has moved.
+            if (isBetter) rest else found?.takeIf { it.isPlausible || it.isGoodWithoutCrowd }
+        }
+        return best?.fitted?.takeIf { compare(photo, it.view, base, ENOUGH) != null }
     }
 
     /** Somewhere to draw the photo, and how it looks there. */
     private class Place(val fitted: Fitted, val pair: Pair) {
+        val view get() = fitted.view
+
         /** If hardly anything speaks against it, a high mismatch only comes from the little that can be seen. */
         val isPlausible get() = pair.mismatch < MOST_MISMATCH || pair.doubt < GOOD / 2
         val isGood get() = pair.doubt < GOOD && pair.mismatch < SURE
@@ -127,6 +140,11 @@ internal class Placer(
 
         /** For choosing between places that were found. In a pale room the doubt is low nearly everywhere. */
         fun fullCost(guess: View) = cost(guess) + FITTING * pair.mismatch
+
+        /** The same without the columns where somebody may be walking. What is left shows little, so more is allowed. */
+        val isGoodWithoutCrowd get() = pair.restDoubt < REST_DOUBT && pair.restMismatch < REST_MISMATCH
+        fun costWithoutCrowd(guess: View) =
+            pair.restDoubt + AWAY * far(fitted.view, guess) + FITTING * pair.restMismatch
     }
 
     /** Where else the photo could belong, in the whole range in which motion data can be wrong. */
@@ -147,16 +165,21 @@ internal class Placer(
         }.filter { isPossible(it, guess) }
     }
 
-    /** The search for the place of one [photo]. */
+    /** The search for the place of one [photo]. If it [isCrowded], the columns where most can be recognised say nothing. */
     private inner class Search(
         private val photo: SmallPhoto,
         private val guess: View,
         private val focalSureness: Double,
         private val before: (Float) -> View,
         private val base: suspend (Float) -> Copy,
+        private val isCrowded: Boolean,
     ) {
+        private val Place.misfit get() = if (isCrowded) pair.restMismatch else pair.mismatch
+        private val Place.toll get() = if (isCrowded) costWithoutCrowd(guess) else cost(guess)
+
         suspend fun from(start: View): Place? {
             val pair = compare(photo, start, base, ENOUGH / 2) ?: return null
+            if (isCrowded && pair.restDoubt > HOPELESS) return null
             return improve(Place(Fitted(start, focalSureness), pair))
         }
 
@@ -169,7 +192,7 @@ internal class Placer(
             val there = base(guess.focalPixels)
             val half = smaller(there, 2, there.left, there.left + there.luma.width)
             val same = before(guess.focalPixels)
-            val search = rough.Search(SmallPhoto(smaller(photo.picture, 2), photo.shrink * 2), guess, FIXED, { same }) { half }
+            val search = rough.Search(SmallPhoto(smaller(photo.picture, 2), photo.shrink * 2), guess, FIXED, { same }, { half }, isCrowded)
             var best = near
             val doubtful = mutableListOf<Place>()
             for (start in farPlaces(photo, guess, there).sortedBy { far(it, guess) }) {
@@ -194,37 +217,56 @@ internal class Placer(
         /** Moves the photo in small steps, as long as none makes it fit worse. */
         private suspend fun improve(start: Place): Place {
             var best = start
+            val crowd = if (isCrowded) Crowd.busiest(start.pair.there, start.pair.here, small.pixelsPerRadian) else IntRange.EMPTY
             suspend fun moveTo(next: Fitted, isFar: Boolean): Boolean {
                 if (!isPossible(next.view, guess)) return false
                 val pair = compare(photo, next.view, base, ENOUGH / 2) ?: return false
-                // Near the best place the mismatch hardly changes, but the focal length still gets better.
-                if (pair.mismatch >= best.pair.mismatch + ALIKE) return false
-                // Going far away without fitting much better only follows noise.
                 val place = Place(next, pair)
-                if (isFar && place.cost(guess) >= best.cost(guess) + ALIKE) return false
+                // Near the best place the mismatch hardly changes, but the focal length still gets better.
+                if (place.misfit >= best.misfit + ALIKE) return false
+                // Going far away without fitting much better only follows noise.
+                if (isFar && place.toll >= best.toll + ALIKE) return false
                 best = place
                 return true
             }
             // First over large distances.
             val pair = start.pair
-            val shifts = Aligner.align(pair.there, pair.here)
+            // The aligner takes the surroundings along with what it recognises, so there must be nothing of the crowd.
+            fun calm(all: Pyramid) = Crowd.without(crowd, all.levels[0])
+            val shifts = if (isCrowded) {
+                Aligner.align(Pyramid.of(calm(pair.there)), Pyramid.of(calm(pair.here)))
+            } else {
+                Aligner.align(pair.there, pair.here)
+            }
             val view = start.fitted.view
             val structure = Structure.of(pair.there, shifts)
-            moveTo(fit(pair, shifts, structure, before(view.focalPixels), view, guess, focalSureness), isFar = true)
+            val without = pair.area.left + crowd.first..pair.area.left + crowd.last
+            moveTo(fit(pair, shifts, structure, before(view.focalPixels), view, guess, focalSureness, without), isFar = true)
             // Then the last bit, in small steps.
             for (step in 1..MOST_STEPS) {
-                val was = best.pair.mismatch
+                val was = best.misfit
                 val now = best.fitted.view
                 val fine = FineShifts.of(best.pair.there, best.pair.here)
-                if (!moveTo(fit(best.pair, fine, before(now.focalPixels), now, guess, focalSureness), isFar = false)) break
-                if (step >= STEPS && best.pair.mismatch > was - ALIKE) break
+                if (!moveTo(fit(best.pair, fine, before(now.focalPixels), now, guess, focalSureness, without), isFar = false)) break
+                if (step >= STEPS && best.misfit > was - ALIKE) break
             }
             return best
         }
     }
 
-    /** What the photo and the panorama show of the same [area], in columns of the [small] cylinder. */
-    private class Pair(val area: Area, val there: Pyramid, val here: Pyramid, val mismatch: Float, val doubt: Float)
+    /**
+     * What the photo and the panorama show of the same [area], in columns of the [small] cylinder. The rest is what is
+     * left without the columns that fit worst, where somebody may be walking.
+     */
+    private class Pair(
+        val area: Area,
+        val there: Pyramid,
+        val here: Pyramid,
+        val mismatch: Float,
+        val doubt: Float,
+        val restMismatch: Float,
+        val restDoubt: Float,
+    )
 
     /** Null if less than [enough] of the photo's width is shared. */
     private suspend fun compare(photo: SmallPhoto, view: View, base: suspend (Float) -> Copy, enough: Float): Pair? {
@@ -235,8 +277,21 @@ internal class Placer(
         val a = there.luma.cut(area, area.left - there.left)
         val b = here.luma.cut(area, area.left - here.left)
         val noise = NoiseModel.estimate(a)
-        return Pair(area, Pyramid.of(a), Pyramid.of(b), Mismatch.of(a, b, noise), Doubt.of(a, b, noise))
+        val mismatch = Mismatch.columns(a, b, noise)
+        val doubt = Doubt.columns(a, b, noise)
+        val crowd = Crowd.highest(doubt, Doubt.TILE, small.pixelsPerRadian)
+        return Pair(
+            area,
+            Pyramid.of(a),
+            Pyramid.of(b),
+            mismatch.all,
+            doubt.average().toFloat(),
+            mismatch.without(crowd),
+            doubt.filterIndexed { i, _ -> i !in crowd }.average().toFloat(),
+        )
     }
+
+    private fun isNear(view: View, guess: View) = abs(turnBetween(view.attitude.yaw, guess.attitude.yaw)) < NEAR
 
     /** Motion data are never very wrong. */
     private fun isPossible(view: View, guess: View) =
@@ -285,6 +340,7 @@ internal class Placer(
         drawn: View,
         guess: View,
         focalSureness: Double,
+        crowd: IntRange,
     ): Fitted {
         val fit = TurnFit(shifts.dx.size)
         for (i in shifts.dx.indices) {
@@ -292,6 +348,7 @@ internal class Placer(
             val x = minOf(i % shifts.columns * shifts.tile, pair.area.width - 1).toFloat()
             val y = minOf(i / shifts.columns * shifts.tile, pair.area.height - 1).toFloat()
             fit.put(i, pair.area.left + x, pair.area.top + y, shifts.dx[i], shifts.dy[i])
+            if ((pair.area.left + x).toInt() in crowd) continue
             fit.xx[i] = structure.xx[i] * ROUGHLY
             fit.xy[i] = -structure.xy[i] * ROUGHLY
             fit.yy[i] = structure.yy[i] * ROUGHLY
@@ -299,12 +356,22 @@ internal class Placer(
         return fit.fit(before, drawn, guess, focalSureness, 1.0 / small.pixelsPerRadian, LOOSE)
     }
 
-    private fun fit(pair: Pair, shifts: FineShifts, before: View, drawn: View, guess: View, focalSureness: Double): Fitted {
+    /** The [crowd] are columns that say nothing. */
+    private fun fit(
+        pair: Pair,
+        shifts: FineShifts,
+        before: View,
+        drawn: View,
+        guess: View,
+        focalSureness: Double,
+        crowd: IntRange,
+    ): Fitted {
         val fit = TurnFit(shifts.dx.size)
         for (i in shifts.dx.indices) {
             val x = FineShifts.FIRST + i % shifts.columns * FineShifts.TILE
             val y = FineShifts.FIRST + i / shifts.columns * FineShifts.TILE
             fit.put(i, pair.area.left + x, pair.area.top + y, shifts.dx[i], shifts.dy[i])
+            if ((pair.area.left + x).toInt() in crowd) continue
             fit.xx[i] = CAREFULLY * shifts.xx[i].toDouble()
             fit.xy[i] = -CAREFULLY * shifts.xy[i].toDouble()
             fit.yy[i] = CAREFULLY * shifts.yy[i].toDouble()
@@ -348,6 +415,19 @@ internal class Placer(
         /** With more [Mismatch] than this it is worth looking for a better place, and how much it then counts. */
         private const val SURE = 0.1f
         private const val FITTING = 0.3f
+
+        /** The same for what is left without somebody who walks. Of a photo of something else far more differs. */
+        private const val REST_DOUBT = 0.12f
+        private const val REST_MISMATCH = 0.45f
+
+        /** With more of it no small movement helps. */
+        private const val HOPELESS = 0.3f
+
+        /** In degrees: this close to where the motion data see a photo, nobody is taken for a walker. */
+        private const val NEAR = 2f
+
+        /** What the place without a walker must be better by than one that fits as a whole. */
+        private const val CLEARLY = 0.02f
 
         /** What a place must fit better by for each degree that it is further from where the motion data see the photo. */
         private const val AWAY = 0.02f

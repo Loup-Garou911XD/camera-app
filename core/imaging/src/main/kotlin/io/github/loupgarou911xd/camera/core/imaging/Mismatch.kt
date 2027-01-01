@@ -21,12 +21,31 @@ internal object Mismatch {
     /** The mismatch is small if less than about this share of the squares shows anything. */
     private const val FEW = 0.03f
 
-    suspend fun of(a: Luma, b: Luma, noise: NoiseModel): Float {
+    suspend fun of(a: Luma, b: Luma, noise: NoiseModel): Float = columns(a, b, noise).all
+
+    /** What each column of squares adds, where each has as many [rows]. */
+    class Columns(private val weights: FloatArray, private val sums: FloatArray, private val rows: Int) {
+        val all get() = without(IntRange.EMPTY)
+
+        /** The mismatch without [some] of the columns. */
+        fun without(some: IntRange): Float {
+            var weight = 0f
+            var sum = 0f
+            var count = 0
+            for (i in weights.indices) if (i !in some) {
+                weight += weights[i]
+                sum += sums[i]
+                count++
+            }
+            return if (count == 0 || rows == 0) 0f else sum / (weight + FEW * count * rows)
+        }
+    }
+
+    suspend fun columns(a: Luma, b: Luma, noise: NoiseModel): Columns {
         val columns = a.width / TILE
         val rows = a.height / TILE
-        if (columns == 0 || rows == 0) return 0f
-        val weights = FloatArray(rows)
-        val sums = FloatArray(rows)
+        val weights = FloatArray(columns * rows)
+        val sums = FloatArray(columns * rows)
         inRows(rows) { part ->
             for (row in part) for (column in 0 until columns) {
                 var sumA = 0
@@ -54,10 +73,12 @@ internal object Mismatch {
                 if (contrast <= faint) continue
                 val apart = squares / n - meanA * meanA - meanB * meanB - 2 * (products / n - meanA * meanB) - 2 * usual
                 val weight = contrast / (contrast + CONTRAST * faint)
-                weights[row] += weight
-                sums[row] += weight * (apart / contrast).coerceIn(0f, 2f)
+                weights[row * columns + column] = weight
+                sums[row * columns + column] = weight * (apart / contrast).coerceIn(0f, 2f)
             }
         }
-        return sums.sum() / (weights.sum() + FEW * columns * rows)
+        fun add(tiles: FloatArray) =
+            FloatArray(columns) { column -> (0 until rows).sumOf { tiles[it * columns + column].toDouble() }.toFloat() }
+        return Columns(add(weights), add(sums), rows)
     }
 }

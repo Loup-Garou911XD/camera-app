@@ -7,7 +7,8 @@ package io.github.loupgarou911xd.camera.core.imaging
  * meet by chance prove little, and the calm areas between them tell whether it is really the same place.
  */
 internal object Doubt {
-    private const val TILE = 16
+    /** How wide and high a square is, in pixels. */
+    const val TILE = 16
 
     /** Beyond this, squared and in usual differences, a pixel shows something else, and how much does not matter. */
     private const val MOST = 9f
@@ -17,14 +18,24 @@ internal object Doubt {
     private const val LEAST = 0.5f
 
     suspend fun of(a: Luma, b: Luma, noise: NoiseModel): Float {
+        val columns = columns(a, b, noise)
+        return if (columns.isEmpty()) 0f else columns.average().toFloat()
+    }
+
+    /** The same for each column of squares. */
+    suspend fun columns(a: Luma, b: Luma, noise: NoiseModel): FloatArray {
         val columns = a.width / TILE
         val rows = a.height / TILE
-        if (columns == 0 || rows == 0) return 0f
-        val sums = FloatArray(rows)
+        if (rows == 0) return FloatArray(0)
+        val tiles = FloatArray(columns * rows)
         inRows(rows) { part ->
-            for (row in part) for (column in 0 until columns) sums[row] += tile(a, b, noise, column * TILE, row * TILE)
+            for (row in part) for (column in 0 until columns) {
+                tiles[row * columns + column] = tile(a, b, noise, column * TILE, row * TILE)
+            }
         }
-        return sums.sum() / (columns * rows * TILE * TILE)
+        return FloatArray(columns) { column ->
+            (0 until rows).sumOf { tiles[it * columns + column].toDouble() }.toFloat() / (rows * TILE * TILE)
+        }
     }
 
     private fun tile(a: Luma, b: Luma, noise: NoiseModel, left: Int, top: Int): Float {
