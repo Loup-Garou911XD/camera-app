@@ -7,8 +7,14 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
 import android.view.KeyEvent
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -22,6 +28,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -163,6 +172,77 @@ class SoakTest {
                 // Other tests expect the settings as they were.
                 chooseMerging("Auto")
             }
+        }
+    }
+
+    /**
+     * Somebody has to turn the phone to and fro by 150 degrees for a quarter of an hour, in about 30 seconds each time, and rest
+     * for 8 seconds at both ends. At first joining is slow, and a turn in 20 seconds can be too fast.
+     * It runs only by name with `-e turns 10`. The log shows how long saving takes.
+     */
+    @Test
+    fun tenPanoramasInARowAreAllReadable() {
+        val turns = InstrumentationRegistry.getArguments().getString("turns")?.toInt()
+        assumeTrue("Only with the argument turns", turns != null)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            tap("Panorama")
+            val times = mutableListOf<Long>()
+            repeat(turns!!) { taken ->
+                waitForRestAfterATurn()
+                tap("Start panorama")
+                val isOver = hasText("Joining the photos") or hasText("ends early", substring = true)
+                compose.waitUntil("Turn $taken ends", 60_000) {
+                    // Looking all the time would slow down the joining.
+                    SystemClock.sleep(200)
+                    compose.onAllNodes(isOver).fetchSemanticsNodes().isNotEmpty()
+                }
+                val ended = SystemClock.elapsedRealtime()
+                compose.waitUntil("Panorama $taken is saved", 30_000) { photos().size > before.size + taken }
+                times += SystemClock.elapsedRealtime() - ended
+                compose.onNode(hasText("ends early", substring = true)).assertDoesNotExist()
+            }
+            Log.i("SoakTest", "saved after $times ms")
+            val new = photos() - before
+            assertEquals(turns, new.size)
+            for (photo in new) {
+                val picture = resolver.openInputStream(photo)!!.use {
+                    BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 8 })
+                }
+                assertTrue("$photo", picture != null)
+                // An ordinary photo, or half a turn, is not that wide.
+                assertTrue("${picture!!.width} by ${picture.height}", picture.width > picture.height * 5 / 2)
+            }
+        }
+    }
+
+    /** Returns a second after the phone has come to rest, so that there is time for a press before the next turn. */
+    private fun waitForRestAfterATurn() {
+        val sensors = ApplicationProvider.getApplicationContext<Context>().getSystemService(SensorManager::class.java)
+        val rested = CountDownLatch(1)
+        val listener = object : SensorEventListener {
+            private var last: FloatArray? = null
+            private var hasMoved = false
+            private var since = 0L
+
+            override fun onSensorChanged(event: SensorEvent) {
+                val before = last
+                // About half a degree.
+                val isStill = before != null && (0..2).all { abs(event.values[it] - before[it]) < 0.004f }
+                if (!isStill) {
+                    hasMoved = hasMoved || before != null
+                    last = event.values.clone()
+                    since = event.timestamp
+                }
+                if (hasMoved && event.timestamp - since > 1_000_000_000) rested.countDown()
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+        }
+        sensors.registerListener(listener, sensors.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR), SensorManager.SENSOR_DELAY_GAME)
+        try {
+            assertTrue("Nobody turns the phone", rested.await(90, TimeUnit.SECONDS))
+        } finally {
+            sensors.unregisterListener(listener)
         }
     }
 
