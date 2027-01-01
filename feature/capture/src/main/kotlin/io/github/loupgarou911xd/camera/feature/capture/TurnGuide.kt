@@ -47,7 +47,8 @@ enum class End { COMPLETE, TURNED_BACK, STOOD_STILL, TOO_FAST }
  * is in the direction of the turn. Faster than [blurDegreesPerSecond], photos would blur.
  *
  * [on] is told where the phone is now and answers when to take a photo. [took] is told where each photo was really
- * taken. No photo is due while the one before has not arrived.
+ * taken. No photo is due while the one before has not arrived. If the phone goes on meanwhile, the hint is to turn
+ * slower, as it is for blur.
  *
  * Both must be called from one thread. Every photo that was asked for needs a [took], or the caller must end the
  * turn. An end is only reported by [on], so without further calls there is none: the caller needs its own timeout.
@@ -90,7 +91,8 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
     private var tooLow = false
     private var tooHigh = false
     private var leaning = false
-    private var blurredAt: Long? = null
+    private var slowerAt: Long? = null
+    private var slowerGoneAt: Long? = null
     private var hint: Hint? = null
     private var hintSince = 0L
 
@@ -169,9 +171,12 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         // The next place was passed while the camera was still busy with the last photo.
         val heldBack = arrived && takes && past >= viewDegrees / 3
         arrived = false
+        // It is still busy, and much further on that photo would share too little with the one before.
+        val fallsBehind = pending && past > viewDegrees * FAR_PAST
         if (takes) pending = true
         if (end != null) return Advice(false, null, covered, direction, end)
-        show(if (heldBack) Hint.SLOWER else wanted(attitude, first), timeNs)
+        val wanted = wanted(attitude, first)
+        show(if ((heldBack || fallsBehind) && !justGone(timeNs)) Hint.SLOWER else wanted, timeNs)
         return Advice(takes, hint, covered, direction, null)
     }
 
@@ -201,14 +206,18 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         }
     }
 
-    /** A hint stays long enough to be read and spoken. Only the one about blur cannot wait. */
+    /** With every photo the camera can fall behind and catch up, which must not make the hint flicker. */
+    private fun justGone(timeNs: Long) = hint != Hint.SLOWER && slowerGoneAt?.let { timeNs - it < HINT_NS } == true
+
+    /** A hint stays long enough to be read and spoken. Only the one to turn slower cannot wait. */
     private fun show(wanted: Hint?, timeNs: Long) {
-        if (wanted == Hint.SLOWER) blurredAt = timeNs
+        if (wanted == Hint.SLOWER) slowerAt = timeNs
         if (wanted == hint) return
         // At a speed around the limit, no other hint comes in between.
-        val justBlurred = blurredAt?.let { timeNs - it < QUIET_NS } == true
-        if (wanted != null && wanted != Hint.SLOWER && justBlurred) return
+        val justSlower = slowerAt?.let { timeNs - it < QUIET_NS } == true
+        if (wanted != null && wanted != Hint.SLOWER && justSlower) return
         if (hint != null && wanted != Hint.SLOWER && timeNs - hintSince < HINT_NS) return
+        if (hint == Hint.SLOWER) slowerGoneAt = timeNs
         hint = wanted
         hintSince = timeNs
     }
@@ -219,6 +228,12 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
 
         /** Two photos share at least this much of their width. */
         const val LEAST_SHARED = 0.25f
+
+        /**
+         * This much of the view past the last photo, a third being where the next one is due, the phone is ahead of the
+         * camera. Later, a person could not slow down in time.
+         */
+        const val FAR_PAST = 0.5f
 
         /** So many degrees tell the direction. */
         const val DECIDED = 3f

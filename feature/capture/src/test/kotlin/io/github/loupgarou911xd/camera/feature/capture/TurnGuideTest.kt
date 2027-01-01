@@ -169,11 +169,11 @@ class TurnGuideTest {
     fun `no further photo is due until the last one has arrived`() {
         val phone = Phone(latency = null)
         phone.arrive()
-        phone.turn(30f)
+        phone.turn(24f)
         assertEquals(2, phone.photos.size)
         // The next place counts from where the photo was really exposed.
         phone.arrive(at = 20f)
-        phone.turn(6f)
+        phone.turn(12f)
         assertEquals(2, phone.photos.size)
         phone.turn(2f)
         assertEquals(3, phone.photos.size)
@@ -186,17 +186,177 @@ class TurnGuideTest {
         for (sign in listOf(1f, -1f)) {
             val phone = Phone(latency = null)
             phone.arrive()
-            phone.turn(40f * sign)
+            phone.turn(24.8f * sign)
             phone.never(Hint.SLOWER)
+            // While it waits, and not only when the last one arrives.
+            phone.turn(15.2f * sign)
+            assertEquals("Half the view past the last photo", 2.5, phone.shown(Hint.SLOWER).first, 0.03)
+            assertNull(phone.shown(Hint.SLOWER).second)
             phone.arrive(at = 18f * sign)
             phone.hold(0.02)
             assertTrue(phone.last.takesPhoto)
             assertEquals(Hint.SLOWER, phone.last.hint)
-            phone.hold(1.5)
-            val (shown, gone) = phone.shown(Hint.SLOWER)
-            assertEquals(shown + 1, gone!!, 0.03)
             assertNull(phone.ended)
         }
+    }
+
+    @Test
+    fun `slower goes when the camera has caught up, and after a second at the earliest`() {
+        for (waited in listOf(0.2, 3.0)) {
+            val phone = Phone(latency = null)
+            phone.arrive()
+            phone.turn(26f)
+            phone.hold(waited)
+            phone.arrive(at = 18f)
+            val caughtUp = phone.time
+            phone.hold(1.5)
+            val (shown, gone) = phone.shown(Hint.SLOWER)
+            assertEquals("$waited", maxOf(caughtUp, shown + 1), gone!!, 0.03)
+        }
+    }
+
+    @Test
+    fun `a photo held back during a gap in the motion data says slower`() {
+        val phone = Phone(latency = null)
+        phone.arrive()
+        phone.turn(20f)
+        phone.never(Hint.SLOWER)
+        phone.arrive(at = 18f)
+        phone.gap(0.5, 18f)
+        assertTrue(phone.last.takesPhoto)
+        assertEquals(Hint.SLOWER, phone.last.hint)
+    }
+
+    /**
+     * A turn with a camera that has room for two photos. A photo is there [lag] seconds after there is room, and each
+     * one is joined after the one before. Somebody who [obeys] turns at a third of the speed from a second after
+     * "Slower" appears until a second after it has gone.
+     */
+    private inner class SlowCamera(
+        private val view: Float,
+        speed: Float,
+        private val lag: Double,
+        private val secondJoin: Double,
+        private val laterJoins: Double = 1.0,
+        obeys: Boolean = true,
+    ) {
+        private val phone = Phone(view = view, limit = 1_000f, latency = null)
+        private val releases = mutableListOf<Double>()
+        private var joinedAt = 0.0
+        private var open = 0
+        private var taken = 0
+        private var startedAt: Double? = null
+        private var shotAt: Float? = null
+
+        /** When "Slower" appeared and went, unless the turn ended meanwhile. */
+        val slower = mutableListOf<Pair<Double, Double>>()
+        val firstSlower get() = phone.seen.firstOrNull { it.advice.hint == Hint.SLOWER }?.time
+        val end get() = phone.ended!!.advice.end
+        val endedAt get() = phone.ended!!.time
+
+        init {
+            var isDue = true
+            var shownSince: Double? = null
+            var isSlow = false
+            while (phone.ended == null) {
+                isDue = work(isDue)
+                // It begins after a second.
+                phone.call(step, (if (phone.time < 1) 0f else if (isSlow) speed / 3 else speed) / 50)
+                isDue = isDue || phone.last.takesPhoto
+                val now = phone.time
+                val isShown = phone.last.hint == Hint.SLOWER
+                if (isShown && shownSince == null) shownSince = now
+                if (!isShown && shownSince != null && phone.ended == null) {
+                    slower += shownSince to now
+                    shownSince = null
+                }
+                if (obeys) {
+                    if (shownSince != null && now - shownSince >= 1) isSlow = true
+                    if (shownSince == null && (slower.isEmpty() || now - slower.last().second >= 1)) isSlow = false
+                }
+            }
+        }
+
+        /** Returns whether a photo still waits for room. */
+        private fun work(isDue: Boolean): Boolean {
+            val now = phone.time
+            open -= releases.count { it <= now }
+            releases.removeAll { it <= now }
+            val starts = isDue && startedAt == null && open < 2
+            if (starts) {
+                startedAt = now
+                open++
+            }
+            val started = startedAt ?: return isDue
+            if (shotAt == null && now >= started + 0.77 * lag) shotAt = phone.turn
+            if (now >= started + lag) {
+                if (phone.arrive(at = shotAt!!)) joins(now)
+                startedAt = null
+                shotAt = null
+            }
+            return isDue && !starts
+        }
+
+        private fun joins(now: Double) {
+            taken++
+            joinedAt = maxOf(now, joinedAt) + when (taken) {
+                1 -> 0.6
+                2 -> secondJoin
+                else -> laterJoins
+            }
+            // The first photo is kept until the second has been joined.
+            if (taken == 2) releases += joinedAt
+            if (taken >= 2) releases += joinedAt
+        }
+    }
+
+    private val views = listOf(40f, 45f, 52f)
+
+    /** From a quick phone to the emulator. */
+    private val lags = listOf(0.3, 0.5, 0.93)
+
+    @Test
+    fun `slower comes in time to save a turn whose second photo is joined slowly`() {
+        for (view in views) for (lag in lags) for (later in listOf(1.0, 2.0)) for (speed in listOf(5f, 6f, 7f, 7.5f)) {
+            val turn = SlowCamera(view, speed, lag, secondJoin = 3.5, laterJoins = later)
+            assertEquals("view $view, lag $lag, later $later, speed $speed", End.COMPLETE, turn.end)
+        }
+        val ignored = SlowCamera(40f, 7f, 0.93, secondJoin = 3.5, obeys = false)
+        assertEquals("Without slowing down", End.TOO_FAST, ignored.end)
+    }
+
+    /** Such a turn cannot be saved by somebody who needs a second, but the end does not come out of nowhere. */
+    @Test
+    fun `slower comes well before the end even in a quick turn`() {
+        for (view in views) for (lag in lags) {
+            val turn = SlowCamera(view, 12f, lag, secondJoin = 3.5)
+            assertEquals("view $view, lag $lag", End.TOO_FAST, turn.end)
+            assertTrue("view $view, lag $lag", turn.endedAt - turn.firstSlower!! > 1.5)
+        }
+    }
+
+    @Test
+    fun `an ordinary turn brings no slower`() {
+        for (view in views) for (lag in listOf(0.3, 0.5)) for (speed in listOf(5f, 7f, 10f, 12f)) {
+            val turn = SlowCamera(view, speed, lag, secondJoin = 1.0)
+            assertEquals("view $view, lag $lag, speed $speed", End.COMPLETE, turn.end)
+            assertNull("view $view, lag $lag, speed $speed", turn.firstSlower)
+        }
+    }
+
+    @Test
+    fun `slower for a slow camera does not flicker`() {
+        var most = 0
+        for (obeys in listOf(true, false)) for (view in views) for (lag in lags) for (later in listOf(1.0, 2.0)) {
+            for (speed in 8..36) {
+                val turn = SlowCamera(view, speed / 2f, lag, secondJoin = 1.4, laterJoins = later, obeys = obeys)
+                val name = "obeys $obeys, view $view, lag $lag, later $later, speed ${speed / 2f}"
+                for ((shown, gone) in turn.slower) assertTrue("$name: ${turn.slower}", gone - shown > 0.97)
+                for ((a, b) in turn.slower.zipWithNext()) assertTrue("$name: ${turn.slower}", b.first - a.second > 0.97)
+                most = maxOf(most, turn.slower.size)
+            }
+        }
+        assertTrue("It was shown again in some of them", most > 2)
     }
 
     @Test
