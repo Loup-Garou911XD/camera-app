@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package io.github.loupgarou911xd.camera.core.imaging
 
+import java.util.Random
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlinx.coroutines.runBlocking
@@ -160,20 +161,86 @@ class MajorityTest {
         assertTrue("${merger.disputed} blocks", merger.disputed <= 100)
     }
 
+    /** Each look of somebody slow overlaps the next ones, so the blocks around change their minds at different times. */
     @Test
-    fun `with everything in dispute, no more than a quarter is kept`() {
-        val base = scenes.shot(seed = 300)
-        val brighter = Scenes(brightness = 1.6)
-        val others = List(9) { brighter.shot(seed = 301L + it) }
+    fun `somebody slow in four of ten shots leaves no trace`() {
+        for (step in listOf(0.15, 0.3)) for (strength in listOf(0.2, 0.5)) {
+            val left = trace(List(4) { here.copy(x = 300.0 + it * step * RADIUS, strength = strength) } + nobody(6))
+            assertTrue("Steps of $step, strength $strength: $left levels are left", left <= 2)
+        }
+    }
+
+    @Test
+    fun `random walks leave no trace where most shots are clean`() {
+        val random = Random(77)
+        for ((all, walking) in listOf(8 to 3, 10 to 4, 12 to 5)) repeat(8) { number ->
+            val radius = 25.0 + random.nextInt(25)
+            val step = radius * (0.1 + random.nextDouble() * 0.5)
+            val walker = Disc(220.0, 300.0, radius, strength = 0.15 + random.nextDouble() * 0.5)
+            val left = trace(List(walking) { walker.copy(x = walker.x + it * step) } + nobody(all - walking))
+            assertTrue("Walk $number, $walking of $all shots: $left levels are left", left <= 2)
+        }
+    }
+
+    /** Faint rests stay if a block is judged without what is next to it. */
+    @Test
+    fun `a crowd in four of ten shots leaves no trace`() {
+        val random = Random(9)
+        repeat(12) { number ->
+            val busy = setOf(0) + (1..9).shuffled(random).take(3)
+            val discs = List(10) {
+                if (it in busy) Disc(300.0 + random.nextInt(50), 300.0 + random.nextInt(30), 40.0, strength = 0.3 + random.nextDouble() * 0.4) else null
+            }
+            val left = trace(discs)
+            assertTrue("Crowd $number in $busy: $left levels are left", left <= 2)
+        }
+    }
+
+    /** As by headlights. */
+    @Test
+    fun `a shot in other light does not keep a ghost alive`() {
+        val lit = Scenes(brightness = 1.25)
+        for (at in listOf(1, 3)) {
+            val shots = shots(listOf(here) + nobody(9)).toMutableList().also { it[at] = lit.shot(seed = 300L + at) }
+            val merged = merge(shots)
+            val left = ghost(merged, merge(shots(nobody(10)).toMutableList().also { it[at] = shots[at] }))
+            assertTrue("Light in shot $at: $left levels are left", left <= 2)
+        }
+    }
+
+    @Test
+    fun `with the base in other light, everything is as without majority`() {
+        val shots = listOf(Scenes(brightness = 1.25).shot(seed = 300)) + shots(nobody(10)).drop(1)
+        assertSame(merge(shots, majority = false), merge(shots))
+    }
+
+    /** Each differs in less than a quarter, all of them together in far more. */
+    @Test
+    fun `many shots that differ in parts take no more than a quarter and keep no ghost alive`() {
+        val places = listOf(120.0 to 90.0, 320.0 to 90.0, 520.0 to 90.0, 220.0 to 110.0, 420.0 to 110.0)
+        fun odd(number: Int, walker: Disc?): YuvPicture {
+            val shot = scenes.shot(seed = 300L + number, disc = walker)
+            val (x, y) = places.getOrNull(number - 1) ?: return shot
+            val above = scenes.shot(seed = 300L + number, disc = Disc(x, y, 115.0, strength = 0.4))
+            for (row in 0 until 240) for (column in 0 until 640) {
+                shot.y.put(row * shot.yStride + column, above.y.get(row * above.yStride + column))
+            }
+            return shot
+        }
         var taken = 0
-        val merged = merge(listOf(base) + others) { size -> ShortArray(size).also { taken += size } }
+        // The walker overlaps itself in the first shots, so others ask for room before the background is seen there.
+        val merged = merge(List(10) { odd(it, if (it < 3) here.copy(y = 400.0, x = 300.0 + it * 8) else null) }) { size ->
+            ShortArray(size).also { taken += size }
+        }
         // 64 values of brightness and twice 16 of colour for each block.
         assertTrue("$taken values", taken in 1..640 * 480 / 64 / 4 * 96)
-        val alone = merge(listOf(base) + others, majority = false)
-        var changed = 0
-        for ((x, y) in places(8)) if (abs(average(x, y, lumaOf(merged)) - average(x, y, lumaOf(alone))) > 3) changed++
-        assertTrue("$changed blocks changed", changed in 100..1_200)
+        val left = ghost(merged, merge(shots(nobody(10)), majority = false))
+        assertTrue("$left levels are left", left <= 2)
     }
+
+    /** How far two pictures are apart at most. */
+    private fun ghost(one: MergedPicture, other: MergedPicture) =
+        places(8).maxOf { (x, y) -> abs(average(x, y, lumaOf(one)) - average(x, y, lumaOf(other))) }
 
     @Test
     fun `without memory for it, the base stays`() {

@@ -149,9 +149,9 @@ class AreaBrightness private constructor(
         }
 
         /**
-         * How bright dark areas may become, so that room is left for the bright ones. With 0.35, middle tones were
-         * a quarter of a stop too dark instead of a sixth, but windows and skies had a sixth more fine texture.
-         * From 0.65 on, bright windows lose detail.
+         * How bright dark areas may become, so that room is left for the bright ones. In three realistic
+         * scenes, 0.35 made middle tones a quarter of a stop too dark instead of a sixth, but left a sixth more fine
+         * texture in windows and skies. In the drawn room of the tests, bright windows lose detail from 0.65 on.
          */
         private const val CEILING = 0.55f
 

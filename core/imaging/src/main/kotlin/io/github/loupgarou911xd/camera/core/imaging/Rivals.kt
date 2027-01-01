@@ -2,6 +2,7 @@
 package io.github.loupgarou911xd.camera.core.imaging
 
 import kotlin.math.abs
+import kotlin.math.sign
 import kotlin.math.sqrt
 
 /**
@@ -13,9 +14,16 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
         /** For each block its brightness, then both colours. 16 bits hold more shots than can be added. */
         val sums = memory(size * VALUES)
 
-        /** One bit for each shot in the group. */
+        /** One bit for each shot in the sums. */
         val members = ShortArray(size)
         val votes = ByteArray(size)
+
+        /** How many more shots were added to the sums than did not fit them or what is next to them. */
+        val purity = ByteArray(size)
+
+        /** One bit for each shot that differed from the base, and its averages, to count at the end who looks like the group. */
+        val seen = ShortArray(size)
+        val looks = ByteArray(size * SHOTS * CHANNELS)
 
         /** The sum of what the averages of its shots differ from the base by. */
         val difference = FloatArray(size)
@@ -42,18 +50,28 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
     fun portion(place: Int) = portions[place / PORTION]!!
     fun members(place: Int) = portion(place).members[place % PORTION].toInt() and 0xFFFF
 
-    /** Gives a block an empty group if there is room. Not to be called from several threads. */
-    fun make(block: Int) {
-        if (isFull || taken == most) return
+    /** Gives a block an empty group, or false if there is no room. Not to be called from several threads. */
+    fun make(block: Int): Boolean {
+        if (isFull || taken == most) return false
         if (taken % PORTION == 0) {
             try {
                 portions[taken / PORTION] = Portion(minOf(PORTION, most - taken), memory)
             } catch (_: OutOfMemoryError) {
                 isFull = true
-                return
+                return false
             }
         }
         places[block] = taken++
+        return true
+    }
+
+    /** Gives the place of one block to another, which starts anew. */
+    fun handOver(from: Int, to: Int) {
+        val place = places[from]
+        places[from] = NO_GROUP
+        places[to] = place
+        portion(place).votes[place % PORTION] = 0
+        portion(place).seen[place % PORTION] = 0
     }
 
     companion object {
@@ -62,13 +80,23 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
         const val COLOUR = 16
         const val VALUES = LUMA + 2 * COLOUR
         const val PORTION = 2_048
+
+        /** As many as can be added to a base. */
+        const val SHOTS = Merger.MOST - 1
+        const val CHANNELS = 3
+
+        /** Fits into 8 bits: exact for small differences, rougher for large ones, where it matters less. */
+        fun packed(difference: Float) = Math.round(sqrt(abs(difference)) * FINE * sign(difference)).coerceIn(-127, 127).toByte()
+        fun unpacked(look: Byte) = (look / FINE).let { it * abs(it) }
+        private const val FINE = 7.9f
     }
 }
 
 /**
  * Lets most shots decide what each block shows. Shots that do not fit the base form a group of their own. One that
  * fits neither takes a vote from the group, and replaces it when none is left. So the background is found even if the
- * first shots that differ from the base differ from each other.
+ * first shots that differ from the base differ from each other. How many shots look like the group is counted at the
+ * end, because those before it was replaced count as well.
  */
 internal class Majority(
     private val width: Int,
@@ -91,29 +119,52 @@ internal class Majority(
 
     /** What the current shot is to each block. In the end, whether its group is shown. */
     private val stance = ByteArray(columns * rows)
+    private val usual = arrayOfNulls<Usual>(Merger.MOST)
 
     /** A shot after it was judged against the base. [number] starts at 1. */
     class Shot(val number: Int, val y: ByteArray, val u: ByteArray, val v: ByteArray, val blocks: Blocks, val usual: Usual)
 
     suspend fun add(shot: Shot) {
-        val isDisputed = BooleanArray(rows)
-        inRows(rows) { part -> for (row in part) isDisputed[row] = compareWithBase(shot.blocks, row) }
-        if (isDisputed.none { it }) return
+        val disputes = IntArray(rows)
+        inRows(rows) { part -> for (row in part) disputes[row] = compareWithBase(shot.blocks, row) }
+        // In other light or knocked. Or the base is, and then no part of the picture should follow the others.
+        if (disputes.sum() > stance.size / 4) return
+        usual[shot.number] = shot.usual
+        inRows(rows) { part ->
+            for (i in part.first * columns until (part.last + 1) * columns) if (stance[i] == FITS) agreeing[i]++
+        }
+        if (disputes.all { it == 0 }) return
         inRows(rows) { part -> for (row in part) for (column in 0 until columns) fit(shot, row * columns + column) }
         inRows(rows) { part ->
-            for (row in part) if (isDisputed[row]) for (column in 0 until columns) {
+            for (row in part) if (disputes[row] > 0) for (column in 0 until columns) {
                 val i = row * columns + column
-                if (stance[i] == DIFFERS && joins(shot, column, row)) stance[i] = JOINS
+                if (stance[i] == DIFFERS && isLikeGroup(i)) stance[i] = if (isQuietBeside(shot, column, row)) JOINS else RESEMBLES
             }
         }
-        // One after the other, so that the same blocks get the last places each time.
-        for (i in stance.indices) if (stance[i] == DIFFERS && rivals.place(i) == Rivals.NO_GROUP) rivals.make(i)
-        inRows(rows) { part -> for (row in part) if (isDisputed[row]) for (column in 0 until columns) vote(shot, column, row) }
+        makeRoom()
+        inRows(rows) { part -> for (row in part) if (disputes[row] > 0) for (column in 0 until columns) vote(shot, column, row) }
     }
 
-    /** True if the shot differs from the base somewhere in the row. */
-    private fun compareWithBase(blocks: Blocks, row: Int): Boolean {
-        var isDisputed = false
+    /** One block after the other, so that the same ones get the last places each time. */
+    private fun makeRoom() {
+        var lost = 0
+        for (i in stance.indices) {
+            if (stance[i] != DIFFERS || rivals.place(i) != Rivals.NO_GROUP || rivals.make(i)) continue
+            while (lost < stance.size && !hasLost(lost)) lost++
+            if (lost == stance.size) return
+            rivals.handOver(lost, i)
+        }
+    }
+
+    /** True where a passing difference is over: this shot fits the base again, as most did. */
+    private fun hasLost(i: Int): Boolean {
+        val place = rivals.place(i)
+        return stance[i] == FITS && place != Rivals.NO_GROUP && rivals.portion(place).votes[place % Rivals.PORTION] < agreeing[i]
+    }
+
+    /** In how many blocks of the row the shot differs from the base. */
+    private fun compareWithBase(blocks: Blocks, row: Int): Int {
+        var disputes = 0
         for (column in 0 until columns) {
             val i = row * columns + column
             stance[i] = when {
@@ -122,10 +173,9 @@ internal class Majority(
                 blocks.calm[i] >= ENOUGH && isQuietAround(blocks, column, row) -> FITS
                 else -> DIFFERS
             }
-            if (stance[i] == FITS) agreeing[i]++
-            if (stance[i] == DIFFERS) isDisputed = true
+            if (stance[i] == DIFFERS) disputes++
         }
-        return isDisputed
+        return disputes
     }
 
     /**
@@ -152,13 +202,27 @@ internal class Majority(
         val portion = rivals.portion(place)
         val at = place % Rivals.PORTION
         val blocks = shot.blocks
+        portion.fit[at] = fit(i, shot.usual, blocks.difference[i], blocks.differenceU[i], blocks.differenceV[i])
+    }
+
+    /** How well averages that differ from the base by this much fit the group of a block. */
+    private fun fit(i: Int, usual: Usual, difference: Float, differenceU: Float, differenceV: Float): Float {
+        val place = rivals.place(i)
+        val portion = rivals.portion(place)
+        val at = place % Rivals.PORTION
         val count = rivals.members(place).countOneBits()
+        val bin = bin(i)
         val excess = maxOf(
-            abs(blocks.difference[i] - portion.difference[at] / count) / shot.usual.ofY(bin(i), portion, at),
-            abs(blocks.differenceU[i] - portion.differenceU[at] / count) / shot.usual.ofU(bin(i), portion, at),
-            abs(blocks.differenceV[i] - portion.differenceV[at] / count) / shot.usual.ofV(bin(i), portion, at),
+            abs(difference - portion.difference[at] / count) / usual.ofY(bin, portion, at),
+            abs(differenceU - portion.differenceU[at] / count) / usual.ofU(bin, portion, at),
+            abs(differenceV - portion.differenceV[at] / count) / usual.ofV(bin, portion, at),
         )
-        portion.fit[at] = Merger.calm(excess)
+        return Merger.calm(excess)
+    }
+
+    private fun isLikeGroup(i: Int): Boolean {
+        val place = rivals.place(i)
+        return place != Rivals.NO_GROUP && rivals.portion(place).fit[place % Rivals.PORTION] >= ENOUGH
     }
 
     /** As bright as the group, which can be far from the base. */
@@ -177,10 +241,9 @@ internal class Majority(
     private fun Usual.ofV(bin: Int, portion: Rivals.Portion, at: Int) =
         v(bin, portion.contrast[at].toInt() and 0xFF, portion.spreadV[at])
 
-    /** Judges a block against its group like one against the base: with what is around it. */
-    private fun joins(shot: Shot, column: Int, row: Int): Boolean {
+    /** For a block that looks like its group. As with the base, something next to it may reach into it with a few pixels. */
+    private fun isQuietBeside(shot: Shot, column: Int, row: Int): Boolean {
         val own = rivals.place(row * columns + column)
-        if (own == Rivals.NO_GROUP || rivals.portion(own).fit[own % Rivals.PORTION] < ENOUGH) return false
         val blocks = shot.blocks
         var sum = 0f
         var sumU = 0f
@@ -222,29 +285,61 @@ internal class Majority(
     private fun vote(shot: Shot, column: Int, row: Int) {
         val i = row * columns + column
         val place = rivals.place(i)
-        if (place == Rivals.NO_GROUP || stance[i] != JOINS && stance[i] != DIFFERS) return
+        if (place == Rivals.NO_GROUP || stance[i] == FITS || stance[i] == ABSENT) return
         val portion = rivals.portion(place)
         val at = place % Rivals.PORTION
-        val isNew = stance[i] == DIFFERS
-        if (!isNew) {
-            portion.votes[at]++
-        } else {
+        remember(shot, i, portion, at)
+        if (stance[i] != JOINS) portion.purity[at]--
+        if (stance[i] == DIFFERS) {
             portion.votes[at]--
             if (portion.votes[at] > 0) return
-            // The shots of the old group are gone with their sums, so they no longer count.
-            portion.votes[at] = 1
+            portion.votes[at] = 0
+        }
+        portion.votes[at]++
+        // Either a shot that is turned away or the sums have a few pixels of somebody next door. What fits more often stays.
+        val isNew = stance[i] == DIFFERS || portion.purity[at] <= 0
+        if (stance[i] == RESEMBLES && !isNew) return
+        if (isNew) {
+            portion.purity[at] = 0
             portion.members[at] = 0
             portion.difference[at] = 0f
             portion.differenceU[at] = 0f
             portion.differenceV[at] = 0f
             portion.sums.fill(0, at * Rivals.VALUES, (at + 1) * Rivals.VALUES)
         }
+        portion.purity[at]++
         portion.members[at] = (portion.members[at].toInt() or (1 shl shot.number)).toShort()
         portion.difference[at] += shot.blocks.difference[i]
         portion.differenceU[at] += shot.blocks.differenceU[i]
         portion.differenceV[at] += shot.blocks.differenceV[i]
         sum(shot, column, row, portion.sums, at * Rivals.VALUES)
         if (isNew) describe(portion, at)
+    }
+
+    private fun remember(shot: Shot, i: Int, portion: Rivals.Portion, at: Int) {
+        val look = (at * Rivals.SHOTS + shot.number - 1) * Rivals.CHANNELS
+        portion.looks[look] = Rivals.packed(shot.blocks.difference[i])
+        portion.looks[look + 1] = Rivals.packed(shot.blocks.differenceU[i])
+        portion.looks[look + 2] = Rivals.packed(shot.blocks.differenceV[i])
+        portion.seen[at] = (portion.seen[at].toInt() or (1 shl shot.number)).toShort()
+    }
+
+    /** How many of the shots that differed from the base look like the group, whether they are in the sums or not. */
+    private fun supporters(i: Int): Int {
+        val place = rivals.place(i)
+        val portion = rivals.portion(place)
+        val at = place % Rivals.PORTION
+        var count = 0
+        for (number in 1..Rivals.SHOTS) {
+            if (portion.seen[at].toInt() shr number and 1 == 0) continue
+            val look = (at * Rivals.SHOTS + number - 1) * Rivals.CHANNELS
+            val fit = fit(
+                i, usual[number]!!,
+                Rivals.unpacked(portion.looks[look]), Rivals.unpacked(portion.looks[look + 1]), Rivals.unpacked(portion.looks[look + 2]),
+            )
+            if (fit >= ENOUGH) count++
+        }
+        return count
     }
 
     private fun sum(shot: Shot, column: Int, row: Int, into: ShortArray, start: Int) {
@@ -306,8 +401,7 @@ internal class Majority(
         if (rivals.taken == 0) return
         inRows(rows) { part ->
             for (i in part.first * columns until (part.last + 1) * columns) {
-                val place = rivals.place(i)
-                stance[i] = if (place != Rivals.NO_GROUP && rivals.members(place).countOneBits() > agreeing[i]) WON else FITS
+                stance[i] = if (rivals.place(i) != Rivals.NO_GROUP && supporters(i) > agreeing[i]) WON else FITS
             }
         }
         inRows(rows) { part ->
@@ -376,7 +470,10 @@ internal class Majority(
         const val FITS: Byte = 0
         const val DIFFERS: Byte = 1
         const val JOINS: Byte = 2
-        const val ABSENT: Byte = 3
-        const val WON: Byte = 4
+
+        /** Looks like the group, but not what is next to it. */
+        const val RESEMBLES: Byte = 3
+        const val ABSENT: Byte = 4
+        const val WON: Byte = 5
     }
 }
