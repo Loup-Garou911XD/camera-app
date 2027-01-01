@@ -22,8 +22,7 @@ interface ShotMerge {
     /** How long each shot of the last night photo took if merging was slower than the shutter, for all screens. */
     val shotTime: MutableStateFlow<Duration?>
 
-    /** With [majority], most shots decide where something moved, instead of the one the others are laid over. */
-    fun begin(majority: Boolean = false): ShotStack
+    fun begin(): ShotStack
 }
 
 /** How a merged picture is brightened. */
@@ -52,11 +51,11 @@ interface ShotStack {
 class MergedShots : ShotMerge {
     override val shotTime = MutableStateFlow<Duration?>(null)
 
-    override fun begin(majority: Boolean): ShotStack = Stack(majority)
+    override fun begin(): ShotStack = Stack()
 
     private class Shot(val frame: CapturedFrame, val picture: YuvPicture, val pyramid: Pyramid)
 
-    private class Stack(private val majority: Boolean) : ShotStack {
+    private class Stack : ShotStack {
         private val waiting = mutableListOf<Shot>()
         private var merger: Merger? = null
         private var spare: Pyramid? = null
@@ -85,7 +84,7 @@ class MergedShots : ShotMerge {
 
         private suspend fun start(): Merger {
             val base = waiting.maxBy { sharpness(it.pyramid) }
-            val merger = Merger(base.picture, base.pyramid, majority)
+            val merger = Merger(base.picture, base.pyramid)
             for (shot in waiting) if (shot !== base) merger.add(shot.picture, shot.pyramid)
             // A base without any others is read only when the merge is finished.
             if (waiting.size > 1) {

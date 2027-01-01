@@ -72,13 +72,11 @@ class MergeControllerTest {
         var fails = false
         var adding: CompletableDeferred<Unit>? = null
         val looks = mutableListOf<Look>()
-        val majorities = mutableListOf<Boolean>()
         override val shotTime = MutableStateFlow<Duration?>(null)
 
-        override fun begin(majority: Boolean) = object : ShotStack {
+        override fun begin() = object : ShotStack {
             init {
                 stacks++
-                majorities += majority
             }
 
             override var shots = 0
@@ -505,24 +503,6 @@ class MergeControllerTest {
     }
 
     @Test
-    fun `most shots decide only in a night photo taken lying still`() = runTest {
-        for ((choice, isStill) in listOf(MergeChoice.NIGHT to true, MergeChoice.NIGHT to false, MergeChoice.HDR to true, MergeChoice.HDR to false)) {
-            merge.majorities.clear()
-            settings.settings.value = AppSettings(merge = choice)
-            val viewModel = started()
-            see(dark)
-            // Without a gyroscope, nothing is ever heard of it.
-            if (isStill) lieStill(viewModel)
-            viewModel.onShutter()
-            runCurrent()
-            assertEquals("$choice, still $isStill", listOf(choice == MergeChoice.NIGHT && isStill), merge.majorities)
-            viewModel.onStop()
-            advanceTimeBy(5_000)
-            runCurrent()
-        }
-    }
-
-    @Test
     fun `a phone taken up between the press and the plan gets the plan for the hand`() = runTest {
         settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
         val viewModel = started()
@@ -535,7 +515,6 @@ class MergeControllerTest {
         rest.complete(Unit)
         runCurrent()
         assertEquals(NightPlanner.plan(dark, isStill = false, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
-        assertEquals(listOf(false), merge.majorities)
         shots(5, everyMs = 1_000)
         assertEquals(0, saver.jobs.size)
         // Lying still, it would go on for ten seconds.

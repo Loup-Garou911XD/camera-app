@@ -34,7 +34,6 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.time.Clock
 import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
@@ -114,7 +113,6 @@ class MergedPhotoTest {
         override suspend fun update(change: (AppSettings) -> AppSettings) = settings.update(change)
     }
     private val merged = AtomicInteger()
-    private val majorities = CopyOnWriteArrayList<Boolean>()
     private var viewModel: CaptureViewModel? = null
 
     /** Merges as usual and counts the shots. */
@@ -122,9 +120,8 @@ class MergedPhotoTest {
         private val real = MergedShots()
         override val shotTime = real.shotTime
 
-        override fun begin(majority: Boolean): ShotStack {
-            majorities += majority
-            val stack = real.begin(majority)
+        override fun begin(): ShotStack {
+            val stack = real.begin()
             return object : ShotStack by stack {
                 override suspend fun add(frame: CapturedFrame) {
                     stack.add(frame)
@@ -252,7 +249,7 @@ class MergedPhotoTest {
     }
 
     @Test
-    fun lyingStillMostShotsDecideAndTheTimeIsKnown() = runBlocking {
+    fun lyingStillTheTimeIsKnown() = runBlocking {
         light.value = AS_MANY
         ready(forMerging = true)
         assertNull("0.4 s in the hand", state.merge.seconds)
@@ -270,7 +267,6 @@ class MergedPhotoTest {
         still.cancel()
         until("The photo", 30_000) { photos().size == 1 }
         Log.i("MergedPhoto", "lying still: ${merged.get()} shots, ${merge.shotTime.value} each, saved ${SystemClock.elapsedRealtime() - end} ms after the last")
-        assertEquals(listOf(true), majorities)
         assertEquals(plan.shots, merged.get())
         assertNull(state.message)
     }

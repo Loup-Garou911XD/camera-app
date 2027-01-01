@@ -12,27 +12,15 @@ import kotlin.math.sqrt
 /** How the phone was held for one shot, compared with the first: moved in pixels and turned in degrees. */
 data class Pose(val dx: Double = 0.0, val dy: Double = 0.0, val degrees: Double = 0.0)
 
-/**
- * A disc that is brighter than what is behind it, or as bright if [brightness] is null, and redder by [tint]. With less
- * [strength] than 1, what is behind it shines through, and it fades out over [soft] pixels at its edge.
- */
+/** A disc that is brighter than what is behind it, or as bright if [brightness] is null, and redder by [tint]. */
 data class Disc(
     val x: Double,
     val y: Double,
     val radius: Double,
     val brightness: Double? = 170.0,
     val tint: Double = 0.0,
-    val strength: Double = 1.0,
-    val soft: Double = 0.0,
 ) {
     fun covers(x: Double, y: Double) = hypot(x - this.x, y - this.y) < radius
-
-    /** How much of what is behind it a place hides, from 0 to 1. */
-    fun hides(x: Double, y: Double) = when {
-        !covers(x, y) -> 0.0
-        soft == 0.0 -> strength
-        else -> strength * minOf((radius - hypot(x - this.x, y - this.y)) / soft, 1.0)
-    }
 }
 
 /**
@@ -46,8 +34,7 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
 
     /** Brightness at a place in the scene, which goes on beyond the picture. */
     fun luma(x: Double, y: Double, disc: Disc? = null): Double {
-        val hidden = if (disc?.brightness != null) disc.hides(x, y) else 0.0
-        if (hidden > 0) return disc!!.brightness!! * brightness * hidden + luma(x, y) * (1 - hidden)
+        if (disc?.brightness != null && disc.covers(x, y)) return disc.brightness * brightness
         if (x < skyWidth && y < skyHeight) return SKY * brightness
         val soft = 45 * noise(x / 60, y / 60) + 30 * noise(x / 17 + 100, y / 17) + 18 * noise(x / 6, y / 6 + 50)
         val edge = if (floor(x / 83).toInt() + floor(y / 71).toInt() and 1 == 0) 25.0 else 0.0
@@ -57,7 +44,7 @@ class Scenes(val width: Int = 640, val height: Int = 480, private val brightness
     fun u(x: Double, y: Double) = 128 + 30 * (noise(x / 90 + 7, y / 90) - 0.5)
 
     fun v(x: Double, y: Double, disc: Disc? = null) =
-        128 + 40 * (noise(x / 80, y / 80 + 31) - 0.5) + if (disc != null) disc.tint * disc.hides(x, y) else 0.0
+        128 + 40 * (noise(x / 80, y / 80 + 31) - 0.5) + if (disc?.covers(x, y) == true) disc.tint else 0.0
 
     /** Where the content at ([x], [y]) of the first shot is in a shot with this pose. */
     fun moved(x: Double, y: Double, pose: Pose): Pair<Double, Double> {

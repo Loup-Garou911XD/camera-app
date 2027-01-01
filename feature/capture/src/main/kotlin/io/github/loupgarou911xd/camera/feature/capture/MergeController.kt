@@ -177,14 +177,7 @@ class MergeController internal constructor(
     }
 
     /** The [shots] are all alike and end after [limit] at the latest. */
-    private class Shots(
-        val exposure: ManualExposure,
-        val shots: Int,
-        val limit: Duration,
-        val look: Look,
-        /** In the hand the shots are short, and people are solid in them. */
-        val majority: Boolean = false,
-    ) {
+    private class Shots(val exposure: ManualExposure, val shots: Int, val limit: Duration, val look: Look) {
         val shutter get() = exposure.shutterNs.nanoseconds
 
         /** How long they will take if each needs [shotTime] to be merged, or null if that is hardly worth telling. */
@@ -195,7 +188,7 @@ class MergeController internal constructor(
     private fun nightShots(readings: CameraReadings, isStill: Boolean, lens: LensCapabilities): Shots? {
         val plan = NightPlanner.plan(readings, isStill, lens) ?: return null
         val limit = if (isStill) STILL_LIMIT else HELD_LIMIT
-        return Shots(plan.exposure, plan.shots, limit, Look.Night(plan.gain, plan.mostGain), majority = isStill)
+        return Shots(plan.exposure, plan.shots, limit, Look.Night(plan.gain, plan.mostGain))
     }
 
     private fun hdrShots(readings: CameraReadings, lens: LensCapabilities): Shots? {
@@ -223,7 +216,7 @@ class MergeController internal constructor(
         val tilt = context.tiltForPhoto()
         val seconds = if (kind == MergeKind.NIGHT) plan.seconds(merge.shotTime.value) else null
         running.value = Running(0f, seconds)
-        val stack = merge.begin(plan.majority)
+        val stack = merge.begin()
         val adding = Mutex()
         val firstShot = CompletableDeferred<Unit>()
         var description: PhotoJob? = null
