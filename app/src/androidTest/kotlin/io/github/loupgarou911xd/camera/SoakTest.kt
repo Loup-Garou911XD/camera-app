@@ -177,8 +177,8 @@ class SoakTest {
 
     /**
      * Somebody has to turn the phone to and fro by 150 degrees for a quarter of an hour, in about 30 seconds each time, and rest
-     * for 8 seconds at both ends. At first joining is slow, and a turn in 20 seconds can be too fast.
-     * It runs only by name with `-e turns 10`. The log shows how long saving takes.
+     * for 8 seconds at both ends. At first joining is slow. Who turns in 20 seconds then has to heed "Slower", which a
+     * script does not. It runs only by name with `-e turns 10`. The log shows how long saving takes.
      */
     @Test
     fun tenPanoramasInARowAreAllReadable() {

@@ -59,7 +59,8 @@ Delete the photos and videos you took when you are done.
 
 - [ ] A turn of 180 degrees by hand, upright and sideways, to either side, gives one photo without visible joins, with a straight horizon and nothing missing or twice.
 - [ ] Each rear lens that offers panoramas can be joined. A lens that bends straight lines by a few percent can make the second photo not fit.
-- [ ] The first panorama after the app starts is complete at an ordinary speed, in about 20 seconds. Joining is slowest then, and a busy phone can end the turn as too fast without "Slower" before it.
+- [ ] The first turn after an installation, in about 20 seconds, is complete. Joining is slowest then. If the phone falls behind, "Slower" appears well before the turn could end as too fast, and slowing down saves it.
+- [ ] Write down how long joining one photo takes in real places, for example a street with trees and a room: the second photo of the first turn, and the later ones. It is the time from the light vibration until the strip grows. On the emulator it is 2.4 to 2.9 seconds for the second and 0.8 to 3.4 for the later ones. If "Slower" shows with nearly every photo at an ordinary speed, joining is too slow for that phone.
 - [ ] Indoors, with furniture one metre away, the joins are acceptable.
 - [ ] In dim light "Slower" appears before the photos blur.
 - [ ] Standing still with the phone in the hand ends the turn after about 10 seconds, although the hand sways.
