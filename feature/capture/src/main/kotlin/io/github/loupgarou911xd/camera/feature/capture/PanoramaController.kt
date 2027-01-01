@@ -257,7 +257,7 @@ class PanoramaController internal constructor(
             val readings = try {
                 context.engine.settle() ?: CameraReadings(null, null, null)
             } catch (_: EngineException) {
-                end()
+                end(R.string.panorama_not_started)
                 return false
             }
             val fixed = fixed(readings, lens)

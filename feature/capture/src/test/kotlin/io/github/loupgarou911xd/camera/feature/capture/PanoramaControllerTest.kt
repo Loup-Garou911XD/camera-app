@@ -672,6 +672,8 @@ class PanoramaControllerTest {
         runCurrent()
         settling.completeExceptionally(EngineException(FailureReason.DEVICE_ERROR))
         runCurrent()
+        assertEquals(1, lost.context.shots.size)
+        assertEquals(listOf(notStarted), lost.context.messages)
         lost.assertSaidThatItEnds("a camera that fails at once")
         assertTrue(lost.states.any { it.isOrdinary })
 
