@@ -107,7 +107,7 @@ internal class Placer(
         before: (Float) -> View,
         base: suspend (Float) -> Copy,
     ): Fitted? {
-        val search = Search(photo, guess, focalSureness, before, base, isCrowded = false)
+        val search = Search(photo, guess, focalSureness, before, base = base)
         val near = search.from(guess)
         // Other places are of interest only if this one is doubtful, far away or fits badly.
         val found = if (near != null && near.isGood && near.cost(guess) < GOOD) near else search.elsewhere(near)
@@ -117,7 +117,9 @@ internal class Placer(
             // Perhaps only somebody who walks along fits there. The level lines do not walk, so height and roll are kept.
             val like = (found?.view ?: guess).attitude
             val start = View(Attitude.of(guess.attitude.yaw, like.pitch, like.roll), guess.focalPixels)
-            val rest = Search(photo, guess, focalSureness, before, base, isCrowded = true).from(start)
+            // What is left is too little to measure the lens by.
+            val rest = Search(photo, guess, FIXED, before, isCrowded = true, base).from(start)
+                ?.let { Place(Fitted(it.view, focalSureness), it.pair) }
             val least = if (found?.isPlausible == true) CLEARLY else 0f
             val isBetter = rest != null && rest.isGoodWithoutCrowd &&
                 (found == null || rest.costWithoutCrowd(guess) < found.costWithoutCrowd(guess) - least)
@@ -171,8 +173,8 @@ internal class Placer(
         private val guess: View,
         private val focalSureness: Double,
         private val before: (Float) -> View,
+        private val isCrowded: Boolean = false,
         private val base: suspend (Float) -> Copy,
-        private val isCrowded: Boolean,
     ) {
         private val Place.misfit get() = if (isCrowded) pair.restMismatch else pair.mismatch
         private val Place.toll get() = if (isCrowded) costWithoutCrowd(guess) else cost(guess)
@@ -192,7 +194,7 @@ internal class Placer(
             val there = base(guess.focalPixels)
             val half = smaller(there, 2, there.left, there.left + there.luma.width)
             val same = before(guess.focalPixels)
-            val search = rough.Search(SmallPhoto(smaller(photo.picture, 2), photo.shrink * 2), guess, FIXED, { same }, { half }, isCrowded)
+            val search = rough.Search(SmallPhoto(smaller(photo.picture, 2), photo.shrink * 2), guess, FIXED, { same }) { half }
             var best = near
             val doubtful = mutableListOf<Place>()
             for (start in farPlaces(photo, guess, there).sortedBy { far(it, guess) }) {
@@ -416,8 +418,13 @@ internal class Placer(
         private const val SURE = 0.1f
         private const val FITTING = 0.3f
 
-        /** The same for what is left without somebody who walks. Of a photo of something else far more differs. */
+        /**
+         * The same for what is left without somebody who walks. With 0.1, 1 of 12 turns in front of a plain wall ended
+         * early, and with 0.15, 2 of 33 photos of something else were taken in a pale room, instead of none.
+         */
         private const val REST_DOUBT = 0.12f
+
+        /** With 0.35, 1 of 12 turns in front of faint texture ended early. Real photos of something else had 0.96 or more. */
         private const val REST_MISMATCH = 0.45f
 
         /** With more of it no small movement helps. */
@@ -426,7 +433,10 @@ internal class Placer(
         /** In degrees: this close to where the motion data see a photo, nobody is taken for a walker. */
         private const val NEAR = 2f
 
-        /** What the place without a walker must be better by than one that fits as a whole. */
+        /**
+         * What the place without a walker must be better by than one that fits as a whole. With 0, twice as many photos
+         * were wrong in a pale room, 8 of 289, and with 0.05, 10 instead of 2 of 528 went along with the walker.
+         */
         private const val CLEARLY = 0.02f
 
         /** What a place must fit better by for each degree that it is further from where the motion data see the photo. */
