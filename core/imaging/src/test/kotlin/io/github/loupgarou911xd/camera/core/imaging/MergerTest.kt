@@ -158,7 +158,7 @@ class MergerTest {
     fun `without memory for smoothing the merged picture is kept as it is`() {
         val shots = List(6) { scenes.shot(seed = 80L + it, disc = disc(it)) }
         fun merged(copy: (ShortArray) -> ShortArray) = runBlocking {
-            val merger = Merger(shots[0], Pyramid.of(shots[0]), copy)
+            val merger = Merger(shots[0], Pyramid.of(shots[0]), copy = copy)
             for (shot in shots.drop(1)) merger.add(shot, Pyramid.of(shot))
             merger.finish()
         }
