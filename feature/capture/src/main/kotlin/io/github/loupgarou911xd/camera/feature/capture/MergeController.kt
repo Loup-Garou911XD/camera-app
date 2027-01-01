@@ -248,7 +248,9 @@ class MergeController internal constructor(
             launch {
                 // Getting ready takes time too, but nothing is seen while it does.
                 if (withTimeoutOrNull(FIRST_SHOT + plan.shutter) { firstShot.await() } != null) delay(plan.limit)
-                isAtLimit = ending.complete(Unit)
+                // Set first, because whoever waits for the end may go on before complete returns.
+                isAtLimit = !ending.isCompleted
+                ending.complete(Unit)
             }
             launch {
                 context.host.heat.first { it == Heat.CRITICAL }

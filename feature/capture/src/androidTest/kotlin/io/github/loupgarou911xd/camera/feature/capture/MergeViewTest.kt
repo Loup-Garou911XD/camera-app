@@ -10,6 +10,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
@@ -24,6 +25,7 @@ import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -122,16 +124,18 @@ class MergeViewTest {
     fun theButtonShowsHowLongANightPhotoTakes() {
         val night = MergeState(isOffered = true, next = MergeKind.NIGHT)
         state = state.copy(merge = night.copy(seconds = 3))
-        compose.onNodeWithText("3 s").assertIsDisplayed()
         val label = "Night and HDR: Auto. The next photo will be a night photo."
         val button = compose.onNodeWithContentDescription("$label It takes about 3 seconds.").assertIsDisplayed().fetchSemanticsNode()
         // TalkBack would speak up by itself whenever one of these changes.
         assertFalse(SemanticsProperties.LiveRegion in button.config || SemanticsProperties.StateDescription in button.config)
+        // The label says the time, so the figures below the symbol must not say it again.
+        assertFalse("${button.config}", SemanticsProperties.Text in button.config)
+        assertEquals("3 s", note().let(::layoutOf).layoutInput.text.text)
         state = state.copy(merge = night.copy(seconds = 1))
         compose.onNodeWithContentDescription("$label It takes about 1 second.").assertIsDisplayed()
         state = state.copy(merge = night)
         compose.onNodeWithContentDescription(label).assertIsDisplayed()
-        compose.onNodeWithText(" s", substring = true).assertDoesNotExist()
+        compose.onNodeWithTag("note", useUnmergedTree = true).assertDoesNotExist()
     }
 
     @Test
@@ -150,7 +154,7 @@ class MergeViewTest {
             assertEquals(where, before, labels.map(::boundsOf))
             val circle = before[2]
             assertTrue("$where: $circle", circle.width >= with(density) { 48.dp.toPx() } - 1)
-            val text = compose.onNodeWithText("10 s", useUnmergedTree = true).fetchSemanticsNode()
+            val text = note()
             val box = text.boundsInRoot
             val symbol = compose.onNode(
                 hasContentDescription("Night and HDR", substring = true) and !hasClickAction(), useUnmergedTree = true,
@@ -160,15 +164,23 @@ class MergeViewTest {
                 val distance = (corner - circle.center).getDistance()
                 assertTrue("$where: $corner is outside of $circle", distance <= circle.width / 2 + 1)
             }
-            val layouts = mutableListOf<TextLayoutResult>()
-            text.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
-            val layout = layouts.single()
+            val layout = layoutOf(text)
+            assertEquals("10 s", layout.layoutInput.text.text)
             val needed = "${layout.getLineRight(0)} x ${layout.getLineBottom(0)}"
             assertTrue(
                 "$where: the text needs $needed and has ${box.size}",
                 layout.lineCount == 1 && layout.getLineRight(0) <= box.width + 1 && layout.getLineBottom(0) <= box.height + 1,
             )
         }
+    }
+
+    /** The figures below the symbol, which only the eye gets. */
+    private fun note() = compose.onNodeWithTag("note", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+
+    private fun layoutOf(node: SemanticsNode): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        return layouts.single()
     }
 
     private fun picture(): IntArray = button().captureToImage().let { image ->

@@ -21,18 +21,24 @@ import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.nio.ByteBuffer
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.MainCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -93,6 +99,27 @@ class MergeControllerTest {
             override fun discard() {
                 discarded++
             }
+        }
+    }
+
+    /** Like the main thread of a phone: nothing waits for its turn, also not what follows a delay. */
+    @OptIn(InternalCoroutinesApi::class)
+    private class ImmediateMain(test: TestDispatcher) : MainCoroutineDispatcher(), Delay {
+        private val clock = test as Delay
+
+        override val immediate get() = this
+
+        override fun isDispatchNeeded(context: CoroutineContext) = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) = block.run()
+
+        override fun invokeOnTimeout(timeMillis: Long, block: Runnable, context: CoroutineContext) =
+            clock.invokeOnTimeout(timeMillis, block, context)
+
+        override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+            val resume = Runnable { with(continuation) { resumeUndispatched(Unit) } }
+            val scheduled = clock.invokeOnTimeout(timeMillis, resume, continuation.context)
+            continuation.invokeOnCancellation { scheduled.dispose() }
         }
     }
 
@@ -495,6 +522,28 @@ class MergeControllerTest {
         }
     }
 
+    @Test
+    fun `a phone taken up between the press and the plan gets the plan for the hand`() = runTest {
+        settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
+        val viewModel = started()
+        see(dark)
+        lieStill(viewModel)
+        val rest = CompletableDeferred<Unit>().also { engine.settling = it }
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.merge.onGyroscope(0.3f, 0f, 0f, testScheduler.currentTime * 1_000_000)
+        rest.complete(Unit)
+        runCurrent()
+        assertEquals(NightPlanner.plan(dark, isStill = false, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+        assertEquals(listOf(false), merge.majorities)
+        shots(5, everyMs = 1_000)
+        assertEquals(0, saver.jobs.size)
+        // Lying still, it would go on for ten seconds.
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+    }
+
     /** Just dark enough: 6 shots, of 0.53 s lying still and of 1/15 s in the hand. */
     private val dim = CameraReadings(iso = 1_600, shutterNs = 33_000_000, focusDioptres = 1.5f)
 
@@ -562,6 +611,21 @@ class MergeControllerTest {
         runCurrent()
         assertEquals(1, saver.jobs.size)
         assertEquals(1.seconds, merge.shotTime.value)
+    }
+
+    @Test
+    fun `a photo that ends at its limit counts with an immediate main thread`() {
+        // As on a phone, where whoever waits for the end goes on before the one who ended it.
+        val clock = StandardTestDispatcher()
+        Dispatchers.setMain(ImmediateMain(clock))
+        runTest(clock.scheduler) {
+            nightPhoto()
+            shots(6, everyMs = 1_000)
+            advanceTimeBy(1_100)
+            runCurrent()
+            assertEquals(1, saver.jobs.size)
+            assertEquals(1.seconds, merge.shotTime.value)
+        }
     }
 
     @Test
