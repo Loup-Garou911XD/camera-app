@@ -95,8 +95,19 @@ jobs:
 
   emulator:
     needs: build
+    name: emulator (${{ matrix.part }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # The first part has the one module whose tests take longest. The other has all the rest without naming them,
+        # so that a new module is tested there by itself.
+        include:
+          - part: capture
+            tasks: ':feature:capture:connectedDebugAndroidTest'
+          - part: others
+            tasks: 'connectedDebugAndroidTest -x :feature:capture:connectedDebugAndroidTest'
     steps:
       - uses: actions/checkout@v7
 
@@ -138,7 +149,7 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: true
-          script: ./gradlew connectedDebugAndroidTest --continue
+          script: ./gradlew ${{ matrix.tasks }} --continue
 
       - name: Check for crashed test runs
         run: |
@@ -151,7 +162,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: device-test-results
+          name: device-test-results-${{ matrix.part }}
           path: |
             **/build/reports/androidTests/**
             **/build/outputs/androidTest-results/**/*.xml
