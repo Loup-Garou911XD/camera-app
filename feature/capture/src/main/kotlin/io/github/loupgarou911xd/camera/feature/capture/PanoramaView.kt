@@ -201,7 +201,7 @@ private fun Modifier.quarterTurned(degrees: Int): Modifier {
 private fun wordsFor(state: PanoramaState): Int {
     val advice = state.advice
     return when {
-        !state.isRunning -> R.string.panorama_begin
+        !state.isRunning -> if (state.isSaving) R.string.panorama_saving else R.string.panorama_begin
         state.isEnding && !state.isOrdinary -> R.string.panorama_joining
         advice == null -> R.string.panorama_wait
         else -> when (advice.hint) {

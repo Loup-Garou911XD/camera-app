@@ -146,6 +146,12 @@ class PanoramaViewTest {
         compose.waitForIdle()
     }
 
+    /** Until the last panorama is saved, the shutter waits. */
+    private fun saving() {
+        state = state.copy(shutterEnabled = false, panorama = PanoramaState(isOffered = true, isSaving = true))
+        compose.waitForIdle()
+    }
+
     /** Red on the left and blue on the right. */
     private fun strip(width: Int) =
         Strip(width, 96, IntArray(width * 96) { (if (it % width < width / 2) Color.Red else Color.Blue).toArgb() })
@@ -250,6 +256,8 @@ class PanoramaViewTest {
         turning(hint = Hint.HIGHER, isEnding = true)
         check("Joining the photos")
         assertEquals(emptyList<String>(), arrows())
+        saving()
+        check("Saving the panorama")
         idle()
         check(FIRST)
     }
@@ -412,8 +420,8 @@ class PanoramaViewTest {
                 val modes = topOfModes()
                 val shutter = boundsOf("Start panorama")
                 val others = listOf("Adjust brightness", "Timer: off", "Settings").associateWith(::boundsOf)
-                fun check() {
-                    assertEquals(shutter, boundsOf("Stop panorama"))
+                fun check(button: String = "Stop panorama") {
+                    assertEquals(shutter, boundsOf(button))
                     assertEquals(modes, topOfModes())
                     for ((label, bounds) in others) assertEquals(label, bounds, boundsOf(label))
                 }
@@ -426,6 +434,9 @@ class PanoramaViewTest {
                 check()
                 turning(hint = Hint.LEVEL, strip = strip(3_000))
                 check()
+                saving()
+                check("Start panorama")
+                state = state.copy(shutterEnabled = true)
             }
         }
     }
@@ -434,7 +445,7 @@ class PanoramaViewTest {
     fun whatIsShownDoesNotOverlapWithTheLargestText() {
         fontScale = 2f
         screens {
-            for (step in listOf(::idle, { turning(hint = Hint.TURN, direction = null) }, { turning(hint = Hint.LEVEL, strip = strip(300)) })) {
+            for (step in listOf(::idle, ::saving, { turning(hint = Hint.TURN, direction = null) }, { turning(hint = Hint.LEVEL, strip = strip(300)) })) {
                 step()
                 val whole = compose.onNodeWithTag("guide").assertIsDisplayed().fetchSemanticsNode()
                 val guide = whole.boundsInRoot

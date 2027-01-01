@@ -12,6 +12,7 @@
     <string name="panorama_lower">Lower</string>
     <string name="panorama_level">Hold the phone level</string>
     <string name="panorama_joining">Joining the photos</string>
+    <string name="panorama_saving">Saving the panorama</string>
     <!-- How far the turn has come -->
     <string name="panorama_progress">%1$d° of 180°</string>
     <string name="panorama_too_fast">The phone was turned too fast, so the panorama ends early.</string>
