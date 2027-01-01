@@ -267,6 +267,11 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
 internal object TurnPlanner {
     private const val SECOND = 1_000_000_000L
     private const val SHORT_NS = SECOND / 200
+
+    /**
+     * How many times the ISO may rise for a shorter shutter. Under lamps it can become almost 8 times, where the shutter
+     * is cut from just under two pulses to one.
+     */
     private const val MOST_RAISE = 4
     private const val BLUR_PIXELS = 3f
 
