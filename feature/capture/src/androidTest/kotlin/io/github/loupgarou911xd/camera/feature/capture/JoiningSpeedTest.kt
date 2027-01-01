@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.loupgarou911xd.camera.core.imaging.Attitude
 import io.github.loupgarou911xd.camera.core.imaging.Panorama
 import io.github.loupgarou911xd.camera.core.imaging.Turns
@@ -19,6 +20,8 @@ import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.Random
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 import kotlin.math.floor
 import kotlinx.coroutines.Dispatchers
@@ -28,28 +31,39 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Whether joining keeps up with one photo a second, and with how much memory. */
+/**
+ * Joins 12 large photos with little memory. Times depend on what else the computer does, so they are only written to
+ * the log, unless they are asked for:
+ *
+ * `ANDROID_SERIAL=emulator-5554 ./gradlew :feature:capture:connectedDebugAndroidTest --rerun`
+ * `-Pandroid.testInstrumentationRunnerArguments.class=io.github.loupgarou911xd.camera.feature.capture.JoiningSpeedTest`
+ * `-Pandroid.testInstrumentationRunnerArguments.joiningTimes=true`
+ */
 @RunWith(AndroidJUnit4::class)
 class JoiningSpeedTest {
     private val turns = Turns(WIDTH / SCALE, HEIGHT / SCALE)
     private val random = Random(5)
 
     @Test
-    fun twelveLargePhotosAreJoinedInTime() {
+    fun twelveLargePhotosAreJoinedWithLittleMemory() {
         val runtime = Runtime.getRuntime()
-        var most = 0L
-        var isRunning = true
+        // Running out of memory fails this test. Where an app may have more than 256 MB, the rest is taken away first.
+        val taken = List((runtime.maxMemory() / MB - HEAP).toInt().coerceAtLeast(0)) { ByteArray(MB) }
+        val most = AtomicLong()
+        val isRunning = AtomicBoolean(true)
         val watch = thread {
-            while (isRunning) {
-                most = maxOf(most, runtime.totalMemory() - runtime.freeMemory())
+            while (isRunning.get()) {
+                most.set(maxOf(most.get(), runtime.totalMemory() - runtime.freeMemory()))
                 Thread.sleep(2)
             }
         }
         val times = mutableListOf<Long>()
+        val refusing: Long
         val finishing: Long
         val encoded: ByteArray
         val panorama = Panorama((turns.focalPixels * SCALE).toFloat(), WIDTH, HEIGHT, JoinedShots.MOST_PIXELS)
@@ -64,11 +78,15 @@ class JoiningSpeedTest {
                 times += SystemClock.elapsedRealtime() - began
                 assertTrue("Shot $i", isJoined)
             }
-            val began = SystemClock.elapsedRealtime()
+            val elsewhere = shot(Attitude.of(-170f, 0f, 0f))
+            var began = SystemClock.elapsedRealtime()
+            assertFalse(runBlocking(Dispatchers.Default) { panorama.add(elsewhere, Attitude.of(-110f + SHOTS * STEP, 0f, 0f)) })
+            refusing = SystemClock.elapsedRealtime() - began
+            began = SystemClock.elapsedRealtime()
             encoded = runBlocking { encode(panorama) }
             finishing = SystemClock.elapsedRealtime() - began
         } finally {
-            isRunning = false
+            isRunning.set(false)
             watch.join()
         }
 
@@ -77,14 +95,18 @@ class JoiningSpeedTest {
         val whole = File("/proc/self/status").readLines().first { it.startsWith("VmHWM") }.filter { it.isDigit() }.toLong() / 1024
         Log.i(
             "JoiningSpeed",
-            "photos $times ms, average ${times.average().toInt()}, finishing $finishing ms, ${size.outWidth} by ${size.outHeight}, " +
-                "heap ${most shr 20} of ${runtime.maxMemory() shr 20} MB, whole process $whole MB",
+            "photos $times ms, average ${times.average().toInt()}, refusing $refusing ms, finishing $finishing ms, ${size.outWidth} by ${size.outHeight}, " +
+                "heap ${most.get() / MB - taken.size} of ${runtime.maxMemory() / MB - taken.size} MB, whole process $whole MB",
         )
         assertEquals(SHOTS, panorama.shots)
         assertTrue("${panorama.degrees} degrees", panorama.degrees > 170)
+        assertTrue("${size.outWidth} by ${size.outHeight}", size.outWidth.toLong() * size.outHeight in 15_000_000..JoinedShots.MOST_PIXELS.toLong())
+        if (InstrumentationRegistry.getArguments().getString("joiningTimes") != "true") return
         assertTrue("Photos took $times ms", times.average() <= 1000)
+        // Without the first ones, for which the code is still cold.
+        val usual = times.drop(SHOTS / 2).average()
+        assertTrue("Refusing took $refusing ms, joining $usual ms", refusing <= 3 * usual)
         assertTrue("Finishing took $finishing ms", finishing <= 5000)
-        assertTrue("${most shr 20} MB", most <= 256L shl 20)
     }
 
     private suspend fun encode(panorama: Panorama): ByteArray {
@@ -103,7 +125,10 @@ class JoiningSpeedTest {
         return AndroidImageEncoder(ApplicationProvider.getApplicationContext<Context>()).encode(job).bytes
     }
 
-    /** Drawn small, because that takes far longer than joining, then enlarged. Like the camera's, it is not on the heap. */
+    /**
+     * Drawn small, because that takes far longer than joining, then enlarged.
+     * Android counts direct memory as heap as well, unlike the pictures of the camera, so there is a little less for joining.
+     */
     private fun shot(attitude: Attitude): YuvPicture = runBlocking {
         val small = turns.shot(attitude, darkCorners = 0.1)
         val grain = ByteArray(GRAIN) { (random.nextGaussian() * 2).toInt().toByte() }
@@ -153,5 +178,9 @@ class JoiningSpeedTest {
         const val STEP = 115f / 11
         const val PARTS = 8
         const val GRAIN = 65_537
+        const val MB = 1 shl 20
+
+        /** In MB. */
+        const val HEAP = 256
     }
 }
