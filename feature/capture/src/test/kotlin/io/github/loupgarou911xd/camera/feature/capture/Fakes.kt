@@ -13,6 +13,7 @@ import io.github.loupgarou911xd.camera.core.camera.ManualControls
 import io.github.loupgarou911xd.camera.core.camera.limitedTo
 import io.github.loupgarou911xd.camera.core.media.EncodedPhoto
 import io.github.loupgarou911xd.camera.core.media.ImageEncoder
+import io.github.loupgarou911xd.camera.core.media.MediaStorage
 import io.github.loupgarou911xd.camera.core.media.PendingMedia
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.media.PhotoMetadata
@@ -27,6 +28,7 @@ import io.github.loupgarou911xd.camera.core.settings.SettingsRepository
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import java.time.Instant
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -95,6 +97,20 @@ internal class FakeVideoSaver : VideoSaver {
     }
 
     override fun hasSpaceFor(bitRate: Int) = hasSpace
+}
+
+/** Everything can be written and is forgotten at once. */
+internal object FakeStorage : MediaStorage {
+    override suspend fun create(name: String, mime: String, folderUri: String?) = object : PendingMedia {
+        override val usedFallbackFolder = false
+        override val descriptor get() = error("Not used for photos")
+
+        override suspend fun write(bytes: ByteArray) = Unit
+        override suspend fun publish() = "content://$name"
+        override suspend fun discard() = Unit
+    }
+
+    override suspend fun cleanUpOrphans(now: Instant) = Unit
 }
 
 internal object FakeEncoder : ImageEncoder {

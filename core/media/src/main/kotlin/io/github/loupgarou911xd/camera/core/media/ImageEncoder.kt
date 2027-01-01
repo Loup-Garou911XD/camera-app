@@ -18,6 +18,7 @@ import java.nio.ByteBuffer
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -43,9 +44,10 @@ internal fun exifOrientation(rotation: Int, mirrored: Boolean): Int = when (rota
     else -> if (mirrored) ExifInterface.ORIENTATION_FLIP_HORIZONTAL else ExifInterface.ORIENTATION_NORMAL
 }
 
-/** [beforeDecoding] lets tests act out a phone without enough memory. */
+/** [beforeDecoding] and [beforeCompressing] let tests act out a phone without enough memory. */
 class AndroidImageEncoder(
     private val context: Context,
+    private val beforeCompressing: (Bitmap) -> Unit = {},
     private val beforeDecoding: () -> Unit = {},
 ) : ImageEncoder {
     val supportsHeic: Boolean by lazy {
@@ -75,7 +77,9 @@ class AndroidImageEncoder(
                 return@withContext EncodedPhoto(keepJpeg(source, job), leftTilted = true)
             }
             val level = if (job.tilt == null || source is PhotoSource.Picture) picture else straighten(picture, job.tilt)
-            EncodedPhoto(compress(level ?: picture, job), leftTilted = level == null)
+            val finished = level ?: picture
+            val file = if (source is PhotoSource.Made) compressFitting(finished, job) else compress(finished, job)
+            EncodedPhoto(file, leftTilted = level == null)
         }
     }
 
@@ -94,21 +98,78 @@ class AndroidImageEncoder(
 
         is PhotoSource.Yuv -> yuvToBitmap(source)
         is PhotoSource.Picture -> source.bitmap
-        is PhotoSource.Made -> rowsToBitmap(source.make())
+        is PhotoSource.Made -> madeToBitmap(source)
+    }
+
+    /**
+     * A made picture exists nowhere else, so it gets smaller rather than lost if memory runs out. The rows are let go at
+     * the end. A plain variable would not do: a coroutine that has waited can hold its variables until the photo is encoded.
+     */
+    private suspend fun madeToBitmap(source: PhotoSource.Made): Bitmap {
+        val rows = AtomicReference<PhotoSource.Rows?>(source.make())
+        try {
+            repeat(MOST_HALVINGS) {
+                try {
+                    return rowsToBitmap(rows)
+                } catch (_: OutOfMemoryError) {
+                    rows.set(HalvedRows(rows.get()!!))
+                }
+            }
+            return rowsToBitmap(rows)
+        } finally {
+            rows.set(null)
+        }
     }
 
     /** Works on a few rows for each core at a time, which needs hardly any memory. */
-    private suspend fun rowsToBitmap(rows: PhotoSource.Rows): Bitmap {
-        val bitmap = Bitmap.createBitmap(rows.width, rows.height, Bitmap.Config.ARGB_8888)
-        val lines = Array(Runtime.getRuntime().availableProcessors() * ROWS_PER_CORE) { IntArray(rows.width) }
-        for (first in 0 until rows.height step lines.size) {
-            val count = minOf(lines.size, rows.height - first)
+    private suspend fun rowsToBitmap(rows: AtomicReference<PhotoSource.Rows?>): Bitmap {
+        val width = rows.get()!!.width
+        val height = rows.get()!!.height
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val lines = Array(Runtime.getRuntime().availableProcessors() * ROWS_PER_CORE) { IntArray(width) }
+        for (first in 0 until height step lines.size) {
+            val count = minOf(lines.size, height - first)
             coroutineScope {
-                for (i in 0 until count) launch(Dispatchers.Default) { rows.row(first + i, lines[i]) }
+                for (i in 0 until count) launch(Dispatchers.Default) { rows.get()!!.row(first + i, lines[i]) }
             }
-            for (i in 0 until count) bitmap.setPixels(lines[i], 0, rows.width, 0, first + i, rows.width, 1)
+            for (i in 0 until count) bitmap.setPixels(lines[i], 0, width, 0, first + i, width, 1)
         }
         return bitmap
+    }
+
+    /** Half as wide and high, without the last row and column if they have no neighbour. */
+    private class HalvedRows(private val rows: PhotoSource.Rows) : PhotoSource.Rows {
+        override val width = maxOf(1, rows.width / 2)
+        override val height = maxOf(1, rows.height / 2)
+
+        override fun row(y: Int, argb: IntArray) {
+            val above = IntArray(rows.width).also { rows.row(y * 2, it) }
+            val below = IntArray(rows.width).also { rows.row(minOf(y * 2 + 1, rows.height - 1), it) }
+            for (x in 0 until width) {
+                val next = minOf(x * 2 + 1, rows.width - 1)
+                var colour = 0xFF shl 24
+                for (shift in 0..16 step 8) {
+                    fun at(line: IntArray, x: Int) = line[x] shr shift and 0xFF
+                    colour = colour or ((at(above, x * 2) + at(above, next) + at(below, x * 2) + at(below, next) + 2) / 4 shl shift)
+                }
+                argb[x] = colour
+            }
+        }
+    }
+
+    /** Files such as PNG can need more memory than the picture had before. See [madeToBitmap]. */
+    private fun compressFitting(bitmap: Bitmap, job: PhotoJob): ByteArray {
+        var picture = bitmap
+        repeat(MOST_HALVINGS) {
+            try {
+                return compress(picture, job)
+            } catch (_: OutOfMemoryError) {
+                val large = picture
+                picture = Bitmap.createScaledBitmap(large, maxOf(1, large.width / 2), maxOf(1, large.height / 2), true)
+                large.recycle()
+            }
+        }
+        return compress(picture, job)
     }
 
     /** Converts one row at a time to keep only a single full-size copy in memory. */
@@ -157,6 +218,7 @@ class AndroidImageEncoder(
     }
 
     private fun compress(bitmap: Bitmap, job: PhotoJob): ByteArray {
+        beforeCompressing(bitmap)
         val encoded = when (job.format) {
             StillFormat.HEIC -> return heic(bitmap, job)
             StillFormat.JPEG -> compress(bitmap, Bitmap.CompressFormat.JPEG, job.quality)
@@ -258,6 +320,9 @@ class AndroidImageEncoder(
 
     private companion object {
         const val ROWS_PER_CORE = 4
+
+        /** What is still smaller is hardly worth keeping. */
+        const val MOST_HALVINGS = 2
         val HEIC_ENCODERS = setOf("image/vnd.android.heic", "video/hevc")
         const val HEIC_TIMEOUT_MS = 10_000L
         val DATE_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy:MM:dd HH:mm:ss", Locale.ROOT)

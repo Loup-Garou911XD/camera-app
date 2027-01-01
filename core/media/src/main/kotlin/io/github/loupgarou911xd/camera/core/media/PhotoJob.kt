@@ -37,8 +37,15 @@ sealed interface PhotoSource : AutoCloseable {
         fun row(y: Int, argb: IntArray)
     }
 
-    /** Not yet turned, and finished only when it is saved. [make] is called once. */
-    class Made(val make: suspend () -> Rows, private val onClose: () -> Unit = {}) : PhotoSource {
+    /**
+     * Not yet turned, and finished only when it is saved. [make] is called once and may let go of everything that the
+     * rows do not need. With [takesAllRoom], it needs so much memory that no other photo should be begun until it is saved.
+     */
+    class Made(
+        val make: suspend () -> Rows,
+        val takesAllRoom: Boolean = false,
+        private val onClose: () -> Unit = {},
+    ) : PhotoSource {
         override fun close() = onClose()
     }
 

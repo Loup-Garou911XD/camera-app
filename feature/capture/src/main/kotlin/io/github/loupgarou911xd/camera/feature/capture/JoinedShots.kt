@@ -71,6 +71,8 @@ class JoinedShots : ShotJoin {
         override fun picture() = PhotoSource.Made(
             make = {
                 val joined = checkNotNull(panorama).finish()
+                // From here on only the rows hold it, until they have been read.
+                discard()
                 object : PhotoSource.Rows {
                     override val width = joined.width
                     override val height = joined.height
@@ -78,6 +80,8 @@ class JoinedShots : ShotJoin {
                     override fun row(y: Int, argb: IntArray) = joined.row(y, argb)
                 }
             },
+            // What a turn and the saving need together is more than many phones have.
+            takesAllRoom = true,
             onClose = ::discard,
         )
 

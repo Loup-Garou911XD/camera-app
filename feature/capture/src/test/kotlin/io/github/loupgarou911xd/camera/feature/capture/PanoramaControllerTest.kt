@@ -27,13 +27,21 @@ import io.github.loupgarou911xd.camera.core.imaging.Strip
 import io.github.loupgarou911xd.camera.core.imaging.Turns
 import io.github.loupgarou911xd.camera.core.imaging.YuvPicture
 import io.github.loupgarou911xd.camera.core.imaging.turnBetween
+import io.github.loupgarou911xd.camera.core.media.DngWriter
+import io.github.loupgarou911xd.camera.core.media.EncodedPhoto
+import io.github.loupgarou911xd.camera.core.media.FileNamer
+import io.github.loupgarou911xd.camera.core.media.ImageEncoder
 import io.github.loupgarou911xd.camera.core.media.PhotoJob
 import io.github.loupgarou911xd.camera.core.media.PhotoMetadata
+import io.github.loupgarou911xd.camera.core.media.PhotoSaver
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
+import io.github.loupgarou911xd.camera.core.media.QueuedPhotoSaver
+import io.github.loupgarou911xd.camera.core.media.RawSource
 import io.github.loupgarou911xd.camera.core.settings.AppSettings
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
+import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -117,7 +125,7 @@ class PanoramaControllerTest {
 
             override fun picture(): PhotoSource {
                 used = true
-                return PhotoSource.Made({ error("Not drawn") }, ::discard)
+                return PhotoSource.Made({ error("Not drawn") }, takesAllRoom = true, onClose = ::discard)
             }
 
             override fun discard() {
@@ -788,6 +796,7 @@ class PanoramaControllerTest {
         engine: FakeCameraEngine = engineFor(),
         hasGyroscope: Boolean = true,
         forOtherApp: Boolean = false,
+        saver: PhotoSaver = this@PanoramaControllerTest.saver,
     ): CaptureViewModel {
         host.turning = turning.takeIf { hasGyroscope }
         val viewModel = CaptureViewModel(
@@ -884,6 +893,53 @@ class PanoramaControllerTest {
         assertEquals(1, viewModel.state.value.shots.size)
         assertFalse(viewModel.state.value.isOccupied)
         assertTrue(viewModel.state.value.shutterEnabled)
+    }
+
+    @Test
+    fun `the shutter waits until the panorama is saved or lost`() = runTest {
+        for (isLost in listOf(false, true)) {
+            val saving = CompletableDeferred<Unit>()
+            val encoder = object : ImageEncoder by FakeEncoder {
+                override suspend fun encode(job: PhotoJob): EncodedPhoto {
+                    saving.await()
+                    if (isLost) throw OutOfMemoryError("test")
+                    return EncodedPhoto(ByteArray(0))
+                }
+            }
+            val noRaw = object : DngWriter {
+                override suspend fun write(raw: RawSource, rotation: Int, privacy: PrivacyLevel, metadata: PhotoMetadata?) = error("No RAW")
+            }
+            val real = QueuedPhotoSaver(backgroundScope, encoder, FakeStorage, FileNamer(Clock.systemUTC()), noRaw)
+            val engine = engineFor()
+            val viewModel = screen(engine, saver = real)
+            viewModel.onShutter()
+            turn(50f)
+            viewModel.onShutter()
+            turn(0f, ms = 1_000)
+            assertFalse("The turn is over", viewModel.state.value.isOccupied)
+            assertFalse(viewModel.state.value.shutterEnabled)
+            val photos = asked.size
+            viewModel.onShutter()
+            turn(0f, ms = 500)
+            assertEquals("It waits", photos, asked.size)
+
+            // Somebody leaves and comes back meanwhile.
+            viewModel.onStop()
+            runCurrent()
+            viewModel.onStart()
+            runCurrent()
+            assertEquals(EngineState.Previewing, engine.state.value)
+            assertFalse(viewModel.state.value.shutterEnabled)
+            saving.complete(Unit)
+            runCurrent()
+            assertTrue(viewModel.state.value.shutterEnabled)
+            assertEquals(if (isLost) 0 else 1, viewModel.state.value.shots.size)
+            viewModel.onShutter()
+            turn(5f)
+            assertTrue(asked.size > photos)
+            viewModel.onStop()
+            turn(0f, ms = 1_000)
+        }
     }
 
     @Test
@@ -1035,8 +1091,10 @@ class PanoramaControllerTest {
     /** Counts the photos that are being joined, which happens outside the time of the test. */
     private class Watched(private val real: ShotJoin) : ShotJoin {
         val busy = AtomicInteger()
+        var newest: Joining? = null
 
         override fun begin(view: LensView): Joining = real.begin(view).let { joining ->
+            newest = joining
             object : Joining by joining {
                 override suspend fun add(frame: CapturedFrame, attitude: Attitude): Boolean {
                     busy.incrementAndGet()
@@ -1075,7 +1133,11 @@ class PanoramaControllerTest {
         val job = alone.context.saved.single()
         assertTrue(job.isPanorama())
         assertEquals(emptyList<CaptureMessage>(), alone.context.messages)
-        val rows = runBlocking { (job.source as PhotoSource.Made).make() }
+        val source = job.source as PhotoSource.Made
+        assertTrue("The next turn waits until it is saved", source.takesAllRoom)
+        assertTrue(watched.newest!!.degrees > 100)
+        val rows = runBlocking { source.make() }
+        assertEquals("Only the rows still hold the panorama", 0f, watched.newest!!.degrees)
         val drawn = List(rows.height) { y -> IntArray(rows.width).also { rows.row(y, it) } }
         job.source!!.close()
         assertEquals("Frames left open", 0, open)

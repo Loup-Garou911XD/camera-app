@@ -375,4 +375,35 @@ class PhotoSaverTest {
         runCurrent()
         assertFalse(saver.busy.value)
     }
+
+    @Test
+    fun `a photo that takes all the room keeps the saver busy until it is saved or lost`() = runTest {
+        for (error in listOf(null, IOException("disk"), OutOfMemoryError("test"))) {
+            val before = CompletableDeferred<Unit>()
+            val gate = CompletableDeferred<Unit>()
+            val saver = saver(
+                FakeEncoder {
+                    if (it.source !is PhotoSource.Made) before.await() else gate.await()
+                    if (it.source is PhotoSource.Made) error?.let { lost -> throw lost }
+                    picture
+                },
+            )
+            var closed = 0
+            val large = PhotoSource.Made(make = { error("Not needed") }, takesAllRoom = true, onClose = { closed++ })
+            launch { saver.save(job()) }
+            runCurrent()
+            assertFalse(saver.busy.value)
+            val result = async { saver.save(job(source = large)) }
+            runCurrent()
+            assertTrue("It waits", saver.busy.value)
+            before.complete(Unit)
+            runCurrent()
+            assertTrue("It is being saved", saver.busy.value)
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse("$error", saver.busy.value)
+            assertEquals(error == null, result.await() is SaveResult.Saved)
+            assertEquals(1, closed)
+        }
+    }
 }
