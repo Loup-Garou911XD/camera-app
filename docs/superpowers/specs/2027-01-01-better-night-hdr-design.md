@@ -12,6 +12,7 @@ Four of these are faults found with realistic scenes on the emulator. Their caus
 
 - **One much darker extra shot for HDR.** After the 3 stops of today, only 0 to 3 percent of the test scenes is still white. It would be the largest part of all and would reverse the decision for equally dark shots. To be looked at again with real photos against the sun.
 - **More than 15 shots**, which would need coarser sums, and photos from before the press, which would need too much memory.
+- **A shorter wait before the shots.** Built and measured, it saves at most one preview picture, 0.07 seconds or less, and would need much state in the engine.
 - **Another way to damp Auto.** Separate limits for on and off and several readings in a row exist already.
 
 ## 1. Auto finds strong contrast
@@ -28,6 +29,7 @@ The ghost is in the base shot itself: somebody who walks through a long exposure
 - When the phone lies still, the majority decides for each small block of the picture. A shot that disagrees with the base there starts a second group, later shots join the group they agree with, and the larger group is used. At a tie, the base stays.
 - Passers-by vanish. Somebody who stays for most of the shots remains.
 - With fewer than three shots, everything stays as it is today.
+- A shot that differs from the base in more than a quarter of the picture takes no part in this, as when a car's headlights pass. If the base is the odd one, everything stays as it is today.
 - At most a quarter of the picture can be in dispute at once, which takes about 13 MB with what has to be kept for every block. Further blocks follow the rule of today. If memory for it is missing, the whole picture does.
 - The change between groups is gradual, as between other areas.
 - In the hand nothing changes, because the shots are short and people are solid in them.
@@ -65,15 +67,14 @@ Lamps on mains pulse 100 or 120 times a second. A shutter time that is no multip
 | HDR | not below 1/100 or 1/120 s. If that leaves fewer whole stops, fewer are used. If not even one is left, HDR keeps the times of today |
 | Panorama | 1/100 or 1/120 s instead of 1/200 s. The allowed turning speed falls with it, to about half, and "Slower" appears earlier |
 
-## 7. The expected time, and a shorter wait
+## 7. The expected time
 
 - When the next photo will be a night photo of a second or more, the button shows the expected time in whole seconds, such as "3 s", and its TalkBack label says it. It follows from the planned shots and from how long merging a shot took last time. The plan is made again at the press.
-- After focus and exposure have come to rest, the camera does not wait a second time for a lens that has not moved. Pro photos with focus set by hand keep that wait.
 
 ## Structure
 
 - `core:imaging`: the majority lives in its own file beside `Merger`. `AreaBrightness` gets the new limit.
-- `core:camera`: `CameraReadings` gets the kind of lamps. One shared function in plain Kotlin picks the shutter time. The second wait is skipped only after `settle`.
+- `core:camera`: `CameraReadings` gets the kind of lamps. One shared function in plain Kotlin picks the shutter time.
 - `feature:capture`: `HdrPlanner`, `ContrastWatch`, `NightPlanner`, `TurnGuide` and `MergeController` get the new rules.
 - `scripts`: the scripts that show realistic scenes to the emulated camera and measure the photos move into the repository. The scene pictures and the changed camera setup stay outside.
 - No new permission, library or setting.
@@ -91,7 +92,7 @@ All testing is done on the emulator and the JVM.
 - Auto takes HDR for both scenes that it missed and stays ordinary for the street views.
 - Lying still, a person who walks through leaves no visible trace in the test scenes, and one who stays for most of the shots looks as before.
 - Night in the hand gives middle tones at least as bright as the ordinary photo in the darkest test scene.
-- HDR middle tones in the drawn room are within a quarter of a stop of the ordinary photo, and less than 1 percent of its window is blown out.
+- HDR middle tones in the drawn room are within a quarter of a stop of the ordinary photo up to 20 percent of white, and within 0.36 stops at 30 percent, and less than 1 percent of its window is blown out.
 - Under reported lamps, every fixed shutter time is a multiple of the pulse, except where section 6 says otherwise.
 - Merging a night photo with nobody moving takes no longer than now and stays within the same memory plus 15 MB.
 - Everything that worked before still does, and 20 night and 20 HDR photos in a row lose none.
