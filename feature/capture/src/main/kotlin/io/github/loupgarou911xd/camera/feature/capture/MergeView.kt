@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -39,16 +40,22 @@ private const val NOTICEABLE_MS = 500L
 @Composable
 internal fun MergeButton(state: CaptureUiState, actions: MergeActions) {
     if (!state.merge.isOffered) return
+    val seconds = state.merge.seconds
     ChoiceMenu(
         icon = when (state.merge.next) {
             MergeKind.NIGHT -> R.drawable.ic_moon
             MergeKind.HDR -> R.drawable.ic_hdr
             null -> if (state.settings.merge == MergeChoice.HDR) R.drawable.ic_hdr else R.drawable.ic_moon_outline
         },
-        label = when (state.merge.next) {
-            MergeKind.NIGHT -> R.string.merge_label_night
-            MergeKind.HDR -> R.string.merge_label_hdr
-            null -> R.string.merge_label
+        label = { choice ->
+            when (state.merge.next) {
+                MergeKind.NIGHT ->
+                    if (seconds == null) stringResource(R.string.merge_label_night, choice)
+                    else pluralStringResource(R.plurals.merge_label_night_time, seconds, choice, seconds)
+
+                MergeKind.HDR -> stringResource(R.string.merge_label_hdr, choice)
+                null -> stringResource(R.string.merge_label, choice)
+            }
         },
         options = MergeChoice.entries,
         selected = state.settings.merge,
@@ -58,6 +65,7 @@ internal fun MergeButton(state: CaptureUiState, actions: MergeActions) {
         onSelect = actions::onMerge,
         enabled = !state.isOccupied,
         isLit = state.merge.isActive,
+        note = seconds?.let { stringResource(R.string.merge_seconds, it) },
     )
 }
 

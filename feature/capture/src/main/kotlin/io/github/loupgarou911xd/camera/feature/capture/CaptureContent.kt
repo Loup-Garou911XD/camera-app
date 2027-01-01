@@ -80,6 +80,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -90,10 +91,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.github.loupgarou911xd.camera.core.camera.CaptureMode
 import io.github.loupgarou911xd.camera.core.camera.EngineState
 import io.github.loupgarou911xd.camera.core.camera.FailureReason
@@ -431,7 +435,7 @@ private fun TopRow(
         if (state.lens?.hasFlash == true && !isPanorama) {
             ChoiceMenu(
                 icon = flashIcon(state.controls.flash),
-                label = R.string.flash_label,
+                label = { stringResource(R.string.flash_label, it) },
                 options = when {
                     !state.mode.takesPhotos -> STEADY_LIGHT
                     // There is nothing to measure for an exposure that is set by hand.
@@ -452,7 +456,7 @@ private fun TopRow(
         if (state.mode != CaptureMode.SCAN) {
             ChoiceMenu(
                 icon = R.drawable.ic_timer,
-                label = R.string.timer_label,
+                label = { stringResource(R.string.timer_label, it) },
                 options = listOf(0, 3, 10),
                 selected = state.settings.timerSeconds,
                 name = { if (it == 0) stringResource(R.string.off) else pluralStringResource(R.plurals.timer_seconds, it, it) },
@@ -475,8 +479,10 @@ private fun PictureButton(
     label: String,
     enabled: Boolean = true,
     isLit: Boolean = false,
+    note: String? = null,
     onClick: () -> Unit,
 ) {
+    val tint = if (isLit) Color.Black else Color.White
     IconButton(
         onClick = onClick,
         enabled = enabled,
@@ -485,14 +491,30 @@ private fun PictureButton(
             .alpha(if (enabled) 1f else 0.4f)
             .background(if (isLit) Color.White else SCRIM, CircleShape),
     ) {
-        Icon(painterResource(icon), contentDescription = label, tint = if (isLit) Color.Black else Color.White)
+        if (note == null) {
+            Icon(painterResource(icon), contentDescription = label, tint = tint)
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(painterResource(icon), contentDescription = label, Modifier.size(20.dp), tint)
+                Note(note, tint)
+            }
+        }
     }
+}
+
+/** As large as the user wants it, as far as the round button has room. */
+@Composable
+private fun Note(text: String, color: Color) {
+    val size = with(LocalDensity.current) { minOf(11.sp.toDp(), 14.dp).toSp() }
+    // The usual style has lines too high and letters too far apart for this.
+    Text(text, maxLines = 1, softWrap = false, style = TextStyle(color, size, FontWeight.Medium))
 }
 
 @Composable
 internal fun <T> ChoiceMenu(
     @DrawableRes icon: Int,
-    @StringRes label: Int,
+    /** Tells TalkBack what is chosen now. */
+    label: @Composable (String) -> String,
     options: List<T>,
     selected: T,
     name: @Composable (T) -> String,
@@ -502,12 +524,14 @@ internal fun <T> ChoiceMenu(
     isLit: Boolean = false,
     /** For names that are not ordinary words within the label. */
     keepsCase: Boolean = false,
+    /** A few characters below the icon. The label must say them too. */
+    note: String? = null,
 ) {
     var open by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) open = false }
     val locale = LocalConfiguration.current.locales[0]
     Box {
-        PictureButton(icon, stringResource(label, name(selected).let { if (keepsCase) it else it.lowercase(locale) }), enabled, isLit) { open = true }
+        PictureButton(icon, label(name(selected).let { if (keepsCase) it else it.lowercase(locale) }), enabled, isLit, note) { open = true }
         DropdownMenu(expanded = open && enabled, onDismissRequest = { open = false }) {
             for (option in options) {
                 DropdownMenuItem(

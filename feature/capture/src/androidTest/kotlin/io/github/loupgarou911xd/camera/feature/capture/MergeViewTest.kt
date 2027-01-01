@@ -9,6 +9,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.then
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -37,6 +40,7 @@ import io.github.loupgarou911xd.camera.core.settings.MergeChoice
 import io.github.loupgarou911xd.camera.core.settings.PixelSize
 import io.github.loupgarou911xd.camera.core.ui.CameraTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -114,6 +118,59 @@ class MergeViewTest {
         assertTrue("Each looks different", !plain.contentEquals(night) && !night.contentEquals(hdr) && !plain.contentEquals(hdr))
     }
 
+    @Test
+    fun theButtonShowsHowLongANightPhotoTakes() {
+        val night = MergeState(isOffered = true, next = MergeKind.NIGHT)
+        state = state.copy(merge = night.copy(seconds = 3))
+        compose.onNodeWithText("3 s").assertIsDisplayed()
+        val label = "Night and HDR: Auto. The next photo will be a night photo."
+        val button = compose.onNodeWithContentDescription("$label It takes about 3 seconds.").assertIsDisplayed().fetchSemanticsNode()
+        // TalkBack would speak up by itself whenever one of these changes.
+        assertFalse(SemanticsProperties.LiveRegion in button.config || SemanticsProperties.StateDescription in button.config)
+        state = state.copy(merge = night.copy(seconds = 1))
+        compose.onNodeWithContentDescription("$label It takes about 1 second.").assertIsDisplayed()
+        state = state.copy(merge = night)
+        compose.onNodeWithContentDescription(label).assertIsDisplayed()
+        compose.onNodeWithText(" s", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theTimeFitsIntoTheButtonAndNothingMoves() {
+        for (scale in listOf(1f, 2f)) for ((screen, degrees) in SCREENS) {
+            fontScale = scale
+            size = screen
+            displayDegrees = degrees
+            state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
+            compose.waitForIdle()
+            val labels = listOf("Flash", "Timer", "Night and HDR", "Live aids", "Privacy", "Settings")
+            val before = labels.map(::boundsOf)
+            state = state.copy(merge = state.merge.copy(seconds = 10))
+            compose.waitForIdle()
+            val where = "$degrees degrees, text $scale"
+            assertEquals(where, before, labels.map(::boundsOf))
+            val circle = before[2]
+            assertTrue("$where: $circle", circle.width >= with(density) { 48.dp.toPx() } - 1)
+            val text = compose.onNodeWithText("10 s", useUnmergedTree = true).fetchSemanticsNode()
+            val box = text.boundsInRoot
+            val symbol = compose.onNode(
+                hasContentDescription("Night and HDR", substring = true) and !hasClickAction(), useUnmergedTree = true,
+            ).fetchSemanticsNode().boundsInRoot
+            assertTrue("$where: $symbol and $box", symbol.bottom <= box.top + 1)
+            for (corner in listOf(box.topLeft, box.topRight, box.bottomLeft, box.bottomRight)) {
+                val distance = (corner - circle.center).getDistance()
+                assertTrue("$where: $corner is outside of $circle", distance <= circle.width / 2 + 1)
+            }
+            val layouts = mutableListOf<TextLayoutResult>()
+            text.config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+            val layout = layouts.single()
+            val needed = "${layout.getLineRight(0)} x ${layout.getLineBottom(0)}"
+            assertTrue(
+                "$where: the text needs $needed and has ${box.size}",
+                layout.lineCount == 1 && layout.getLineRight(0) <= box.width + 1 && layout.getLineBottom(0) <= box.height + 1,
+            )
+        }
+    }
+
     private fun picture(): IntArray = button().captureToImage().let { image ->
         IntArray(image.width * image.height).also { image.readPixels(it) }
     }
@@ -121,7 +178,7 @@ class MergeViewTest {
     @Test
     fun everyChoiceIsReachableOnASmallScreenWithTheLargestText() {
         fontScale = 2f
-        for ((screen, degrees) in listOf(DpSize(320.dp, 640.dp) to 0, DpSize(640.dp, 320.dp) to 90, DpSize(640.dp, 320.dp) to 270)) {
+        for ((screen, degrees) in SCREENS) {
             size = screen
             displayDegrees = degrees
             for ((name, choice) in listOf("Night" to MergeChoice.NIGHT, "HDR" to MergeChoice.HDR, "Off" to MergeChoice.OFF, "Auto" to MergeChoice.AUTO)) {
@@ -145,7 +202,7 @@ class MergeViewTest {
     fun sixButtonsFitOnASmallScreenWithTheLargestText() {
         fontScale = 2f
         val labels = listOf("Flash", "Timer", "Night and HDR", "Live aids", "Privacy", "Settings")
-        for ((screen, degrees) in listOf(DpSize(320.dp, 640.dp) to 0, DpSize(640.dp, 320.dp) to 90, DpSize(640.dp, 320.dp) to 270)) {
+        for ((screen, degrees) in SCREENS) {
             size = screen
             displayDegrees = degrees
             compose.waitForIdle()
@@ -181,5 +238,10 @@ class MergeViewTest {
         button().assertIsNotEnabled()
         state = state.copy(merge = MergeState(isOffered = true, next = MergeKind.NIGHT))
         compose.onNodeWithText("Hold still").assertDoesNotExist()
+    }
+
+    private companion object {
+        /** A small screen and its rotation, in all directions. */
+        val SCREENS = listOf(DpSize(320.dp, 640.dp) to 0, DpSize(640.dp, 320.dp) to 90, DpSize(640.dp, 320.dp) to 270)
     }
 }
