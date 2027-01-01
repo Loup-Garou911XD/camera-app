@@ -30,7 +30,7 @@ The ghost is in the base shot itself: somebody who walks through a long exposure
 - Passers-by vanish. Somebody who stays for most of the shots remains.
 - With fewer than three shots, everything stays as it is today.
 - A shot that differs from the base in more than a quarter of the picture takes no part in this, as when a car's headlights pass. If the base is the odd one, everything stays as it is today. So does somebody close to the phone who fills more than about a sixth to a quarter of the base.
-- At most a quarter of the picture can be in dispute at once, which takes about 14 MB at 12.6 megapixels and 18 MB at 16. Further blocks follow the rule of today. If memory for it is missing, the whole picture does.
+- At most a quarter of the picture can be in dispute at once, which takes about 15 MB at 12.6 megapixels and 18 MB at 16. Further blocks follow the rule of today. If memory for it is missing, the whole picture does.
 - The change between groups is gradual, as between other areas.
 - In the hand nothing changes, because the shots are short and people are solid in them.
 
