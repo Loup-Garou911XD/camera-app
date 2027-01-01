@@ -85,9 +85,12 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
         const val SHOTS = Merger.MOST - 1
         const val CHANNELS = 3
 
-        /** Fits into 8 bits: exact for small differences, rougher for large ones, where it matters less. */
+        /** Fits into 8 bits. Small differences are kept finely, large ones are off by up to two levels. */
         fun packed(difference: Float) = Math.round(sqrt(abs(difference)) * FINE * sign(difference)).coerceIn(-127, 127).toByte()
         fun unpacked(look: Byte) = (look / FINE).let { it * abs(it) }
+
+        /** How far an unpacked difference can be off: half a step of its root. */
+        fun rounding(unpacked: Float) = (sqrt(abs(unpacked)) + 0.25f / FINE) / FINE
         private const val FINE = 7.9f
     }
 }
@@ -206,19 +209,28 @@ internal class Majority(
     }
 
     /** How well averages that differ from the base by this much fit the group of a block. */
-    private fun fit(i: Int, usual: Usual, difference: Float, differenceU: Float, differenceV: Float): Float {
+    private fun fit(
+        i: Int,
+        usual: Usual,
+        difference: Float,
+        differenceU: Float,
+        differenceV: Float,
+        rounding: (Float) -> Float = { 0f },
+    ): Float {
         val place = rivals.place(i)
         val portion = rivals.portion(place)
         val at = place % Rivals.PORTION
         val count = rivals.members(place).countOneBits()
         val bin = bin(i)
         val excess = maxOf(
-            abs(difference - portion.difference[at] / count) / usual.ofY(bin, portion, at),
-            abs(differenceU - portion.differenceU[at] / count) / usual.ofU(bin, portion, at),
-            abs(differenceV - portion.differenceV[at] / count) / usual.ofV(bin, portion, at),
+            beyond(difference - portion.difference[at] / count, rounding(difference)) / usual.ofY(bin, portion, at),
+            beyond(differenceU - portion.differenceU[at] / count, rounding(differenceU)) / usual.ofU(bin, portion, at),
+            beyond(differenceV - portion.differenceV[at] / count, rounding(differenceV)) / usual.ofV(bin, portion, at),
         )
         return Merger.calm(excess)
     }
+
+    private fun beyond(apart: Float, rounding: Float) = maxOf(abs(apart) - rounding, 0f)
 
     private fun isLikeGroup(i: Int): Boolean {
         val place = rivals.place(i)
@@ -336,6 +348,7 @@ internal class Majority(
             val fit = fit(
                 i, usual[number]!!,
                 Rivals.unpacked(portion.looks[look]), Rivals.unpacked(portion.looks[look + 1]), Rivals.unpacked(portion.looks[look + 2]),
+                Rivals::rounding,
             )
             if (fit >= ENOUGH) count++
         }
