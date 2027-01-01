@@ -68,6 +68,7 @@ object AppModule {
     fun anyEncoder(encoder: AndroidImageEncoder): ImageEncoder = encoder
 
     @Provides
+    @Singleton
     fun shotMerge(): ShotMerge = MergedShots()
 
     @Provides

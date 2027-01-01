@@ -2,8 +2,10 @@
 package io.github.loupgarou911xd.camera.feature.capture
 
 import io.github.loupgarou911xd.camera.core.camera.CameraReadings
+import io.github.loupgarou911xd.camera.core.camera.Lamps
 import io.github.loupgarou911xd.camera.core.camera.LensCapabilities
 import io.github.loupgarou911xd.camera.core.camera.ManualExposure
+import io.github.loupgarou911xd.camera.core.camera.longestWithin
 import io.github.loupgarou911xd.camera.core.imaging.Attitude
 import io.github.loupgarou911xd.camera.core.imaging.turnBetween
 import kotlin.math.abs
@@ -271,12 +273,17 @@ internal object TurnPlanner {
     /**
      * The exposure the camera uses now, with a shorter shutter where a higher ISO can make up for it. The camera may
      * brighten beyond the lens's own ISO. Photos must be as bright as the preview, so the shutter then gets longer,
-     * and the turn has to be slower. Null if the camera does not tell its exposure or takes none by hand.
+     * and the turn has to be slower. Under lamps, the shutter stays open for whole pulses, unless the camera's own is
+     * shorter than one. Null if the camera does not tell its exposure or takes none by hand.
      */
     fun exposure(readings: CameraReadings, lens: LensCapabilities): ManualExposure? {
         if (!lens.manualSensor) return null
         val iso = readings.iso ?: return null
         val shutter = readings.shutterNs ?: return null
+        return readings.lamps?.let { inWholePulses(iso, shutter, it, lens) } ?: usual(iso, shutter, lens)
+    }
+
+    private fun usual(iso: Int, shutter: Long, lens: LensCapabilities): ManualExposure {
         if (iso > lens.isoMax) {
             return ManualExposure(lens.isoMax, minOf(iso * shutter / lens.isoMax, lens.shutterMaxNs))
         }
@@ -284,6 +291,21 @@ internal object TurnPlanner {
         val needed = (iso * shutter + SHORT_NS - 1) / SHORT_NS
         val raised = needed.coerceIn(iso.toLong(), iso.toLong() * MOST_RAISE).toInt().coerceIn(lens.isoMin, lens.isoMax)
         return ManualExposure(raised, iso * shutter / raised)
+    }
+
+    /** Null if the lens cannot do it without making the photos visibly darker. */
+    private fun inWholePulses(iso: Int, shutter: Long, lamps: Lamps, lens: LensCapabilities): ManualExposure? {
+        val light = iso * shutter
+        // Rounded down, so that the shutter is not left a little shorter than one pulse.
+        val raised = (light / lamps.pulseNs).coerceIn(iso.toLong(), iso.toLong() * MOST_RAISE).toInt().coerceIn(lens.isoMin, lens.isoMax)
+        val between = light / raised
+        val whole = lamps.longestWithin(between, lens.shutterMaxNs)
+        // Less than a pulse cannot be helped. It is the camera's own shutter, or as near to it as the lens can come.
+        if (whole < lamps.pulseNs) return ManualExposure(raised, minOf(between, lens.shutterMaxNs))
+        // At the highest ISO, the light of a usual shutter that is hardly longer may be lost.
+        val enough = listOf(whole, whole + lamps.pulseNs).firstOrNull { light.toDouble() / lens.isoMax <= it + lamps.toleranceNs }
+        if (enough == null || enough > lens.shutterMaxNs) return null
+        return ManualExposure((light.toDouble() / enough).roundToInt().coerceIn(lens.isoMin, lens.isoMax), enough)
     }
 
     /** The speed in degrees per second at which a picture of [pixelsPerDegree] blurs by 3 pixels. */

@@ -109,4 +109,10 @@ internal fun hasLensArrived(wanted: Float?, asked: Float?, isAutomatic: Boolean,
 private const val SAME_DISTANCE = 0.1f
 
 /** What the camera is using at the moment. A value is null if the camera does not report it. */
-data class CameraReadings(val iso: Int?, val shutterNs: Long?, val focusDioptres: Float?)
+data class CameraReadings(
+    val iso: Int?,
+    val shutterNs: Long?,
+    val focusDioptres: Float?,
+    /** Also null if there are no lamps that pulse. */
+    val lamps: Lamps? = null,
+)

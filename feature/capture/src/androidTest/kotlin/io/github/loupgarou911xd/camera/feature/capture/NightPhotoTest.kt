@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.camera.CapturedFrame
 import io.github.loupgarou911xd.camera.core.camera.ImageData
+import io.github.loupgarou911xd.camera.core.imaging.Disc
 import io.github.loupgarou911xd.camera.core.imaging.Pose
 import io.github.loupgarou911xd.camera.core.imaging.Room
 import io.github.loupgarou911xd.camera.core.imaging.Scenes
@@ -93,8 +94,8 @@ class NightPhotoTest {
         }
     }
 
-    private suspend fun saved(shots: List<YuvPicture>, format: StillFormat, tilt: Float?, look: Look = Look.Night(gain = 1f, mostGain = 1f)): Bitmap {
-        val stack = MergedShots().begin()
+    private suspend fun saved(shots: List<YuvPicture>, format: StillFormat, tilt: Float?, look: Look = Look.Night(gain = 1f, mostGain = 1f), majority: Boolean = false): Bitmap {
+        val stack = MergedShots().begin(majority)
         for (shot in shots) stack.add(frame(shot))
         assertEquals(shots.size, stack.shots)
         val job = PhotoJob(
@@ -156,6 +157,18 @@ class NightPhotoTest {
             val stops = log2(hdr.light(room.wall, room.wallRows) / usual.light(room.wall, room.wallRows))
             assertTrue("$format: the wall is $stops stops brighter", abs(stops) <= 0.5)
         }
+    }
+
+    @Test
+    fun whoWalksThroughVanishesIfMostShotsDecide() = runBlocking {
+        val truth = saved(listOf(clean), StillFormat.JPEG, tilt = null)
+        // In each of the shots that the others can be laid over.
+        val shots = List(8) { i -> scene.shot(seed = i.toLong(), disc = Disc(300.0, 320.0, 30.0, strength = 0.5).takeIf { i < 3 }) }
+        val left = listOf(false, true).map { majority ->
+            val photo = saved(shots, StillFormat.JPEG, tilt = null, majority = majority)
+            abs(log2(photo.light(290..310, 310..330) / truth.light(290..310, 310..330)))
+        }
+        assertTrue("$left stops", left[0] > 0.3 && left[1] < 0.1)
     }
 
     @Test

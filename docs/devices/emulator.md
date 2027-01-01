@@ -19,7 +19,8 @@ So manual exposure, long exposures, RAW and all outputs together can be tested h
 - That focus distance, white balance and exposure change the picture as expected.
 - Exposures longer than 10 s, and the gaps between them.
 - That a phone maker's camera accepts all outputs together, and how it refuses them.
-- Colour and noise details in DNG files from a real sensor, and noise in night photos: the emulated pictures have none.
+- Colour and noise details in DNG files from a real sensor, and how much noise night photos really have. The emulated
+  pictures have none, and the noise of [the real places](#real-places-with-noise) is a model.
 - Custom brightness curves. The emulator ignores them but reports that it used them.
 - Peaking on real scenes, battery use and heat during star trails, and the headset button.
 
@@ -84,6 +85,69 @@ scripts/emulator-light.py restore        # also shows what the app does when the
 
 The automatic exposure of this camera ignores the picture and stays at ISO 100, so the moon never lights up by itself.
 Choose Night by hand. Colours of `tiles` are only roughly right.
+
+## Real places with noise
+
+`scripts/scenes/` puts a real place, from an all-round picture with real light, in front of the `emulated` camera. The
+debug app then takes ordinary, HDR and night photos, videos and series for a panorama of it, with manual exposure and
+noise that follows light and ISO, and the results can be measured against what the camera should have seen.
+
+### What they need
+
+- The emulator started with `-camera-back emulated -camera-front emulated`, and the debug app installed on it.
+- One system image: Android 14, x86_64, without the Play Store (`adb root`). `scene.py` replaces code in one camera
+  library and refuses any other by its checksum.
+- gcc, Python 3.11 or newer with numpy and OpenCV, curl and adb. `ANDROID_HOME` is used to find adb.
+- The pictures: CC0, from Poly Haven, about 250 MB, kept outside the repository. `python3 -I scripts/scenes/fetch.py`
+  downloads them into `$SCENES/downloads` and checks each. `SCENES` is `~/android-build/real-scenes` if it is not set.
+
+### What they change
+
+`show` writes into the memory of the camera process of the running emulator. While a scene is shown, adb runs as root,
+SELinux is Permissive, the camera's largest JPEG is raised, and the phone's turning sensor reports a shake. So do not
+run device tests then. `off` puts all of it back, and a restart of the emulator does too, since nothing is written to
+its disk. `off` also looks whether the turning sensor is at rest again, and resets it if not. Close the app before the
+first `show`, which restarts the camera process. Do not use `emulator-light.py` at the same time.
+
+The shell scripts use `emulator-5554` only and take `emulator.lock` in the folder above `$SCENES`, unless the caller
+holds it and sets `EMULATOR_LOCKED`. `scene.py` takes `ANDROID_SERIAL` and no lock. The shell scripts find buttons by
+their English labels, and `walk.sh` and `pano.sh` press the shutter where it is on a 1080x2400 screen. Their photos stay
+in the emulator's `DCIM/Camera`, and the app keeps the last choice of Night and HDR.
+
+### Show, turn, judge, walk
+
+```sh
+cd scripts/scenes
+python3 -I scene.py scenes                  # the places
+python3 -I scene.py show alley 0            # place and direction; options in `python3 -I scene.py`
+python3 -I scene.py turn 30 2 1             # yaw, pitch, roll, while the camera runs
+python3 -I scene.py sweep 0 90 6            # turns evenly in 6 seconds
+python3 -I scene.py truth /tmp/truth.png    # what the camera should see, without noise
+python3 -I scene.py off                     # the usual camera again
+./judge.sh alley alley 0 HDR                # ordinary, merged and Auto, in the hand and still, measured
+./walk.sh night night -135 Night 3 3.5 4 4.5    # somebody walks through while the photo is taken
+./pano.sh alley alley -180 160 20 ae=1.2    # a series while turning, with the true angles
+```
+
+- `judge.sh` and `walk.sh` put photos into `$OUT/hdr`, `$OUT/night` or the named folder. `OUT` is `$SCENES/photos` if
+  it is not set. `python3 -I angles.py $SCENES/photos/pano/alley alley` checks the angles of a series.
+- What `judge.sh` prints for Auto is the button's label: "Auto" alone means an ordinary photo.
+- The numbers of `walk.sh` are when it presses, in seconds after the walker has started again, every 5 seconds. The
+  emulated camera begins to expose about 2 seconds later, which depends on the computer. Take ordinary photos (`Off`)
+  at the same times to see where the walker then is. On 2027-01-01 an ordinary photo had him in the
+  middle at 0 and gone at 1.4, and a night photo lying still showed him as a ghost at 3, 3.5 and 4.
+
+### What is real, a model or a guess
+
+- Real: the places and how bright their parts are against each other.
+- Models: noise from light and ISO, vignetting, distortion, stray light, rolling shutter, motion blur, hand shake,
+  automatic exposure, and the drawn person.
+- Guesses: how bright each place is in absolute terms, the strength of the noise (full at 2000 electrons at ISO 100),
+  vignetting, distortion, stray light, rolling shutter and shake. None was measured on a phone.
+
+So compare two photos of one scene, and do not read noise or colour as what a phone would give. Also: photos have 2.6
+megapixels, white is slightly pink, ordinary photos are about 0.15 stops too dark, the JPEGs are compressed strongly,
+there is no parallax and no faces or focus, and RAW has only rough colours.
 
 ## Panoramas and tilting the phone
 

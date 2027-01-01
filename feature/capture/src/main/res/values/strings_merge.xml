@@ -3,6 +3,13 @@
     <!-- The choice, such as "Night and HDR: Auto" -->
     <string name="merge_label">Night and HDR: %1$s</string>
     <string name="merge_label_night">Night and HDR: %1$s. The next photo will be a night photo.</string>
+    <!-- The choice, and how long the night photo will take -->
+    <plurals name="merge_label_night_time">
+        <item quantity="one">Night and HDR: %1$s. The next photo will be a night photo. It takes about %2$d second.</item>
+        <item quantity="other">Night and HDR: %1$s. The next photo will be a night photo. It takes about %2$d seconds.</item>
+    </plurals>
+    <!-- Seconds, in very little room below the symbol -->
+    <string name="merge_seconds">%1$d s</string>
     <string name="merge_label_hdr">Night and HDR: %1$s. The next photo will be an HDR photo.</string>
     <string name="merge_auto">Auto</string>
     <string name="merge_night">Night</string>

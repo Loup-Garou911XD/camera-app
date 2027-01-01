@@ -12,12 +12,18 @@ import io.github.loupgarou911xd.camera.core.imaging.YuvPicture
 import io.github.loupgarou911xd.camera.core.imaging.sharpness
 import io.github.loupgarou911xd.camera.core.imaging.suitableGain
 import io.github.loupgarou911xd.camera.core.media.PhotoSource
+import kotlin.time.Duration
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 
 /** Makes one picture of several shots. Tests replace it, because shots need a real camera. */
 interface ShotMerge {
-    fun begin(): ShotStack
+    /** How long each shot of the last night photo took if merging was slower than the shutter, for all screens. */
+    val shotTime: MutableStateFlow<Duration?>
+
+    /** With [majority], most shots decide where something moved, instead of the one the others are laid over. */
+    fun begin(majority: Boolean = false): ShotStack
 }
 
 /** How a merged picture is brightened. */
@@ -44,11 +50,13 @@ interface ShotStack {
 
 /** Lays the shots over the sharpest of the first three. */
 class MergedShots : ShotMerge {
-    override fun begin(): ShotStack = Stack()
+    override val shotTime = MutableStateFlow<Duration?>(null)
+
+    override fun begin(majority: Boolean): ShotStack = Stack(majority)
 
     private class Shot(val frame: CapturedFrame, val picture: YuvPicture, val pyramid: Pyramid)
 
-    private class Stack : ShotStack {
+    private class Stack(private val majority: Boolean) : ShotStack {
         private val waiting = mutableListOf<Shot>()
         private var merger: Merger? = null
         private var spare: Pyramid? = null
@@ -77,7 +85,7 @@ class MergedShots : ShotMerge {
 
         private suspend fun start(): Merger {
             val base = waiting.maxBy { sharpness(it.pyramid) }
-            val merger = Merger(base.picture, base.pyramid)
+            val merger = Merger(base.picture, base.pyramid, majority)
             for (shot in waiting) if (shot !== base) merger.add(shot.picture, shot.pyramid)
             // A base without any others is read only when the merge is finished.
             if (waiting.size > 1) {
