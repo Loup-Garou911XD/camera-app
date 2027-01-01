@@ -40,29 +40,37 @@ class LampsTest {
         assertNull(lampsOf(null))
     }
 
+    /** From the mains themselves, not from [Lamps]: 50 and 60 periods a second with two pulses each. */
+    private val pulses = mapOf(Lamps.HZ_50 to 1e9 / (2 * 50), Lamps.HZ_60 to 1e9 / (2 * 60))
+
     /** What one line of the picture sees on average while its shutter is open. */
-    private fun line(lamps: Lamps, startNs: Long, shutterNs: Long): Double {
+    private fun line(pulseNs: Double, startNs: Long, shutterNs: Long): Double {
         val steps = 2_000
         return (0 until steps).sumOf { step ->
             val at = startNs + shutterNs * (step + 0.5) / steps
-            1 - cos(2 * PI * at / lamps.pulseNs)
+            1 - cos(2 * PI * at / pulseNs)
         } / steps
     }
 
     /** How much darker the darkest line of a series is than the brightest. The shots start anywhere in a pulse. */
-    private fun bands(lamps: Lamps, shutterNs: Long): Double {
+    private fun bands(pulseNs: Double, shutterNs: Long): Double {
         val lines = (0 until 4).flatMap { shot ->
-            (0 until 300).map { line(lamps, shot * 73_700_000L + it * 100_000L, shutterNs) }
+            (0 until 300).map { line(pulseNs, shot * 73_700_000L + it * 100_000L, shutterNs) }
         }
         return 1 - lines.min() / lines.max()
     }
 
     @Test
     fun `whole pulses leave no bands in a series`() {
-        for (lamps in Lamps.entries) {
-            val short = bands(lamps, second / 200)
+        assertEquals(Lamps.entries.toSet(), pulses.keys)
+        for ((lamps, pulseNs) in pulses) {
+            val short = bands(pulseNs, second / 200)
             assertTrue("$lamps at 1/200 s: $short", short > 0.5)
-            val whole = bands(lamps, lamps.longestWithin(second / 15))
+            // No whole number of pulses for either kind of lamps.
+            val wanted = second / 23
+            val between = bands(pulseNs, wanted)
+            assertTrue("$lamps at 1/23 s: $between", between > 0.05)
+            val whole = bands(pulseNs, lamps.longestWithin(wanted))
             assertTrue("$lamps in whole pulses: $whole", whole < 0.01)
         }
     }
