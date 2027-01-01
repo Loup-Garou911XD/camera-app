@@ -15,8 +15,8 @@ internal class FarSearch(there: Placer.Copy, private val shrink: Int) {
     class Move(val photo: Int, val dx: Int, val dy: Int, val fits: Float)
 
     /**
-     * The best moves of up to [reach] pixels, the best one first. The [photos] are the same photo drawn in several
-     * ways, such as with one roll after the other.
+     * The best moves of up to [reach] pixels, the best one first, or none if the photo shows something else. The
+     * [photos] are the same photo drawn in several ways, such as with one roll after the other.
      */
     suspend fun find(photos: List<Placer.Copy>, reach: Int, most: Int): List<Move> {
         val steps = reach / shrink
@@ -38,7 +38,8 @@ internal class FarSearch(there: Placer.Copy, private val shrink: Int) {
             }
             if (isPeak) moves += Move(photo, (x - steps) * shrink, (y - steps) * shrink, here)
         }
-        return moves.sortedByDescending { it.fits }.take(most)
+        val least = maxOf(BELONGS, (moves.maxOfOrNull { it.fits } ?: 0f) / 2)
+        return moves.filter { it.fits >= least }.sortedByDescending { it.fits }.take(most)
     }
 
     /** From -1 to 1, or 0 if too little is shared to tell. */
@@ -111,6 +112,9 @@ internal class FarSearch(there: Placer.Copy, private val shrink: Int) {
     companion object {
         private const val AROUND = 4
         private const val LEAST = 100
+
+        /** Photos of something else fit by up to 0.2, those that belong here by 0.5 or more. */
+        private const val BELONGS = 0.3f
 
         /** In levels, squared: a contrast below this counts less. */
         private const val CALM = 4f

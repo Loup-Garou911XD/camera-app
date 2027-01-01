@@ -109,8 +109,8 @@ internal class Placer(
     ): Fitted? {
         val search = Search(photo, guess, focalSureness, before, base)
         val near = search.from(guess)
-        // Other places are of interest only if this one is doubtful or far away.
-        val best = if (near != null && near.cost(guess) < GOOD) near else search.elsewhere(near)
+        // Other places are of interest only if this one is doubtful, far away or fits badly.
+        val best = if (near != null && near.isGood && near.cost(guess) < GOOD) near else search.elsewhere(near)
         // Lines would break if something else is there. A little of it may be somebody who has moved.
         if (best == null || !best.isPlausible) return null
         return best.fitted.takeIf { compare(photo, it.view, base, ENOUGH) != null }
@@ -120,10 +120,13 @@ internal class Placer(
     private class Place(val fitted: Fitted, val pair: Pair) {
         /** If hardly anything speaks against it, a high mismatch only comes from the little that can be seen. */
         val isPlausible get() = pair.mismatch < MOST_MISMATCH || pair.doubt < GOOD / 2
-        val isGood get() = pair.doubt < GOOD && isPlausible
+        val isGood get() = pair.doubt < GOOD && pair.mismatch < SURE
 
-        /** Of places that fit alike, the motion data know the right one. */
+        /** What speaks against it. Going far away from where the motion data see the photo must be worth it. */
         fun cost(guess: View) = pair.doubt + AWAY * far(fitted.view, guess) + if (isPlausible) 0f else 1f
+
+        /** For choosing between places that were found. In a pale room the doubt is low nearly everywhere. */
+        fun fullCost(guess: View) = cost(guess) + FITTING * pair.mismatch
     }
 
     /** Where else the photo could belong, in the whole range in which motion data can be wrong. */
@@ -178,14 +181,14 @@ internal class Placer(
                 best = better(best, place)
                 if (best?.isGood == true) return best
             }
-            for (place in doubtful.sortedBy { it.cost(guess) }.take(CHANCES)) best = better(best, place)
+            for (place in doubtful.sortedBy { it.fullCost(guess) }.take(CHANCES)) best = better(best, place)
             return best
         }
 
         /** Looks closely at a [place] that was found on smaller copies. */
         private suspend fun better(best: Place?, place: Place): Place? {
             val found = from(View(place.fitted.view.attitude, guess.focalPixels)) ?: return best
-            return if (best == null || found.cost(guess) < best.cost(guess)) found else best
+            return if (best == null || found.fullCost(guess) < best.fullCost(guess)) found else best
         }
 
         /** Moves the photo in small steps, as long as none makes it fit worse. */
@@ -341,6 +344,10 @@ internal class Placer(
 
         /** With less [Doubt] than this, a place is good. */
         private const val GOOD = 0.2f
+
+        /** With more [Mismatch] than this it is worth looking for a better place, and how much it then counts. */
+        private const val SURE = 0.1f
+        private const val FITTING = 0.3f
 
         /** What a place must fit better by for each degree that it is further from where the motion data see the photo. */
         private const val AWAY = 0.02f

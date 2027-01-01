@@ -98,11 +98,11 @@ class PanoramaLinesTest {
      * How far each join is from the true turn, and how far the motion data are from it, for a turn in every way. The
      * first photo may be tilted and everything else with it, so whole turns are compared and not their three angles.
      */
-    private fun joins(turns: Turns, most: Float): List<Pair<Float, Float>> {
+    private fun joins(turns: Turns, most: Float, seed: Int = 300): List<Pair<Float, Float>> {
         val joins = mutableListOf<Pair<Float, Float>>()
         turns.everyWay { way, yaws, roll ->
             val real = yaws.map { Attitude.of(it, 0f, roll) }
-            val said = real.map(wrong(most, 300 + joins.size))
+            val said = real.map(wrong(most, seed + joins.size))
             val found = turns.join(shots(turns, yaws, roll), said).found
             assertEquals(way, yaws.size, found.size)
             for (i in 1 until yaws.size) {
@@ -143,6 +143,15 @@ class PanoramaLinesTest {
         // Now and then the motion data themselves are nearer to the next line, and nothing else tells the lines apart.
         val name = "Worse by ${worse[worse.size / 2]}, at most ${worse.takeLast(10)} of ${worse.size}"
         assertTrue(name, worse[worse.size * 95 / 100] <= 1f && worse[worse.size / 2] <= 0f)
+    }
+
+    @Test
+    fun `posts in a pale room are joined at the right height`() {
+        val room = Turns(lines = emptyList(), texture = 0.1)
+        val off = (0 until 6).flatMap { joins(room, 1f + it % 2, seed = 300 + it) }.map { it.first }.sorted()
+        // Only the faint texture tells the height, so some are off. Without a look at the mismatch, half of them were.
+        val wrong = off.count { it > 0.5f }
+        assertTrue("$wrong of ${off.size} wrong, at most ${off.takeLast(8)}", wrong <= off.size * 16 / 100)
     }
 
     @Test
