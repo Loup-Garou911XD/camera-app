@@ -9,6 +9,7 @@ The name and app ID are provisional.
 - **Photos** in JPEG, HEIC, WebP or PNG, with flash, timer, zoom, tap to focus and brightness.
 - **Night photos** merged from 6 to 15 shots, so that dark scenes show less noise. Automatic in the dark, or always, or never.
 - **HDR photos** merged from 4 to 8 darker shots, so that a room and its sunny window both keep their detail. Automatic in strong contrast, or always, or never.
+- **Panoramas** of up to 180 degrees, upright or sideways, to the left or right. They are joined on the phone while you turn.
 - **Video** up to 4K in H.264 or HEVC, with pause and stabilisation, where the phone supports them.
 - **Scanning** of QR codes and barcodes on the phone. Nothing opens until you tap it, and links show their full address first.
 - **Lock screen camera** that shows only what was taken since it opened. Settings and older photos need an unlock.
@@ -40,6 +41,7 @@ What it cannot do:
 - Each lens sets its own longest shutter time. Star trails go beyond it by combining many shots.
 - Night photos need a lens with manual control. The shots take up to 3 seconds in the hand and 10 seconds lying still, and what moves meanwhile keeps the noise of a single shot.
 - HDR photos need such a lens too. Automatic HDR also needs live pictures next to the photo; without them, HDR can still be chosen by hand.
+- Panoramas need a lens that can hold its exposure, and motion sensors. Turn slowly and around the phone, not around yourself: close things can break at the joins, and a turn that is too fast ends early. What moves can be cut off or appear twice.
 - Live aids need an extra picture stream. A camera that refuses it next to RAW and a photo shows no aids for that combination, and the app says why.
 - RAW files always show the whole picture, without zoom, and are never straightened.
 

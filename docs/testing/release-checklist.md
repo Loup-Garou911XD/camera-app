@@ -53,6 +53,21 @@ Delete the photos and videos you took when you are done.
 - [ ] The next photo can be taken at once, and the last one is saved within 4 seconds.
 - [ ] TalkBack says whether the next photo will be a night or an HDR photo.
 
+## Panoramas
+
+`PanoramaOnCameraTest` checks every format and privacy level on the emulator, and the other modes afterwards. The emulator has a perfect lens, no blur and an even turn, so the points below need a real phone.
+
+- [ ] A turn of 180 degrees by hand, upright and sideways, to either side, gives one photo without visible joins, with a straight horizon and nothing missing or twice.
+- [ ] Each rear lens that offers panoramas can be joined. A lens that bends straight lines by a few percent can make the second photo not fit.
+- [ ] The first panorama after the app starts is complete at an ordinary speed, in about 20 seconds. Joining is slowest then, and a busy phone can end the turn as too fast without "Slower" before it.
+- [ ] Indoors, with furniture one metre away, the joins are acceptable.
+- [ ] In dim light "Slower" appears before the photos blur.
+- [ ] Standing still with the phone in the hand ends the turn after about 10 seconds, although the hand sways.
+- [ ] The photo is saved within 5 seconds after the last shot, also after ten panoramas in a row, and the app is not closed for lack of memory.
+- [ ] Photo, Pro and Video expose and focus by themselves afterwards, and zoom and flash are as before.
+- [ ] One light vibration for each photo and two strong ones at the end can be told apart.
+- [ ] TalkBack reads the corrections before the progress, and does not talk without a pause.
+
 ## Video
 
 - [ ] Every quality and format offered in settings records and plays with sound.

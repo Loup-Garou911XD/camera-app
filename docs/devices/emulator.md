@@ -104,6 +104,8 @@ The emulated front camera shows exactly what the back camera shows, while a real
 scripts/emulator-scene.py turn 0 0 -8; scripts/emulator-scene.py gravity 8; sleep 17
 ```
 
+For Pro features, give pictures to the code directly. `StarTrailsPictureTest` stacks shots of a drawn, turning sky this way.
+
 ### Turning smoothly
 
 The game rotation vector and the gyroscope follow every turn, with both kinds of camera. `room` draws posts numbered
@@ -119,6 +121,8 @@ scripts/emulator-scene.py sweep 0 -90 6      # turns 90 degrees to the right in 
 to the right as its argument:
 
 ```sh
+./gradlew :feature:capture:assembleDebugAndroidTest
+adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
 T=io.github.loupgarou911xd.camera.feature.capture
 adb shell am instrument -w -e class $T.TurnSensorTest -e turn 90 $T.test/androidx.test.runner.AndroidJUnitRunner
 ```
@@ -131,8 +135,28 @@ Measured on 2027-01-01: 89.6 to 90.3 degrees for a sweep of 90, a value every 20
 - With an `image360` camera an upright phone sees about 53 degrees from side to side and 67 from bottom to top, in a
   960x1280 photo. Its focal length and sensor size claim about 88 and 104, so do not work out angles from those.
 - The `image360` cameras report the timestamp source `UNKNOWN`, the `emulated` ones `REALTIME`.
+- The `image360` camera does not sit in the middle of the picture around it, but off it by 6 percent of the distance.
+  Overlapping photos therefore differ by 2.3 percent in size, and the app rightly refuses to join them.
 
-For Pro features, give pictures to the code directly. `StarTrailsPictureTest` stacks shots of a drawn, turning sky this way.
+### Panoramas from the button to the file
+
+`PanoramaOnCameraTest` needs only the usual emulated camera: it makes up the motion and draws the photos that fit it. It
+saves panoramas in every format and privacy level, and checks the files and the other modes afterwards.
+
+With the argument `turns` the same class uses the emulator's own sensors and the `room` in an `image360` camera. It corrects
+the camera's place, and the app is told that the camera can hold its exposure, which the real app does not believe.
+Start one sweep for each turn, to and fro:
+
+```sh
+./gradlew :feature:capture:assembleDebugAndroidTest
+adb install -r -t feature/capture/build/outputs/apk/androidTest/debug/capture-debug-androidTest.apk
+T=io.github.loupgarou911xd.camera.feature.capture
+adb shell am instrument -w -e class $T.PanoramaOnCameraTest#theRoomIsSeenWholeAndInOrder -e turns 2 \
+  $T.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+`SoakTest#tenPanoramasInARowAreAllReadable` in `:app`, also with `turns`, needs a camera with manual exposure whose
+pictures follow the turn. Without one, the real app offers no panorama that can be joined.
 
 ## Darkness
 
