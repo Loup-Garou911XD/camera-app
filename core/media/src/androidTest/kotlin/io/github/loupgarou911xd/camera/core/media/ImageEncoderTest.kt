@@ -13,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.loupgarou911xd.camera.core.settings.PrivacyLevel
 import io.github.loupgarou911xd.camera.core.settings.StillFormat
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.time.Instant
@@ -206,6 +207,79 @@ class ImageEncoderTest {
             assertEquals(if (source is PhotoSource.Made) 3 else 1, tries)
         }
     }
+
+    /**
+     * What Android does, which the encoder has to get along with: the error never arrives. JPEG and PNG say only that
+     * they failed, and WebP says that all went well.
+     */
+    @Test
+    fun androidHidesThatAStreamRanOutOfMemory() {
+        val full = object : OutputStream() {
+            override fun write(byte: Int) = throw OutOfMemoryError("test")
+            override fun write(bytes: ByteArray, from: Int, count: Int) = throw OutOfMemoryError("test")
+        }
+        @Suppress("DEPRECATION")
+        for (format in listOf(Bitmap.CompressFormat.JPEG, Bitmap.CompressFormat.PNG, Bitmap.CompressFormat.WEBP)) {
+            val isDone = quarters().compress(format, 95, full)
+            if (format != Bitmap.CompressFormat.WEBP) assertFalse("$format", isDone)
+        }
+    }
+
+    @Test
+    fun aMadePictureIsHalvedIfItsFileDoesNotFitIntoMemory() {
+        for (format in formats - StillFormat.HEIC) for (size in listOf(320, 160)) {
+            var width = 0
+            val short = AndroidImageEncoder(
+                context,
+                beforeCompressing = { width = it.width },
+                newBlock = { if (width > size) throw OutOfMemoryError("test") else ByteArray(it) },
+            )
+            val photo = runBlocking { short.encode(job(made(DrawnRows(quarters())), format)) }
+            assertTrue("$format", photo.isReduced)
+            assertSize("$format", size, size * 3 / 4, photo.bytes)
+            assertCorners("$format", corners, photo.bytes)
+        }
+        // Other photos still fail, and they say that it was the memory.
+        val none = AndroidImageEncoder(context, newBlock = { throw OutOfMemoryError("test") })
+        assertThrows(OutOfMemoryError::class.java) { runBlocking { none.encode(job(quartersYuv(), StillFormat.PNG)) } }
+    }
+
+    /** A picture that Android cannot encode for another reason is not tried again. */
+    @Test
+    fun aRealFailureStaysAFailure() {
+        var tries = 0
+        val broken = AndroidImageEncoder(context, beforeCompressing = { tries++; it.recycle() })
+        assertThrows(Exception::class.java) { runBlocking { broken.encode(job(made(DrawnRows(quarters())), StillFormat.PNG)) } }
+        assertEquals(1, tries)
+    }
+
+    @Test
+    fun aMadePictureIsHalvedIfThereIsNoMemoryToTurnIt() {
+        for ((rotation, expected) in turned) for (room in listOf(320, 160)) {
+            val short = AndroidImageEncoder(context, beforeCopying = { width, height -> if (maxOf(width, height) > room) throw OutOfMemoryError("test") })
+            val photo = runBlocking { short.encode(job(made(DrawnRows(quarters())), StillFormat.PNG, rotation)) }
+            val longest = if (rotation == 0) 640 else room
+            assertEquals("$rotation", rotation != 0, photo.isReduced)
+            if (rotation % 180 == 0) assertSize("$rotation", longest, longest * 3 / 4, photo.bytes) else assertSize("$rotation", longest * 3 / 4, longest, photo.bytes)
+            assertCorners("$rotation", expected, photo.bytes)
+        }
+    }
+
+    @Test
+    fun aMadePictureIsQuarteredIfThereIsNoMemoryForTheHalf() {
+        val short = AndroidImageEncoder(
+            context,
+            beforeCompressing = { if (it.width > 320) throw OutOfMemoryError("test") },
+            beforeCopying = { width, _ -> if (width > 160) throw OutOfMemoryError("test") },
+        )
+        val photo = runBlocking { short.encode(job(made(DrawnRows(quarters())), StillFormat.PNG)) }
+        assertTrue(photo.isReduced)
+        assertSize("Quarter", 160, 120, photo.bytes)
+        assertCorners("Quarter", corners, photo.bytes)
+    }
+
+    private fun job(source: PhotoSource, format: StillFormat, rotation: Int = 0) =
+        PhotoJob(source, rotation, false, null, format, quality = 95, PrivacyLevel.PRIVATE, folderUri = null)
 
     /** They can hold far more memory than the picture, and compressing needs a lot. */
     @Test
