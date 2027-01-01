@@ -262,12 +262,15 @@ class PanoramaOnCameraTest {
         }
         choose(CaptureMode.PANORAMA)
 
+        // Eight whole turns take too long. These four have each format, each way of holding the phone, both sides and both
+        // privacy levels. The others end after a few photos.
+        val whole = setOf(0, 3, 5, 6)
         var round = 0
         for (format in StillFormat.entries) for (privacy in PrivacyLevel.entries) {
             val side = if (round % 2 == 0) 1 else -1
             val hold = HOLDS[round % HOLDS.size]
             val name = "$format, $privacy, ${hold.name}, ${if (side > 0) "right" else "left"}"
-            round++
+            val isWhole = round++ in whole
             settings.update { it.copy(format = format, privacy = privacy) }
             delay(200)
             ready()
@@ -275,13 +278,13 @@ class PanoramaOnCameraTest {
             withContext(Dispatchers.Main) { viewModel!!.onDeviceRotation(hold.deviceRotation) }
             person.getReady(yaw = if (side > 0) LEFT_END else RIGHT_END, roll = hold.roll, side)
             val pressed = System.currentTimeMillis()
-            val file = turn()
+            val file = turn(until = if (isWhole) null else SHORT_TURN)
             Log.i("PanoramaOnCamera", "$name: ${turned.size} photos, ${file.length() shr 10} kB, \"Slower\" for ${person.toldShare} of the turn")
             assertAllAlike(name, lens)
             assertTrue("$name: \"Slower\" for ${person.toldShare} of the turn", person.toldShare < 0.8f)
             val picture = BitmapFactory.decodeFile(file.path)
             assertNotNull(name, picture)
-            drawn.turns.check(name, picture)
+            drawn.turns.check(name, picture, isWhole)
             assertDetails(name, file, privacy, pressed)
             file.delete()
         }
@@ -639,9 +642,9 @@ class PanoramaOnCameraTest {
     }
 
     /** Every post is there once, in its order and at its place, and the level line is level. */
-    private fun Turns.check(name: String, picture: Bitmap) {
+    private fun Turns.check(name: String, picture: Bitmap, isWhole: Boolean) {
         val found = picture.darkColumns(darkest = 42)
-        assertTrue("$name: posts at $found", found.size >= 8)
+        assertTrue("$name: posts at $found", found.size >= if (isWhole) 8 else 4)
         // The distances between the posts differ, so only one place fits.
         val best = (0..posts.size - found.size).map { first -> Line.through(posts.subList(first, first + found.size), found) }
             .minBy { it.worst }
@@ -650,14 +653,14 @@ class PanoramaOnCameraTest {
             "PanoramaOnCamera",
             "$name: ${picture.width} by ${picture.height}, $degrees degrees, ${found.size} posts off by at most ${best.worst / best.slope} degrees",
         )
-        assertTrue("$name: $degrees degrees", degrees >= 170)
+        assertTrue("$name: $degrees degrees", degrees in if (isWhole) 170.0..181.0 else 80.0..130.0)
         assertTrue("$name: posts off by ${best.worst / best.slope} degrees", best.worst / best.slope < 0.5)
         val horizon = picture.checkLevel(name, best.slope) { it.green > 200 }
-        checkColours(name, picture, best, horizon)
+        checkColours(name, picture, best, horizon, isWhole)
     }
 
     /** Small areas have the colour that is drawn there. Swapped colours would be far off. */
-    private fun Turns.checkColours(name: String, picture: Bitmap, columns: Line, horizon: Double) {
+    private fun Turns.checkColours(name: String, picture: Bitmap, columns: Line, horizon: Double, isWhole: Boolean) {
         val off = mutableListOf<Double>()
         val swapped = mutableListOf<Double>()
         val reach = (columns.slope / 2).toInt()
@@ -672,7 +675,7 @@ class PanoramaOnCameraTest {
         }
         val measured = "$name: colours off by ${off.average()} and at most ${off.max()} levels in ${off.size / 2} places, swapped ${swapped.average()}"
         Log.i("PanoramaOnCamera", measured)
-        assertTrue(measured, off.size >= 50 && off.average() < 2 && off.max() < 5)
+        assertTrue(measured, off.size >= (if (isWhole) 50 else 20) && off.average() < 2 && off.max() < 5)
         assertTrue("$measured: would not be noticed", swapped.average() > 6)
     }
 
@@ -745,6 +748,9 @@ class PanoramaOnCameraTest {
         const val LEFT_END = -145f
         const val RIGHT_END = -15f
         const val PITCH = 1.5f
+
+        /** In degrees from edge to edge, so there are at least two photos. */
+        const val SHORT_TURN = 90f
         const val LEAN = 1f
 
         /** How fast the person turns, and at least after every "Slower", in degrees per second. */

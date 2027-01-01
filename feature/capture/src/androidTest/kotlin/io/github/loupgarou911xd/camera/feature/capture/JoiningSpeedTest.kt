@@ -37,8 +37,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Joins 12 large photos with little memory. Times depend on what else the computer does, so they are only written to
- * the log, unless they are asked for:
+ * Joins the large photos of half a circle with little memory: 7, as a turn by hand has, or 12 if times are asked for.
+ * Times depend on what else the computer does, so otherwise they are only written to the log:
  *
  * `ANDROID_SERIAL=emulator-5554 ./gradlew :feature:capture:connectedDebugAndroidTest --rerun`
  * `-Pandroid.testInstrumentationRunnerArguments.class=io.github.loupgarou911xd.camera.feature.capture.JoiningSpeedTest`
@@ -48,17 +48,25 @@ import org.junit.runner.RunWith
 class JoiningSpeedTest {
     private val turns = Turns(WIDTH / SCALE, HEIGHT / SCALE)
     private val random = Random(5)
+    private val runtime = Runtime.getRuntime()
+
+    /** The most memory that was used, rubbish included. */
+    private val most = AtomicLong()
+
+    /** Held only here. A variable of the test would hold it to the end. */
+    private var panorama: Panorama? = null
 
     @Test
-    fun twelveLargePhotosAreJoinedWithLittleMemory() {
-        val runtime = Runtime.getRuntime()
+    fun largePhotosAreJoinedWithLittleMemory() {
+        val isTimed = InstrumentationRegistry.getArguments().getString("joiningTimes") == "true"
+        val count = if (isTimed) 12 else 7
+        val step = TURN / (count - 1)
         // Running out of memory fails this test. Where an app may have more than 256 MB, the rest is taken away first.
         val taken = List((runtime.maxMemory() / MB - HEAP).toInt().coerceAtLeast(0)) { ByteArray(MB) }
-        val most = AtomicLong()
         val isRunning = AtomicBoolean(true)
         val watch = thread {
             while (isRunning.get()) {
-                most.set(maxOf(most.get(), runtime.totalMemory() - runtime.freeMemory()))
+                most.set(maxOf(most.get(), used()))
                 Thread.sleep(2)
             }
         }
@@ -66,25 +74,36 @@ class JoiningSpeedTest {
         val refusing: Long
         val finishing: Long
         val encoded: ByteArray
-        val panorama = Panorama((turns.focalPixels * SCALE).toFloat(), WIDTH, HEIGHT, JoinedShots.MOST_PIXELS)
+        val joiningMost: Long
+        val degrees: Float
+        val shots: Int
+        val held: Long
+        val saving: Saving
+        panorama = Panorama((turns.focalPixels * SCALE).toFloat(), WIDTH, HEIGHT, JoinedShots.MOST_PIXELS)
         try {
-            for (i in 0 until SHOTS) {
-                val real = Attitude.of(-110f + i * STEP, 0f, 0f)
+            for (i in 0 until count) {
+                val real = Attitude.of(-110f + i * step, 0f, 0f)
                 val shot = shot(real)
                 fun off() = random.nextFloat() * 2 - 1
                 val said = Attitude.of(real.yaw + off(), off(), off())
                 val began = SystemClock.elapsedRealtime()
-                val isJoined = runBlocking(Dispatchers.Default) { panorama.add(shot, said).also { panorama.strip(96) } }
+                val isJoined = runBlocking(Dispatchers.Default) { panorama!!.add(shot, said).also { panorama!!.strip(96) } }
                 times += SystemClock.elapsedRealtime() - began
                 assertTrue("Shot $i", isJoined)
             }
             val elsewhere = shot(Attitude.of(-170f, 0f, 0f))
             var began = SystemClock.elapsedRealtime()
-            assertFalse(runBlocking(Dispatchers.Default) { panorama.add(elsewhere, Attitude.of(-110f + SHOTS * STEP, 0f, 0f)) })
+            assertFalse(runBlocking(Dispatchers.Default) { panorama!!.add(elsewhere, Attitude.of(-110f + count * step, 0f, 0f)) })
             refusing = SystemClock.elapsedRealtime() - began
             began = SystemClock.elapsedRealtime()
-            encoded = runBlocking { encode(panorama) }
+            encoded = runBlocking { encode(StillFormat.JPEG, letsGo = false) }
             finishing = SystemClock.elapsedRealtime() - began
+            joiningMost = most.get()
+            degrees = panorama!!.degrees
+            shots = panorama!!.shots
+            held = usedWithoutRubbish()
+            // The file that needs the most memory.
+            saving = savePng()
         } finally {
             isRunning.set(false)
             watch.join()
@@ -96,23 +115,57 @@ class JoiningSpeedTest {
         Log.i(
             "JoiningSpeed",
             "photos $times ms, average ${times.average().toInt()}, refusing $refusing ms, finishing $finishing ms, ${size.outWidth} by ${size.outHeight}, " +
-                "heap ${most.get() / MB - taken.size} of ${runtime.maxMemory() / MB - taken.size} MB, whole process $whole MB",
+                "heap ${joiningMost / MB - taken.size} of ${runtime.maxMemory() / MB - taken.size} MB, whole process $whole MB",
         )
-        assertEquals(SHOTS, panorama.shots)
-        assertTrue("${panorama.degrees} degrees", panorama.degrees > 170)
+        val memory = "${held / MB - taken.size} MB with the panorama, ${saving.before / MB - taken.size} MB when PNG begins, " +
+            "then at most ${saving.most / MB - taken.size} MB for a file of ${saving.bytes / MB} MB"
+        Log.i("JoiningSpeed", memory)
+        assertEquals(count, shots)
+        assertTrue("$degrees degrees", degrees > 170)
+        assertEquals("Halved for lack of memory", size.outWidth to size.outHeight, saving.width to saving.height)
+        assertTrue("$memory: the panorama is still held", held - saving.before > 20 * MB)
         assertTrue("${size.outWidth} by ${size.outHeight}", size.outWidth.toLong() * size.outHeight in 15_000_000..JoinedShots.MOST_PIXELS.toLong())
-        if (InstrumentationRegistry.getArguments().getString("joiningTimes") != "true") return
+        if (!isTimed) return
         assertTrue("Photos took $times ms", times.average() <= 1000)
         // Without the first ones, for which the code is still cold.
-        val usual = times.drop(SHOTS / 2).average()
+        val usual = times.drop(count / 2).average()
         assertTrue("Refusing took $refusing ms, joining $usual ms", refusing <= 3 * usual)
         assertTrue("Finishing took $finishing ms", finishing <= 5000)
     }
 
-    private suspend fun encode(panorama: Panorama): ByteArray {
+    private fun used() = runtime.totalMemory() - runtime.freeMemory()
+
+    /** [before] is what was in use when the file was begun, without rubbish. */
+    private class Saving(val before: Long, val most: Long, val bytes: Int, val width: Int, val height: Int)
+
+    private fun usedWithoutRubbish(): Long {
+        repeat(3) {
+            runtime.gc()
+            Thread.sleep(100)
+        }
+        return used()
+    }
+
+    private fun savePng(): Saving {
+        var before = 0L
+        val file = runBlocking {
+            encode(StillFormat.PNG, letsGo = true) {
+                before = usedWithoutRubbish()
+                most.set(before)
+            }
+        }
+        val highest = most.get()
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(file, 0, file.size, size)
+        return Saving(before, highest, file.size, size.outWidth, size.outHeight)
+    }
+
+    /** If it [letsGo], only the rows hold the panorama from then on, as in [JoinedShots]. */
+    private suspend fun encode(format: StillFormat, letsGo: Boolean, beforeCompressing: () -> Unit = {}): ByteArray {
         val source = PhotoSource.Made(
             make = {
-                val joined = panorama.finish()
+                val joined = panorama!!.finish()
+                if (letsGo) panorama = null
                 object : PhotoSource.Rows {
                     override val width = joined.width
                     override val height = joined.height
@@ -121,8 +174,8 @@ class JoiningSpeedTest {
                 }
             },
         )
-        val job = PhotoJob(source, 0, false, null, StillFormat.JPEG, 95, PrivacyLevel.PRIVATE, null)
-        return AndroidImageEncoder(ApplicationProvider.getApplicationContext<Context>()).encode(job).bytes
+        val job = PhotoJob(source, 0, false, null, format, 95, PrivacyLevel.PRIVATE, null)
+        return AndroidImageEncoder(ApplicationProvider.getApplicationContext<Context>(), { beforeCompressing() }).encode(job).bytes
     }
 
     /**
@@ -172,10 +225,9 @@ class JoiningSpeedTest {
         const val WIDTH = 4000
         const val HEIGHT = 3000
         const val SCALE = 4
-        const val SHOTS = 12
 
-        /** So that 12 photos with a view of 60 degrees cover 175. */
-        const val STEP = 115f / 11
+        /** In degrees from the first photo to the last. With a view of 60 degrees they cover 175. */
+        const val TURN = 115f
         const val PARTS = 8
         const val GRAIN = 65_537
         const val MB = 1 shl 20
