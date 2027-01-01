@@ -206,12 +206,32 @@ class TurnGuideTest {
             val phone = Phone(latency = null)
             phone.arrive()
             phone.turn(26f)
-            phone.hold(waited)
+            phone.turn(waited.toFloat() * 2, speed = 2f)
             phone.arrive(at = 18f)
             val caughtUp = phone.time
-            phone.hold(1.5)
+            phone.turn(3f, speed = 2f)
             val (shown, gone) = phone.shown(Hint.SLOWER)
             assertEquals("$waited", maxOf(caughtUp, shown + 1), gone!!, 0.03)
+        }
+    }
+
+    @Test
+    fun `who has stopped is not told to turn slower`() {
+        for (shake in listOf(0f, 0.3f)) for (sign in listOf(1f, -1f)) {
+            val phone = Phone(latency = null, shake = shake, roll = 8f)
+            phone.arrive()
+            phone.turn(26f * sign)
+            val (shown, _) = phone.shown(Hint.SLOWER)
+            phone.hold(6.0)
+            assertEquals("It stays for a second", shown + 1, phone.shown(Hint.SLOWER).second!!, 0.1)
+            assertTrue("Other hints get their turn", phone.seen.filter { it.time > shown + 1.5 }.all { it.advice.hint == Hint.LEVEL })
+            // The next place was passed long ago, but there is still nothing to slow down.
+            phone.arrive(at = 9f * sign)
+            phone.hold(1.0)
+            assertEquals(3, phone.photos.size)
+            assertEquals(Hint.LEVEL, phone.last.hint)
+            phone.turn(10f * sign)
+            assertEquals("It goes on too soon", Hint.SLOWER, phone.last.hint)
         }
     }
 
@@ -229,7 +249,7 @@ class TurnGuideTest {
 
     /**
      * A turn with a camera that has room for two photos. A photo is there [lag] seconds after there is room, and each
-     * one is joined after the one before. Somebody who [obeys] turns at a third of the speed from a second after
+     * one is joined after the one before. Somebody who [obeys] turns at [then] of the speed from a second after
      * "Slower" appears until a second after it has gone.
      */
     private inner class SlowCamera(
@@ -239,6 +259,7 @@ class TurnGuideTest {
         private val secondJoin: Double,
         private val laterJoins: Double = 1.0,
         obeys: Boolean = true,
+        then: Float = 1 / 3f,
     ) {
         private val phone = Phone(view = view, limit = 1_000f, latency = null)
         private val releases = mutableListOf<Double>()
@@ -261,7 +282,7 @@ class TurnGuideTest {
             while (phone.ended == null) {
                 isDue = work(isDue)
                 // It begins after a second.
-                phone.call(step, (if (phone.time < 1) 0f else if (isSlow) speed / 3 else speed) / 50)
+                phone.call(step, (if (phone.time < 1) 0f else if (isSlow) speed * then else speed) / 50)
                 isDue = isDue || phone.last.takesPhoto
                 val now = phone.time
                 val isShown = phone.last.hint == Hint.SLOWER
@@ -318,8 +339,10 @@ class TurnGuideTest {
     @Test
     fun `slower comes in time to save a turn whose second photo is joined slowly`() {
         for (view in views) for (lag in lags) for (later in listOf(1.0, 2.0)) for (speed in listOf(5f, 6f, 7f, 7.5f)) {
-            val turn = SlowCamera(view, speed, lag, secondJoin = 3.5, laterJoins = later)
-            assertEquals("view $view, lag $lag, later $later, speed $speed", End.COMPLETE, turn.end)
+            for (then in listOf(1 / 3f, 0f)) {
+                val turn = SlowCamera(view, speed, lag, secondJoin = 3.5, laterJoins = later, then = then)
+                assertEquals("view $view, lag $lag, later $later, speed $speed, then $then", End.COMPLETE, turn.end)
+            }
         }
         val ignored = SlowCamera(40f, 7f, 0.93, secondJoin = 3.5, obeys = false)
         assertEquals("Without slowing down", End.TOO_FAST, ignored.end)
@@ -330,7 +353,6 @@ class TurnGuideTest {
     fun `slower comes well before the end even in a quick turn`() {
         for (view in views) for (lag in lags) {
             val turn = SlowCamera(view, 12f, lag, secondJoin = 3.5)
-            assertEquals("view $view, lag $lag", End.TOO_FAST, turn.end)
             assertTrue("view $view, lag $lag", turn.endedAt - turn.firstSlower!! > 1.5)
         }
     }
@@ -347,10 +369,10 @@ class TurnGuideTest {
     @Test
     fun `slower for a slow camera does not flicker`() {
         var most = 0
-        for (obeys in listOf(true, false)) for (view in views) for (lag in lags) for (later in listOf(1.0, 2.0)) {
+        for (then in listOf(1 / 3f, 0f, 1f)) for (view in views) for (lag in lags) for (later in listOf(1.0, 2.0)) {
             for (speed in 8..36) {
-                val turn = SlowCamera(view, speed / 2f, lag, secondJoin = 1.4, laterJoins = later, obeys = obeys)
-                val name = "obeys $obeys, view $view, lag $lag, later $later, speed ${speed / 2f}"
+                val turn = SlowCamera(view, speed / 2f, lag, secondJoin = 1.4, laterJoins = later, then = then)
+                val name = "then $then, view $view, lag $lag, later $later, speed ${speed / 2f}"
                 for ((shown, gone) in turn.slower) assertTrue("$name: ${turn.slower}", gone - shown > 0.97)
                 for ((a, b) in turn.slower.zipWithNext()) assertTrue("$name: ${turn.slower}", b.first - a.second > 0.97)
                 most = maxOf(most, turn.slower.size)

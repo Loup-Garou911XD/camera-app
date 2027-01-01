@@ -87,6 +87,8 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
     private var movedTo = 0f
     private var movedAt = 0L
 
+    /** The phone moves on in the direction of the turn. */
+    private var movesOn = false
     private var tooFast = false
     private var tooLow = false
     private var tooHigh = false
@@ -173,10 +175,12 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         arrived = false
         // It is still busy, and much further on that photo would share too little with the one before.
         val fallsBehind = pending && past > viewDegrees * FAR_PAST
+        // Slowing down helps nobody who has stopped.
+        movesOn = sign * speed > if (movesOn) STOPPED else MOVING
         if (takes) pending = true
         if (end != null) return Advice(false, null, covered, direction, end)
         val wanted = wanted(attitude, first)
-        show(if ((heldBack || fallsBehind) && !justGone(timeNs)) Hint.SLOWER else wanted, timeNs)
+        show(if ((heldBack || fallsBehind) && movesOn && !justGone(timeNs)) Hint.SLOWER else wanted, timeNs)
         return Advice(takes, hint, covered, direction, null)
     }
 
@@ -241,6 +245,10 @@ internal class TurnGuide(private val viewDegrees: Float, private val blurDegrees
         /** Less than this within [STILL_NS] is standing still. */
         const val MOVED = 1f
         const val STILL_NS = 10_000_000_000L
+
+        /** In degrees per second. In between, trembling hands change nothing. */
+        const val MOVING = 1.5f
+        const val STOPPED = 1f
 
         const val SMOOTHING_S = 0.25f
         const val SLOW_ENOUGH = 0.8f
