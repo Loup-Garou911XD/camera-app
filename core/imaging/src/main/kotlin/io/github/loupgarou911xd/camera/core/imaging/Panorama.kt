@@ -46,6 +46,9 @@ class Panorama(
     internal val found = mutableListOf<Attitude>()
     internal val focalFound get() = focal.view.focalPixels
 
+    /** Lets tests act out too little memory before each step that needs much of it. */
+    internal var beforeStep: () -> Unit = {}
+
     internal val cylinder get() = checkNotNull(turn).cylinder
 
     /** How many photos have been joined. */
@@ -70,7 +73,9 @@ class Panorama(
         val said = attitude.turned(-turn.start)
         val newest = checkNotNull(newest)
         val canvas = checkNotNull(canvas)
+        beforeStep()
         val photo = turn.placer.smaller(picture)
+        beforeStep()
         val placed = place(turn, canvas, newest, photo, said) ?: return false
         val view = placed.view
 
@@ -84,9 +89,14 @@ class Panorama(
         val gain = if (direction > 0) minOf(to, left + turn.columns) - canvas.to else canvas.from - maxOf(from, left)
         if (gain < (to - from) / LEAST_GAIN) return false
 
+        // All large memory is taken before anything changes, so that the panorama is still there if there is too little.
+        beforeStep()
         val whole = if (shots > 1) canvas else firstPiece(turn, canvas, newest, view.focalPixels).onto(left, turn.columns)
+        beforeStep()
         val piece = turn.cylinder.project(picture, view.focalPixels, view.attitude)
+        beforeStep()
         val joiner = Joiner.of(whole, piece, direction, turn.cylinder.pixelsPerRadian) ?: return false
+        beforeStep()
         joiner.prepare()
         // From here on the canvas changes, so it must not be left halfway.
         withContext(NonCancellable) {
@@ -114,10 +124,15 @@ class Panorama(
         val columns = minOf((PI * cylinder.pixelsPerRadian).toInt(), mostPixels / cylinder.height).even()
         val turn = Turn(attitude.yaw, cylinder, columns)
         val said = attitude.turned(-attitude.yaw)
+        beforeStep()
         val canvas = Canvas(cylinder.project(picture, focalPixels, said))
-        first = First(picture.copied(), turn.placer.smaller(picture))
+        beforeStep()
+        val copies = First(picture.copied(), turn.placer.smaller(picture))
+        beforeStep()
         // A steep photo can be wider than the whole panorama may get.
-        this.canvas = if (canvas.width <= columns) canvas else canvas.onto((canvas.left + (canvas.width - columns) / 2).even(), columns)
+        val fitting = if (canvas.width <= columns) canvas else canvas.onto((canvas.left + (canvas.width - columns) / 2).even(), columns)
+        this.canvas = fitting
+        first = copies
         newest = Newest(View(said, focalPixels), said)
         this.turn = turn
         shots = 1

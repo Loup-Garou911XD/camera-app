@@ -224,6 +224,36 @@ class PanoramaTest {
     }
 
     @Test
+    fun `too little memory for a photo costs only that photo`() {
+        // The motion data lean another way each time, so that gravity must not count twice either.
+        val shots = List(3) { Attitude.of(it * 15f, 0f, it - 1f) to turns.shot(Attitude.of(it * 15f, 0f, 0f)) }
+        val panorama = Panorama(focal, turns.width, turns.height)
+        val untouched = Panorama(focal, turns.width, turns.height)
+        for ((count, shot) in shots.withIndex()) {
+            val (attitude, picture) = shot
+            var fails = 0
+            while (true) {
+                var step = 0
+                panorama.beforeStep = { if (step++ == fails) throw OutOfMemoryError() }
+                try {
+                    assertTrue(runBlocking { panorama.add(picture, attitude) })
+                    break
+                } catch (_: OutOfMemoryError) {
+                    fails++
+                }
+                val name = "Shot $count, step $fails"
+                assertEquals(name, count, panorama.shots)
+                assertEquals(name, untouched.found.map { it.matrix.toList() }, panorama.found.map { it.matrix.toList() })
+                if (count > 0) assertArrayEquals(name, untouched.strip(turns.height).argb, panorama.strip(turns.height).argb)
+                if (count > 0) assertArrayEquals(name, Seen(turns, untouched, 0.0).luma, Seen(turns, panorama, 0.0).luma, 0f)
+            }
+            assertTrue("$fails steps", fails >= 3)
+            assertTrue(runBlocking { untouched.add(picture, attitude) })
+        }
+        assertArrayEquals(Seen(turns, untouched, 0.0).luma, Seen(turns, panorama, 0.0).luma, 0f)
+    }
+
+    @Test
     fun `steep photos and photos that add nothing are refused`() {
         val panorama = Panorama(focal, turns.width, turns.height)
         fun add(yaw: Float, pitch: Float) = Attitude.of(yaw, pitch, 0f).let { runBlocking { panorama.add(turns.shot(it), it) } }
