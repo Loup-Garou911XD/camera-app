@@ -522,6 +522,28 @@ class MergeControllerTest {
         }
     }
 
+    @Test
+    fun `a phone taken up between the press and the plan gets the plan for the hand`() = runTest {
+        settings.settings.value = AppSettings(merge = MergeChoice.NIGHT)
+        val viewModel = started()
+        see(dark)
+        lieStill(viewModel)
+        val rest = CompletableDeferred<Unit>().also { engine.settling = it }
+        viewModel.onShutter()
+        runCurrent()
+        viewModel.merge.onGyroscope(0.3f, 0f, 0f, testScheduler.currentTime * 1_000_000)
+        rest.complete(Unit)
+        runCurrent()
+        assertEquals(NightPlanner.plan(dark, isStill = false, lens)!!.exposure, engine.seriesRequest!!.manual!!.exposure)
+        assertEquals(listOf(false), merge.majorities)
+        shots(5, everyMs = 1_000)
+        assertEquals(0, saver.jobs.size)
+        // Lying still, it would go on for ten seconds.
+        advanceTimeBy(2_100)
+        runCurrent()
+        assertEquals(1, saver.jobs.size)
+    }
+
     /** Just dark enough: 6 shots, of 0.53 s lying still and of 1/15 s in the hand. */
     private val dim = CameraReadings(iso = 1_600, shutterNs = 33_000_000, focusDioptres = 1.5f)
 
