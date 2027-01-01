@@ -6,6 +6,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
@@ -14,6 +16,7 @@ import android.media.Image
 import android.media.ImageReader
 import android.media.ImageWriter
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -60,6 +63,7 @@ import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.sqrt
+import kotlin.math.tan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -70,11 +74,13 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -89,8 +95,7 @@ import org.junit.runner.RunWith
 
 /**
  * Panoramas with the real camera, joining and files. The emulator's camera shows a house that does not follow a turn,
- * so usually the turn is made up, and each photo gets a drawn picture of the moment
- * the camera took it.
+ * so usually the turn is made up, and each photo gets a drawn picture of the moment the camera took it.
  */
 @RunWith(AndroidJUnit4::class)
 class PanoramaOnCameraTest {
@@ -111,6 +116,11 @@ class PanoramaOnCameraTest {
     private val turned = mutableListOf<TotalCaptureResult>()
     private var ordinary: TotalCaptureResult? = null
 
+    /** Where the phone pointed halfway through taking each photo of a turn, if its own sensors are used. */
+    private val yaws = mutableListOf<Float>()
+
+    @Volatile
+    private var newest: Turned? = null
 
     @Volatile
     private var lastShotMs = 0L
@@ -131,8 +141,11 @@ class PanoramaOnCameraTest {
 
         override suspend fun capture(request: StillRequest): CapturedFrame {
             val isTurn = viewModel!!.panorama.isRunning
+            val askedAt = newest?.attitude?.yaw
             val frame = real.capture(request)
             if (isTurn) turned += frame.result!! else ordinary = frame.result
+            // The camera in the room does not tell when it took a photo.
+            if (isTurn && askedAt != null) yaws += askedAt + turnBetween(askedAt, newest!!.attitude.yaw) / 2
             lastShotMs = SystemClock.elapsedRealtime()
             val change = change?.takeIf { isTurn } ?: return frame
             return frame.use { change.instead(it) }
@@ -216,13 +229,17 @@ class PanoramaOnCameraTest {
         ready()
     }
 
-    /** From the press to the file. */
-    private suspend fun turn(): File {
+    /** From the press to the file. The turn ends by itself, or by another press when it covers [until] degrees. */
+    private suspend fun turn(until: Float? = null): File {
         val before = folder.list().orEmpty().toSet()
         val shots = state.shots.size
         press()
         until("The turn") { state.panorama.isRunning }
-        until("Its end", 60_000) { !state.panorama.isRunning }
+        if (until != null) {
+            until("$until degrees", 60_000) { (state.panorama.advice?.covered ?: 0f) >= until }
+            press()
+        }
+        until("Its end", 180_000) { !state.panorama.isRunning }
         until("The photo", 30_000) { state.shots.size > shots }
         Log.i("PanoramaOnCamera", "saved ${SystemClock.elapsedRealtime() - lastShotMs} ms after the last of ${turned.size} photos")
         (state.message as? CaptureMessage.Note)?.let { throw AssertionError(context.getString(it.text)) }
@@ -236,6 +253,8 @@ class PanoramaOnCameraTest {
     fun aTurnBecomesAWidePhotoInEveryFormatAndPrivacyLevel() = runBlocking {
         val lens = open()
         assumeTrue("Not offered", state.panorama.isOffered)
+        assumeTrue("Needs the moment of each photo", lens.hasSensorClock)
+        assumeTrue("Needs zoom and flash", lens.zoomMax >= 2f && lens.hasFlash)
         val drawn = DrawnPhotos(lens, person).also { change = it }
         withContext(Dispatchers.Main) {
             viewModel!!.onZoom(2f)
@@ -257,26 +276,38 @@ class PanoramaOnCameraTest {
             person.getReady(yaw = if (side > 0) LEFT_END else RIGHT_END, roll = hold.roll, side)
             val pressed = System.currentTimeMillis()
             val file = turn()
-            Log.i("PanoramaOnCamera", "$name: ${turned.size} photos, ${file.length() shr 10} kB")
-            assertAllAlike(name)
+            Log.i("PanoramaOnCamera", "$name: ${turned.size} photos, ${file.length() shr 10} kB, \"Slower\" for ${person.toldShare} of the turn")
+            assertAllAlike(name, lens)
+            assertTrue("$name: \"Slower\" for ${person.toldShare} of the turn", person.toldShare < 0.8f)
             val picture = BitmapFactory.decodeFile(file.path)
             assertNotNull(name, picture)
             drawn.turns.check(name, picture)
             assertDetails(name, file, privacy, pressed)
             file.delete()
         }
-        everythingElseWorksAsBefore()
+        everythingElseWorksAsBefore(lens)
     }
 
-    /** One exposure, set by hand, without zoom or flash although the user had chosen both. */
-    private fun assertAllAlike(name: String) {
+    /** One exposure, set by hand or held, without zoom or flash although the user had chosen both. */
+    private fun assertAllAlike(name: String, lens: LensCapabilities) {
         assertEquals(name, 1, turned.map { it[CaptureResult.SENSOR_EXPOSURE_TIME] to it[CaptureResult.SENSOR_SENSITIVITY] }.toSet().size)
-        for (photo in turned.map { it.request }) {
-            assertEquals(name, CaptureRequest.CONTROL_AE_MODE_OFF, photo[CaptureRequest.CONTROL_AE_MODE])
+        for (result in turned) {
+            val photo = result.request
+            if (photo[CaptureRequest.CONTROL_AE_MODE] != CaptureRequest.CONTROL_AE_MODE_OFF) {
+                assertTrue(name, lens.canLockExposure)
+                assertEquals(name, true, photo[CaptureRequest.CONTROL_AE_LOCK])
+            }
             assertEquals(name, true, photo[CaptureRequest.CONTROL_AWB_LOCK])
-            assertEquals(name, 1f, photo[CaptureRequest.CONTROL_ZOOM_RATIO])
+            assertEquals(name, 1f, zoomOf(result, lens), 0.05f)
             assertNotEquals(name, CaptureRequest.FLASH_MODE_SINGLE, photo[CaptureRequest.FLASH_MODE])
         }
+    }
+
+    private fun zoomOf(photo: TotalCaptureResult, lens: LensCapabilities): Float {
+        if (lens.usesZoomRatio && Build.VERSION.SDK_INT >= 30) return photo[CaptureResult.CONTROL_ZOOM_RATIO]!!
+        val sensor = context.getSystemService(CameraManager::class.java)
+            .getCameraCharacteristics(lens.id.cameraId)[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE]!!
+        return sensor.width() / photo[CaptureResult.SCALER_CROP_REGION]!!.width().toFloat()
     }
 
     private fun assertDetails(name: String, file: File, privacy: PrivacyLevel, pressed: Long) {
@@ -288,15 +319,20 @@ class PanoramaOnCameraTest {
             assertTrue("$name: ${file.name}", file.name.substringBefore('.').matches(Regex("[0-9a-f]{16}")))
         } else {
             val used = turned.first()
-            assertEquals(name, used[CaptureResult.SENSOR_SENSITIVITY], exif.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, 0))
-            assertEquals(name, used[CaptureResult.SENSOR_EXPOSURE_TIME]!! / 1e9, exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0), 1e-4)
+            // Not every camera tells them.
+            used[CaptureResult.SENSOR_SENSITIVITY]?.let {
+                assertEquals(name, it, exif.getAttributeInt(ExifInterface.TAG_ISO_SPEED_RATINGS, 0))
+            }
+            used[CaptureResult.SENSOR_EXPOSURE_TIME]?.let {
+                assertEquals(name, it / 1e9, exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0), 1e-4)
+            }
             val taken = SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.ROOT).parse(exif.getAttribute(ExifInterface.TAG_DATETIME)!!)!!
             assertTrue("$name: $taken is not when the shutter was pressed", taken.time - pressed in -1_000L..3_000L)
         }
     }
 
     /** The camera is automatic again, and the zoom and flash of the user are back. */
-    private suspend fun everythingElseWorksAsBefore() {
+    private suspend fun everythingElseWorksAsBefore(lens: LensCapabilities) {
         settings.update { it.copy(format = StillFormat.JPEG, privacy = PrivacyLevel.PRIVATE) }
         for (mode in listOf(CaptureMode.PHOTO, CaptureMode.PRO)) {
             choose(mode)
@@ -309,8 +345,10 @@ class PanoramaOnCameraTest {
             assertNotEquals("$mode", true, photo[CaptureRequest.CONTROL_AE_LOCK])
             assertEquals("$mode", CaptureRequest.CONTROL_AWB_MODE_AUTO, photo[CaptureRequest.CONTROL_AWB_MODE])
             assertNotEquals("$mode", true, photo[CaptureRequest.CONTROL_AWB_LOCK])
-            assertNotEquals("$mode", CaptureRequest.CONTROL_AF_MODE_OFF, photo[CaptureRequest.CONTROL_AF_MODE])
-            assertEquals("$mode", 2f, photo[CaptureRequest.CONTROL_ZOOM_RATIO])
+            if (lens.closestFocusDioptres > 0) {
+                assertNotEquals("$mode", CaptureRequest.CONTROL_AF_MODE_OFF, photo[CaptureRequest.CONTROL_AF_MODE])
+            }
+            assertEquals("$mode", 2f, zoomOf(ordinary!!, lens), 0.05f)
         }
         choose(CaptureMode.VIDEO)
         assertEquals(ManualControls(), engine.controls.manual)
@@ -337,8 +375,8 @@ class PanoramaOnCameraTest {
     fun theRoomIsSeenWholeAndInOrder() = runBlocking {
         val count = InstrumentationRegistry.getArguments().getString("turns")?.toInt()
         assumeTrue("Only with the argument turns", count != null)
-        turning = turnSensor(context)
-        open { lens ->
+        turning = turnSensor(context)?.onEach { newest = it }
+        val lens = open { lens ->
             if (lens.manualSensor) return@open lens
             // Such a camera does not tell that it holds its exposure, and its angle of view is wrong.
             change = BesideTheMiddle(lens.turnSize!!)
@@ -352,10 +390,14 @@ class PanoramaOnCameraTest {
         val out = File(context.getExternalFilesDir(null), "panorama").apply { mkdirs() }
         repeat(count!!) { round ->
             turned.clear()
+            yaws.clear()
             restAfterATurn()
-            val file = turn()
+            // No panorama shows more than 180 degrees, which would hide a join that is too wide.
+            val isWhole = round % 2 == 0
+            val file = turn(until = if (isWhole) null else 120f)
             file.copyTo(File(out, "room-$round.jpg"), overwrite = true)
-            checkRoom("Turn $round", BitmapFactory.decodeFile(file.path))
+            val expected = minOf(lens.viewDegrees() + turnedDegrees(), 180f)
+            checkRoom("Turn $round", BitmapFactory.decodeFile(file.path), isWhole, expected)
         }
     }
 
@@ -375,27 +417,51 @@ class PanoramaOnCameraTest {
         }
     }
 
-    /** The posts of the room are 10 degrees apart, and its horizon is yellow. */
-    private fun checkRoom(name: String, picture: Bitmap) {
+    /** How far the phone turned between the first photo and the last. */
+    private fun turnedDegrees() = abs(yaws.zipWithNext { a, b -> turnBetween(a, b) }.sum())
+
+    /** How much one photo shows from side to side, the way the phone is held. */
+    private fun LensCapabilities.viewDegrees(): Float {
+        val size = turnSize!!
+        val lean = abs(newest!!.attitude.leaned(sensorOrientation.toFloat()).roll)
+        val across = if (lean in 45f..135f) size.height else size.width
+        return Math.toDegrees(2 * atan(across / 2.0 / focalPixels(size))).toFloat()
+    }
+
+    /** The posts of the room are 10 degrees apart, and its horizon is yellow. It shows what the phone has seen. */
+    private fun checkRoom(name: String, picture: Bitmap, isWhole: Boolean, expected: Float) {
         val posts = picture.darkColumns(darkest = 60)
         val steps = posts.zipWithNext { a, b -> b - a }
         val step = steps.average()
         val degrees = picture.width / step * 10
-        Log.i("PanoramaOnCamera", "$name: ${picture.width} by ${picture.height}, ${posts.size} posts, $degrees degrees")
-        assertTrue("$name: $degrees degrees", degrees >= 170)
+        Log.i("PanoramaOnCamera", "$name: ${picture.width} by ${picture.height}, ${posts.size} posts, $degrees degrees of $expected")
+        if (isWhole) assertTrue("$name: $degrees degrees", degrees >= 170)
+        // All posts look alike. Photos joined one post aside would change the width by 10 degrees.
+        assertEquals(name, expected.toDouble(), degrees, 5.0)
         assertTrue("$name: $steps", steps.all { abs(it - step) < step / 20 })
         picture.checkLevel(name, step / 10) { it.red > 130 && it.green > 100 && it.blue < 90 }
     }
 
     /**
-     * Somebody who turns evenly with the phone not quite level, and slower when told to. The turn begins a moment
-     * after the first photo.
+     * Somebody who turns evenly with the phone not quite level. When told "Slower", they stop until the next photo has
+     * been taken, however long that takes, and then go on a little slower. The turn begins a moment after the first
+     * photo.
      */
     private inner class Person {
         private val past = ArrayDeque<Turned>()
         private var yaw = 0f
         private var roll = 0f
         private var side = 0
+        private var pace = PACE
+
+        /** What was covered when "Slower" appeared, as long as they wait. */
+        private var waitsAt: Float? = null
+        private var toldAt = 0L
+        private var told = 0f
+        private var turnedFor = 0f
+
+        /** For how much of the time "Slower" was shown. */
+        val toldShare @Synchronized get() = told / turnedFor
 
         @Synchronized
         fun getReady(yaw: Float, roll: Float, side: Int) {
@@ -403,6 +469,10 @@ class PanoramaOnCameraTest {
             this.yaw = yaw
             this.roll = roll
             this.side = side
+            pace = PACE
+            waitsAt = null
+            told = 0f
+            turnedFor = 0f
         }
 
         val motion = flow {
@@ -417,17 +487,40 @@ class PanoramaOnCameraTest {
             val now = SystemClock.elapsedRealtimeNanos()
             val seconds = past.lastOrNull()?.let { (now - it.timeNs) / 1e9f } ?: 0f
             val advice = viewModel!!.state.value.panorama.advice
-            val speed = if (advice == null || advice.covered == 0f) 0f else if (advice.hint == Hint.SLOWER) 3f else 7f
-            yaw += side * speed * seconds
+            val begins = advice != null && advice.covered > 0
+            if (begins) {
+                turnedFor += seconds
+                waitOrGoOn(advice, now, seconds)
+            }
+            if (begins && waitsAt == null) yaw += side * pace * seconds
             return Turned(Attitude.of(yaw, PITCH, roll + LEAN), now).also { past += it }
         }
 
-        /** How the phone was held, or is held as soon as the time has come. */
-        suspend fun at(timeNs: Long): Attitude {
-            while (true) {
-                synchronized(this) { past.firstOrNull { it.timeNs >= timeNs } }?.let { return it.attitude }
-                delay(5)
+        private fun waitOrGoOn(advice: Advice, now: Long, seconds: Float) {
+            if (advice.hint == Hint.SLOWER) {
+                told += seconds
+                toldAt = now
+                if (waitsAt == null) {
+                    waitsAt = advice.covered
+                    pace = maxOf(pace * 0.8f, SLOWEST)
+                }
+            } else if (waitsAt?.let { advice.covered > it } == true || now - toldAt > LONGEST_WAIT_NS) {
+                // It may have been about blur, and then no photo is on its way.
+                waitsAt = null
             }
+        }
+
+        /** How the phone was held, or is held as soon as the time has come. After the turn nobody asks the phone. */
+        suspend fun at(timeNs: Long): Attitude {
+            val held = withTimeoutOrNull(2_000) {
+                var held: Attitude? = null
+                while (held == null) {
+                    held = synchronized(this@Person) { past.firstOrNull { it.timeNs >= timeNs } }?.attitude
+                    if (held == null) delay(5)
+                }
+                held
+            }
+            return held ?: synchronized(this) { past.last().attitude }
         }
     }
 
@@ -480,7 +573,7 @@ class PanoramaOnCameraTest {
         )
 
         override suspend fun picture(frame: CapturedFrame): List<ByteArray> {
-            val held = person.at(frame.startedNs!! + frame.exposureNs!! / 2)
+            val held = person.at(frame.startedNs!! + (frame.exposureNs ?: 0) / 2)
             val small = turns.shot(held.leaned(lens.sensorOrientation.toFloat()), darkCorners = 0.1)
             val half = turns.width / 2
             return listOf(
@@ -559,11 +652,41 @@ class PanoramaOnCameraTest {
         )
         assertTrue("$name: $degrees degrees", degrees >= 170)
         assertTrue("$name: posts off by ${best.worst / best.slope} degrees", best.worst / best.slope < 0.5)
-        picture.checkLevel(name, best.slope) { it.green > 200 }
+        val horizon = picture.checkLevel(name, best.slope) { it.green > 200 }
+        checkColours(name, picture, best, horizon)
     }
 
-    /** The horizon is a straight, level line of one colour. */
-    private fun Bitmap.checkLevel(name: String, pixelsPerDegree: Double, isLine: (Int) -> Boolean) {
+    /** Small areas have the colour that is drawn there. Swapped colours would be far off. */
+    private fun Turns.checkColours(name: String, picture: Bitmap, columns: Line, horizon: Double) {
+        val off = mutableListOf<Double>()
+        val swapped = mutableListOf<Double>()
+        val reach = (columns.slope / 2).toInt()
+        for (x in 2 * reach until picture.width - 2 * reach step (6 * columns.slope).toInt()) for (pitch in listOf(-8.0, -4.0, 4.0, 8.0)) {
+            val yaw = (x - columns.start) / columns.slope
+            // Posts are so dark that they have hardly any colour.
+            if (posts.any { abs(it - yaw) < 2 }) continue
+            val y = (horizon - tan(Math.toRadians(pitch)) * Math.toDegrees(columns.slope)).toInt()
+            val (u, v) = picture.colourAt(x, y, reach)
+            off += listOf(abs(u - trueU(yaw, pitch)), abs(v - trueV(yaw, pitch)))
+            swapped += listOf(abs(v - trueU(yaw, pitch)), abs(u - trueV(yaw, pitch)))
+        }
+        val measured = "$name: colours off by ${off.average()} and at most ${off.max()} levels in ${off.size / 2} places, swapped ${swapped.average()}"
+        Log.i("PanoramaOnCamera", measured)
+        assertTrue(measured, off.size >= 50 && off.average() < 2 && off.max() < 5)
+        assertTrue("$measured: would not be noticed", swapped.average() > 6)
+    }
+
+    /** The average u and v of a square, as JPEG files count them. */
+    private fun Bitmap.colourAt(x: Int, y: Int, reach: Int): Pair<Double, Double> {
+        val pixels = (-reach..reach step 2).flatMap { dy -> (-reach..reach step 2).map { getPixel(x + it, y + dy) } }
+        val r = pixels.map { it.red }.average()
+        val g = pixels.map { it.green }.average()
+        val b = pixels.map { it.blue }.average()
+        return 128 - 0.168736 * r - 0.331264 * g + 0.5 * b to 128 + 0.5 * r - 0.418688 * g - 0.081312 * b
+    }
+
+    /** The horizon is a straight, level line of one colour. Returns its row in the middle. */
+    private fun Bitmap.checkLevel(name: String, pixelsPerDegree: Double, isLine: (Int) -> Boolean): Double {
         val places = (0 until width step 40).mapNotNull { x ->
             (0 until height).filter { isLine(getPixel(x, it)) }.takeIf { it.isNotEmpty() }?.let { x.toDouble() to it.average() }
         }
@@ -573,16 +696,17 @@ class PanoramaOnCameraTest {
         Log.i("PanoramaOnCamera", "$name: horizon leans $tilt degrees and is off by at most ${line.worst} pixels")
         assertTrue("$name: horizon leans $tilt degrees", abs(tilt) < 0.5)
         assertTrue("$name: horizon off by ${line.worst} pixels", line.worst < pixelsPerDegree / 4)
+        return line.start + line.slope * width / 2
     }
 
     /** The straight line that fits best, and how far the worst point is off it. */
-    private class Line(val slope: Double, val worst: Double) {
+    private class Line(val slope: Double, val start: Double, val worst: Double) {
         companion object {
             fun through(x: List<Double>, y: List<Double>): Line {
                 val mx = x.average()
                 val my = y.average()
                 val slope = x.indices.sumOf { (x[it] - mx) * (y[it] - my) } / x.sumOf { (it - mx) * (it - mx) }
-                return Line(slope, x.indices.maxOf { abs(y[it] - my - slope * (x[it] - mx)) })
+                return Line(slope, my - slope * mx, x.indices.maxOf { abs(y[it] - my - slope * (x[it] - mx)) })
             }
         }
     }
@@ -622,6 +746,13 @@ class PanoramaOnCameraTest {
         const val RIGHT_END = -15f
         const val PITCH = 1.5f
         const val LEAN = 1f
+
+        /** How fast the person turns, and at least after every "Slower", in degrees per second. */
+        const val PACE = 7f
+        const val SLOWEST = 3f
+
+        /** Standing still for 10 seconds would end the turn. */
+        const val LONGEST_WAIT_NS = 6_000_000_000L
 
         val HOLDS = listOf(Hold("upright", 0f, 0), Hold("upright", 0f, 0), Hold("on its left", -90f, 270), Hold("on its right", 90f, 90))
         val DETAILS = listOf(

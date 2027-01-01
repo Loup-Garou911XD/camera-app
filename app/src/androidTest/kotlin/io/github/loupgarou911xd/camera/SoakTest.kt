@@ -178,7 +178,8 @@ class SoakTest {
     /**
      * Somebody has to turn the phone to and fro by 150 degrees for a quarter of an hour, in about 30 seconds each time, and rest
      * for 8 seconds at both ends. At first joining is slow. Who turns in 20 seconds then has to heed "Slower", which a
-     * script does not. It runs only by name with `-e turns 10`. The log shows how long saving takes.
+     * script does not. It runs only by name with `-e turns 10`. The log shows how long saving takes, which is at most
+     * 5 seconds after the last shot.
      */
     @Test
     fun tenPanoramasInARowAreAllReadable() {
@@ -191,17 +192,21 @@ class SoakTest {
                 waitForRestAfterATurn()
                 tap("Start panorama")
                 val isOver = hasText("Joining the photos") or hasText("ends early", substring = true)
+                // The last photo was exposed a quarter of a second before the turn ends. Counted from the last look at the
+                // screen, the time reads low by 300 ms at most.
+                var lastShot = 0L
                 compose.waitUntil("Turn $taken ends", 60_000) {
+                    lastShot = SystemClock.elapsedRealtime()
                     // Looking all the time would slow down the joining.
                     SystemClock.sleep(200)
                     compose.onAllNodes(isOver).fetchSemanticsNodes().isNotEmpty()
                 }
-                val ended = SystemClock.elapsedRealtime()
                 compose.waitUntil("Panorama $taken is saved", 30_000) { photos().size > before.size + taken }
-                times += SystemClock.elapsedRealtime() - ended
+                times += SystemClock.elapsedRealtime() - lastShot
                 compose.onNode(hasText("ends early", substring = true)).assertDoesNotExist()
             }
             Log.i("SoakTest", "saved after $times ms")
+            assertTrue("Saved after $times ms", times.all { it + 300 <= 5_000 })
             val new = photos() - before
             assertEquals(turns, new.size)
             for (photo in new) {
@@ -210,7 +215,7 @@ class SoakTest {
                 }
                 assertTrue("$photo", picture != null)
                 // An ordinary photo, or half a turn, is not that wide.
-                assertTrue("${picture!!.width} by ${picture.height}", picture.width > picture.height * 5 / 2)
+                assertTrue("${picture!!.width} by ${picture.height}", picture.width > picture.height * 3)
             }
         }
     }

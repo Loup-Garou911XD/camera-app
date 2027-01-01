@@ -149,9 +149,12 @@ class PanoramaLinesTest {
     fun `posts in a pale room are joined at the right height`() {
         val room = Turns(lines = emptyList(), texture = 0.1)
         val off = (0 until 6).flatMap { joins(room, 1f + it % 2, seed = 300 + it) }.map { it.first }.sorted()
-        // Only the faint texture tells the height, so some are off. Without a look at the mismatch, half of them were.
+        // Only the faint texture tells the height, so some are off. Without a look at the mismatch, 177 of 264 were.
         val wrong = off.count { it > 0.5f }
-        assertTrue("$wrong of ${off.size} wrong, at most ${off.takeLast(8)}", wrong <= off.size * 16 / 100)
+        val name = "$wrong of ${off.size} wrong, at most ${off.takeLast(8)}"
+        assertTrue(name, wrong <= off.size * 16 / 100)
+        // The whole turn, of which the height is a part. It was 2.5 at most.
+        assertTrue(name, off.last() <= 3f)
     }
 
     @Test
