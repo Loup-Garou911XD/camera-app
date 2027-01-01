@@ -9,7 +9,12 @@ import kotlin.math.sqrt
  * A second group of shots for each block in dispute, with the sums of their values. Memory is taken in portions, only
  * when needed, and for at most [most] of all [blocks]. Blocks beyond that have no group.
  */
-internal class Rivals(blocks: Int, private val most: Int, private val memory: (Int) -> ShortArray = ::ShortArray) {
+internal class Rivals(
+    blocks: Int,
+    private val most: Int,
+    private val memory: (Int) -> ShortArray = ::ShortArray,
+    private val spareMemory: (Int) -> ShortArray = ::ShortArray,
+) {
     class Portion(size: Int, memory: (Int) -> ShortArray) {
         /** For each block its brightness, then both colours. 16 bits hold more shots than can be added. */
         val sums = memory(size * VALUES)
@@ -45,6 +50,9 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
         private set
     private var isFull = false
 
+    @Volatile
+    private var spare: ShortArray? = null
+
     /** Where the group of a block is, or [NO_GROUP]. */
     fun place(block: Int) = places[block]
     fun portion(place: Int) = portions[place / PORTION]!!
@@ -54,15 +62,25 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
     fun make(block: Int): Boolean {
         if (isFull || taken == most) return false
         if (taken % PORTION == 0) {
-            try {
-                portions[taken / PORTION] = Portion(minOf(PORTION, most - taken), memory)
-            } catch (_: OutOfMemoryError) {
-                isFull = true
-                return false
-            }
+            addPortion()
+            if (isFull) return false
         }
         places[block] = taken++
         return true
+    }
+
+    /** Only if enough is left afterwards for the rest of the merge, which would be lost without it. */
+    private fun addPortion() {
+        try {
+            spare = spareMemory(SPARE)
+            portions[taken / PORTION] = Portion(minOf(PORTION, most - taken), memory)
+            // Read again, so that no compiler takes the spare for unused and leaves it out.
+            isFull = spare == null
+        } catch (_: OutOfMemoryError) {
+            isFull = true
+        } finally {
+            spare = null
+        }
     }
 
     /** Gives the place of one block to another, which starts anew. */
@@ -80,6 +98,9 @@ internal class Rivals(blocks: Int, private val most: Int, private val memory: (I
         const val COLOUR = 16
         const val VALUES = LUMA + 2 * COLOUR
         const val PORTION = 2_048
+
+        /** 4 MB. */
+        const val SPARE = 2_000_000
 
         /** As many as can be added to a base. */
         const val SHOTS = Merger.MOST - 1
@@ -215,13 +236,14 @@ internal class Majority(
         difference: Float,
         differenceU: Float,
         differenceV: Float,
-        rounding: (Float) -> Float = { 0f },
+        isPacked: Boolean = false,
     ): Float {
         val place = rivals.place(i)
         val portion = rivals.portion(place)
         val at = place % Rivals.PORTION
         val count = rivals.members(place).countOneBits()
         val bin = bin(i)
+        fun rounding(unpacked: Float) = if (isPacked) Rivals.rounding(unpacked) else 0f
         val excess = maxOf(
             beyond(difference - portion.difference[at] / count, rounding(difference)) / usual.ofY(bin, portion, at),
             beyond(differenceU - portion.differenceU[at] / count, rounding(differenceU)) / usual.ofU(bin, portion, at),
@@ -348,7 +370,7 @@ internal class Majority(
             val fit = fit(
                 i, usual[number]!!,
                 Rivals.unpacked(portion.looks[look]), Rivals.unpacked(portion.looks[look + 1]), Rivals.unpacked(portion.looks[look + 2]),
-                Rivals::rounding,
+                isPacked = true,
             )
             if (fit >= ENOUGH) count++
         }
