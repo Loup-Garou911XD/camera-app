@@ -17,8 +17,10 @@ import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.nio.ByteBuffer
 import java.time.Instant
+import java.util.Random
 import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -242,6 +244,23 @@ class ImageEncoderTest {
         // Other photos still fail, and they say that it was the memory.
         val none = AndroidImageEncoder(context, newBlock = { throw OutOfMemoryError("test") })
         assertThrows(OutOfMemoryError::class.java) { runBlocking { none.encode(job(quartersYuv(), StillFormat.PNG)) } }
+    }
+
+    /** Noise cannot be made smaller, so the file is long. */
+    @Test
+    fun aFileOfSeveralBlocksIsWhole() {
+        val width = 1_000
+        val height = 700
+        val random = Random(7)
+        val noise = IntArray(width * height) { random.nextInt() or (0xFF shl 24) }
+        var blocks = 0
+        val counting = AndroidImageEncoder(context, newBlock = { blocks++; ByteArray(it) })
+        val source = PhotoSource.Picture(Bitmap.createBitmap(noise, width, height, Bitmap.Config.ARGB_8888))
+        val file = runBlocking { counting.encode(job(source, StillFormat.PNG)) }.bytes
+        assertTrue("$blocks blocks", blocks >= 4)
+        val saved = BitmapFactory.decodeByteArray(file, 0, file.size)
+        assertEquals(width to height, saved.width to saved.height)
+        assertArrayEquals(noise, IntArray(width * height).also { saved.getPixels(it, 0, width, 0, 0, width, height) })
     }
 
     /** A picture that Android cannot encode for another reason is not tried again. */
